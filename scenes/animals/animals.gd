@@ -769,7 +769,7 @@ func give_item(id: String) -> bool:
 
 ## The give action (G, R2): the nearest animal in reach whose kind showed an unmet item need the
 ## backpack can meet gets the item (its oldest such need first). Returns "given"; else, with a
-## note on screen, "needs" (an animal in reach wants an item the backpack lacks) or "no_animal";
+## note on screen, "nothing_wanted" (an animal is in reach, but none wants anything held) or "no_animal";
 ## "" if giving is not possible now (paused, a menu, backpack or view open, downed, dying).
 func press_give() -> String:
 	if get_tree().paused or restarting or _dim != null or spelling_hud.is_open() or not picks_allowed():
@@ -778,20 +778,17 @@ func press_give() -> String:
 	var best := ""
 	var best_distance := INF
 	var best_age := 0
-	var lacking := ""
-	var lacking_distance := INF
+	var in_reach := false
 	for walker in animal_nodes:
 		if not _in_give_reach(walker, me):
 			continue
+		in_reach = true
 		var distance: float = walker.position().distance_to(me)
 		for age in needs.entries.size():  # the list is in the order shown: the oldest first
 			var entry: Dictionary = needs.entries[age]
 			if entry["kind"] != Needs.ITEM or entry["from_kind"] != walker.kind["id"] or spelling.is_done(String(entry["id"])):
 				continue
 			if GameState.inventory.count(String(entry["item"])) < 1:
-				if distance < lacking_distance:
-					lacking = String(entry["item"])
-					lacking_distance = distance
 				continue
 			if distance < best_distance or (is_equal_approx(distance, best_distance) and age < best_age):
 				best = String(entry["id"])
@@ -803,9 +800,9 @@ func press_give() -> String:
 	if best != "" and give_item(best):
 		return "given"
 	var texts: Dictionary = config["give"]
-	if lacking != "":
-		tool_hud.show_note(String(texts["needs_text"]).replace("{item}", String(Content.item(lacking)["name_ko"])))
-		return "needs"
+	if in_reach:
+		tool_hud.show_note(String(texts["nothing_wanted_text"]))
+		return "nothing_wanted"
 	tool_hud.show_note(String(texts["no_animal_text"]))
 	return "no_animal"
 

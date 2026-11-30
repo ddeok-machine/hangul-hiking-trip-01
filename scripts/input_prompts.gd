@@ -270,6 +270,15 @@ func _on_joy_connection_changed(device: int, connected: bool) -> void:
 		_stick_held[device] = true
 
 
+## How far a stick axis must go to count as pushed, and below what it counts as let go.
+func stick_threshold() -> float:
+	return _threshold
+
+
+func stick_release() -> float:
+	return _release
+
+
 ## is_action_pressed(), except that a stick pushed past its dead zone counts as one
 ## press, not as one for every motion event while it is held (a stick sends a stream
 ## of them). Buttons and keys are unchanged. `echo` lets a held key repeat.

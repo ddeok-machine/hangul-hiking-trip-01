@@ -2,10 +2,11 @@ extends RefCounted
 ## Fernanda's backpack panel, with no nodes: whether it is open, which elixir row
 ## is selected, who is being asked to drink it, and what a key or Esc does. The map
 ## decides whether it may open (`allowed`) and does the pausing; the HUD draws the
-## contents of GameState.inventory and this state. Only rows whose item has kind
-## "elixir" or "notebook" can be selected (and a tool row, "tool:<uid>", which equips); everything else stays view-only. An
-## elixir asks who drinks it; the notebook row opens the 수첩 view in the panel
-## (`notebook_open`). The 수첩 can also be opened straight from the map by a quick
+## contents of GameState.inventory and this state. Every row can be selected (a tool
+## row, "tool:<uid>", too) except items of the UNSELECTABLE_KINDS. An elixir asks who
+## drinks it; the notebook row opens the 수첩 view in the panel (`notebook_open`); a
+## tool row equips; the place key does nothing on any other row.
+## The 수첩 can also be opened straight from the map by a quick
 ## key (`open_notebook_quick`); then the panel is open with the notebook showing
 ## and no list behind it.
 ##
@@ -20,6 +21,9 @@ const NotebookLogic := preload("res://scenes/foraging/notebook.gd")
 
 ## The travelers the choice offers, in button order.
 const CHOICES: Array[String] = ["nestor", "fernanda"]
+## Item kinds (items.json "kind") whose rows can't be selected: DDEOK, trophies, and
+## notes (the 도감 pages included), which are never rows at all.
+const UNSELECTABLE_KINDS: Array[String] = ["currency", "trophy", "note"]
 
 var is_open := false
 ## True while the 수첩 view is showing in the panel (is_open is true too).
@@ -109,9 +113,12 @@ func escape() -> String:
 	return "close" if close() else ""
 
 
-## True for an item that can be selected: an elixir or the notebook.
+## True for a row that can be selected: a tool row, or a known item whose kind is not
+## one of UNSELECTABLE_KINDS.
 static func is_selectable(item_id: String) -> bool:
-	return is_elixir(item_id) or is_notebook(item_id) or is_tool_row(item_id)
+	if is_tool_row(item_id):
+		return true
+	return Content.has_item(item_id) and not UNSELECTABLE_KINDS.has(String(Content.item(item_id).get("kind", "")))
 
 
 ## A tool instance's row id is "tool:<uid>" (the animal scene's belt rows, Prompt 9c).
@@ -217,7 +224,7 @@ static func action_for(event: InputEvent) -> String:
 ## selectable rows with wrap ("moved"), and place opens the question ("ask").
 ## In the question: left/up and right/down switch buttons ("moved") and place
 ## says "drink". On the notebook row place says "notebook" (open it), on a tool row "equip". "" if nothing
-## happened (no selectable rows, or the notebook is showing).
+## happened (no selectable rows, place on a row that does nothing, or the notebook is showing).
 func key(action: String, items: Array) -> String:
 	if action == "":
 		return ""
@@ -237,7 +244,9 @@ func key(action: String, items: Array) -> String:
 	if action == "place":
 		if is_tool_row(selected):
 			return "equip"
-		return "notebook" if is_notebook(selected) else "ask"
+		if is_notebook(selected):
+			return "notebook"
+		return "ask" if is_elixir(selected) else ""
 	var at := ids.find(selected)
 	select(ids[posmod(at + (1 if action in ["right", "down"] else -1), ids.size())], items)
 	return "moved"

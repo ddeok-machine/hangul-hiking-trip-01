@@ -187,12 +187,15 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_backpack_follow",
 	"test_foraging_props_b1a",
 	"test_give_action",
+	"test_backpack_rows",
+	"test_backpack_repeat",
+	"test_give_messages",
 ]
 
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 5295
+const MIN_CHECKS := 5480
 
 
 func check(condition: bool, label: String) -> void:
@@ -451,6 +454,10 @@ func _ready() -> void:
 	test_foraging_props_b1a()
 	print("== The give action (Prompt B1b) ==")
 	await test_give_action()
+	print("== Every row selectable, repeat on hold, the give notes (Prompt B1c-i) ==")
+	await test_backpack_rows()
+	await test_backpack_repeat()
+	await test_give_messages()
 	Settings.path = Settings.DEFAULT_PATH  # the run's own settings file goes now
 	if FileAccess.file_exists(RUN_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
@@ -6539,11 +6546,11 @@ func test_drink_logic() -> void:
 
 	# Selectability.
 	check(BackpackScript.is_selectable("ssanghwatang") and BackpackScript.is_selectable("gongjindan"), "both elixirs are selectable")
-	for id in ["ddeok", "spelling_hint", "slow_time_charm", "bogus_item", ""]:
+	for id in ["ddeok", "bogus_item", ""]:
 		check(not BackpackScript.is_selectable(id), "'%s' is not selectable" % id)
-	check(BackpackScript.selectable_ids(items) == ["ssanghwatang", "gongjindan"], "the selectable rows are the elixir rows, in row order")
+	check(BackpackScript.selectable_ids(items) == ["ssanghwatang", "spelling_hint", "gongjindan", "slow_time_charm"], "every row but DDEOK is selectable, in row order")
 	var pack = BackpackScript.new()
-	check(not pack.select("ddeok", items) and not pack.select("spelling_hint", items) and not pack.select("slow_time_charm", items) and pack.selected == "", "currency, hint and charm rows can't be selected")
+	check(not pack.select("ddeok", items) and pack.selected == "", "the currency row can't be selected")
 	check(not pack.select("ssanghwatang", []), "an elixir that is not in the bag can't be selected")
 	check(pack.select("gongjindan", items) and pack.selected == "gongjindan", "an elixir row can be selected")
 	check(pack.open_choice(10, 10) and pack.choosing, "the question opens for a selected elixir")
@@ -6552,14 +6559,15 @@ func test_drink_logic() -> void:
 	check(not pack.open_choice(10, 10) and not pack.choosing, "with nothing selected the question can't open")
 
 	# Nothing to select: unchanged.
-	var plain: Array = [{"id": "ddeok", "count": 2}, {"id": "spelling_hint", "count": 1}]
+	var plain: Array = [{"id": "ddeok", "count": 2}, {"id": "goranee_fang", "count": 1}]
 	for action in ["left", "right", "up", "down", "place"]:
-		check(pack.key(action, plain) == "" and pack.selected == "", "'%s' with no elixirs does nothing" % action)
+		check(pack.key(action, plain) == "" and pack.selected == "", "'%s' with no selectable row does nothing" % action)
 		check(pack.key(action, []) == "" and pack.selected == "", "'%s' with an empty bag does nothing" % action)
 
 	# Keyboard cursor over the list: the first press shows it, then it steps with wrap.
+	items = [{"id": "ssanghwatang", "count": 1}, {"id": "goranee_fang", "count": 1}, {"id": "gongjindan", "count": 2}]  # (a trophy between: a row the cursor skips)
 	check(pack.key("down", items) == "selected" and pack.selected == "ssanghwatang", "the first key shows the cursor on the first elixir row")
-	check(pack.key("down", items) == "moved" and pack.selected == "gongjindan", "down steps to the next elixir row, skipping the hint")
+	check(pack.key("down", items) == "moved" and pack.selected == "gongjindan", "down steps to the next elixir row, skipping the trophy")
 	check(pack.key("right", items) == "moved" and pack.selected == "ssanghwatang", "and wraps around")
 	check(pack.key("left", items) == "moved" and pack.selected == "gongjindan", "left steps back, wrapping")
 	check(pack.key("up", items) == "moved" and pack.selected == "ssanghwatang", "up steps back")
@@ -6586,7 +6594,7 @@ func test_drink_logic() -> void:
 	# sync: the selection follows when its row goes.
 	var bag = InventoryScript.new()
 	bag.add("ssanghwatang")
-	bag.add("spelling_hint")
+	bag.add("goranee_fang")
 	bag.add("gongjindan")
 	pack.select("ssanghwatang", bag.items())
 	bag.remove("ssanghwatang")
@@ -6676,7 +6684,7 @@ func test_drink_scene() -> void:
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	var map: Node3D = await _drink_map({"ssanghwatang": 2, "gongjindan": 1, "spelling_hint": 1, "ddeok": 3}, 10, 6)
+	var map: Node3D = await _drink_map({"ssanghwatang": 2, "gongjindan": 1, "goranee_fang": 1, "ddeok": 3}, 10, 6)
 	var viewport := map.get_viewport()
 	var hud = map.backpack_hud
 	var pack = map.backpack
@@ -6684,18 +6692,18 @@ func test_drink_scene() -> void:
 	var held: Dictionary = GameState.inventory.snapshot()
 	_tap(viewport, KEY_TAB)
 	await _settle_layout()
-	check(pack.is_open and hud.row_count() == 4 and hud.row_id(0) == "ssanghwatang" and hud.row_id(2) == "spelling_hint", "(setup) four rows are on screen")
+	check(pack.is_open and hud.row_count() == 4 and hud.row_id(0) == "ssanghwatang" and hud.row_id(2) == "goranee_fang", "(setup) four rows are on screen")
 	var none_selected := true
 	for i in 4:
 		none_selected = none_selected and not hud.row_selected(i)
 	check(none_selected and not hud.choice_visible() and hud.message_text() == "", "at first nothing is highlighted, no question, no message")
 
-	# Rows that are not elixirs ignore clicks.
+	# Rows that cannot be selected ignore clicks.
 	for i in [2, 3]:
 		_click_at(viewport, hud.row_rect(i).get_center())
 		await _settle_layout()
-	check(pack.selected == "" and not pack.choosing and not hud.choice_visible() and not hud.row_selected(2) and not hud.row_selected(3), "clicking the hint or DDEOK row selects nothing and shows no highlight")
-	check(hud._rows.get_child(2).mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._rows.get_child(0).mouse_filter == Control.MOUSE_FILTER_STOP, "only elixir rows take mouse clicks")
+	check(pack.selected == "" and not pack.choosing and not hud.choice_visible() and not hud.row_selected(2) and not hud.row_selected(3), "clicking the trophy or DDEOK row selects nothing and shows no highlight")
+	check(hud._rows.get_child(2).mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._rows.get_child(0).mouse_filter == Control.MOUSE_FILTER_STOP, "the trophy row takes no mouse clicks, the elixir row does")
 
 	# A click selects and asks, with the weaker traveler picked.
 	_click_at(viewport, hud.row_rect(0).get_center())
@@ -6790,7 +6798,7 @@ func test_drink_input() -> void:
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	var map: Node3D = await _drink_map({"ssanghwatang": 2, "spelling_hint": 1, "gongjindan": 2, "ddeok": 1}, 10, 8)
+	var map: Node3D = await _drink_map({"ssanghwatang": 2, "goranee_fang": 1, "gongjindan": 2, "ddeok": 1}, 10, 8)
 	var viewport := map.get_viewport()
 	var hud = map.backpack_hud
 	var pack = map.backpack
@@ -6800,7 +6808,7 @@ func test_drink_input() -> void:
 	_tap(viewport, KEY_S)
 	check(pack.selected == "ssanghwatang" and hud.row_selected(0) and not pack.choosing, "P1: the first S shows the cursor on the first elixir row")
 	_tap(viewport, KEY_S)
-	check(pack.selected == "gongjindan" and hud.row_selected(2), "P1: S moves to the next elixir row, past the hint")
+	check(pack.selected == "gongjindan" and hud.row_selected(2), "P1: S moves to the next elixir row, past the trophy")
 	_tap(viewport, KEY_W)
 	check(pack.selected == "ssanghwatang", "P1: W moves back")
 	_tap(viewport, KEY_SPACE)
@@ -8650,7 +8658,7 @@ func test_plant_items_data() -> void:
 	for entry in PLANT_ITEMS:
 		var item: Dictionary = Content.item(entry[0])
 		check(item.get("kind") == "plant" and item.get("name_ko") == entry[1] and item.get("name_en") == entry[2] and item.get("description_en") == entry[3], "%s is as briefed (%s, %s, %s)" % [entry[0], entry[1], entry[2], entry[3]])
-		check(not BackpackScript.is_selectable(entry[0]) and not item.has("icon"), "%s is view-only" % entry[0])
+		check(BackpackScript.is_selectable(entry[0]) and not item.has("icon"), "%s is selectable, with no icon" % entry[0])
 	var book: Dictionary = Content.item("sucheop")
 	check(book.get("kind") == "notebook" and book.get("name_ko") == "수첩" and book.get("name_en") == "Notebook" and book.get("description_en") == "A gift from the old lady. The pages smell like incense.", "sucheop is as briefed")
 	check(BackpackScript.is_selectable("sucheop") and BackpackScript.is_notebook("sucheop") and not BackpackScript.is_elixir("sucheop"), "the 수첩 row is selectable, and it is not an elixir")
@@ -8761,7 +8769,7 @@ func test_notebook_logic() -> void:
 	check(pack.show_notebook(inv.items()) and pack.notebook_open and not pack.notebook_quick and pack.key("down", row_items) == "", "show_notebook() opens it over the list, and the list keys stop")
 	check(pack.escape() == "close_notebook" and pack.is_open and not pack.notebook_open and pack.selected == "sucheop", "Esc goes back to the list with the 수첩 still selected")
 	check(pack.escape() == "close" and not pack.is_open, "the next Esc closes the panel")
-	check(pack.key("down", [{"id": "plant_ma", "count": 2}]) == "" and not BackpackScript.selectable_ids([{"id": "plant_ma", "count": 1}, {"id": "test_note_a", "count": 1}]).has("test_note_a"), "plants and notes are never selected")
+	check(BackpackScript.selectable_ids([{"id": "plant_ma", "count": 1}, {"id": "test_note_a", "count": 1}]) == ["plant_ma"], "a plant can be selected; a note never")
 	_remove_test_notes()
 	_section_done("test_notebook_logic")
 
@@ -8870,17 +8878,17 @@ func test_backpack_notebook_rows() -> void:
 	check(not ids.has("test_note_a") and not ids.has("test_note_b") and not ids.has("hallasan_exit_sumin"), "notes never produce a row")
 	check(_row_texts(hud, 0) == ["수첩", "Notebook", "×1", "A gift from the old lady. The pages smell like incense."], "the 수첩 row reads as briefed (%s)" % str(_row_texts(hud, 0)))
 	check(_row_texts(hud, 1) == ["마", "Chinese yam", "×2", "Slimy when cut. Good for stamina, they say."], "the plant row reads as briefed (%s)" % str(_row_texts(hud, 1)))
-	check(hud._rows.get_child(0).mouse_filter == Control.MOUSE_FILTER_STOP and hud._rows.get_child(1).mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._rows.get_child(2).mouse_filter == Control.MOUSE_FILTER_STOP, "the 수첩 and the elixir take clicks; the plant does not")
+	check(hud._rows.get_child(0).mouse_filter == Control.MOUSE_FILTER_STOP and hud._rows.get_child(1).mouse_filter == Control.MOUSE_FILTER_STOP and hud._rows.get_child(2).mouse_filter == Control.MOUSE_FILTER_STOP, "the 수첩, the plant and the elixir all take clicks")
 	check(hud.row_label(1, "NameKo").get_theme_font("font") == KO_FONT, "the plant's Korean name is drawn in Noto Sans KR")
-	# A click on the plant row does nothing.
+	# A click on the plant row only selects it.
 	_click_at(viewport, hud.row_rect(1).get_center())
 	await _settle_layout()
-	check(pack.selected == "" and not pack.notebook_open and not pack.choosing, "a click on a plant row selects nothing")
-	# Keys: the cursor starts on the 수첩 (the first selectable row), the plant is skipped.
+	check(pack.selected == "plant_ma" and not pack.notebook_open and not pack.choosing, "a click on a plant row selects it and does no more")
+	# Keys step over every row, the plant included.
+	_tap(viewport, KEY_W)
+	check(pack.selected == "sucheop" and hud.row_selected(0), "W goes up from the plant to the 수첩 row")
 	_tap(viewport, KEY_S)
-	check(pack.selected == "sucheop" and hud.row_selected(0), "the first key shows the cursor on the 수첩 row")
-	_tap(viewport, KEY_S)
-	check(pack.selected == "ssanghwatang", "the next key skips the plant row")
+	check(pack.selected == "plant_ma", "S steps onto the plant row")
 	_tap(viewport, KEY_W)
 	check(pack.selected == "sucheop", "and back")
 	# Space opens the notebook inside the panel.
@@ -15943,7 +15951,7 @@ func test_gifts9f_data() -> void:
 	var skin: Dictionary = Content.item("snake_skin")
 	var glove: Dictionary = Content.item("gomu_janggap")
 	check(ToolUseScript.is_gloves(skin) and int(skin["uses"]) == 2 and is_equal_approx(float(skin["reach_m"]), float(glove["reach_m"])) and skin["targets"] == glove["targets"], "the snake skin acts like the rubber gloves, with 2 uses")
-	check(not BackpackScript.is_selectable("goranee_fang") and not BackpackScript.is_selectable("deer_antler") and not BackpackScript.is_selectable("noru_antler") and not BackpackScript.is_selectable("empty_bottle"), "trophies, the souvenir and junk are view-only")
+	check(not BackpackScript.is_selectable("goranee_fang") and not BackpackScript.is_selectable("deer_antler") and BackpackScript.is_selectable("noru_antler") and BackpackScript.is_selectable("empty_bottle"), "trophies can't be selected; the souvenir and junk can")
 	check(Content.item_problem({"id": "x_trophy", "kind": "trophy"}, {}) == "" and Content.item_problem({"id": "x_junk", "kind": "junk"}, {}) == "" and Content.item_problem({"id": "x_souvenir", "kind": "souvenir"}, {}) == "", "trophy, souvenir and junk are item kinds")
 	# The gifts' data: every kind and item exists; the 멧돼지 has none.
 	var gifts: Dictionary = cfg["gifts"]
@@ -17873,7 +17881,7 @@ func test_backpack_follow() -> void:
 	check(map.open_backpack(), "(setup) animals: the backpack opens")
 	await _settle_scroll()
 	var ids: Array = BackpackScript.selectable_ids(hud._list_items())
-	check(ids.size() == 6 and ids[0] == "sucheop" and ids[1] == "ssanghwatang" and ids[2] == "gongjindan" and BackpackScript.is_tool_row(ids[5]), "animals: the cursor's rows are the notebook, the two elixirs and the three tools (%s)" % str(ids))
+	check(ids.size() == 14 and ids.slice(0, 11) == ["sucheop", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "empty_bottle", "noru_antler", "ssanghwatang", "gongjindan"] and BackpackScript.is_tool_row(ids[11]) and BackpackScript.is_tool_row(ids[13]), "animals: the cursor's rows are all but the trophies and DDEOK, then the three tools (%s)" % str(ids))
 	await _check_cursor_follows(map, "animals")
 
 	# An elixir reached by keys is drunk: 쌍화탕 with keys, 공진단 with the pad.
@@ -18146,12 +18154,12 @@ func test_give_action() -> void:
 	GameState.inventory.remove("plant_meoru")
 	map.tool_hud._note.visible = false
 	_tap(viewport, KEY_G)
-	check(map.tool_hud.note_text() == "It needs: 머루" and map.needs.done.size() == 1, "in reach without the item: 'It needs: 머루' (%s)" % map.tool_hud.note_text())
+	check(map.tool_hud.note_text() == "This animal doesn't want anything you have!" and map.needs.done.size() == 1, "in reach without the item: nothing it wants is held (%s)" % map.tool_hud.note_text())
 	map._remove_animal(osori)
 	_standing(map, "noru", here + Vector2(0.5, 0.0))
 	map.tool_hud._note.visible = false
 	_tap(viewport, KEY_G)
-	check(map.tool_hud.note_text() == "No animal in reach", "an animal with no item need counts as none")
+	check(map.tool_hud.note_text() == "This animal doesn't want anything you have!", "an animal with no item need wants nothing (%s)" % map.tool_hud.note_text())
 	map.free()
 
 	# ---- The oldest need first ----
@@ -18166,7 +18174,7 @@ func test_give_action() -> void:
 	GameState.inventory.remove("plant_minari")
 	map.tool_hud._note.visible = false
 	_tap(viewport, KEY_G)
-	check(map.tool_hud.note_text() == "It needs: 미나리", "then the other one is asked for")
+	check(map.tool_hud.note_text() == "This animal doesn't want anything you have!" and map.press_give() == "nothing_wanted", "then the other one, not held: nothing wanted is held")
 	map.free()
 
 	# ---- Pause, backpack, downed, death beat ----
@@ -18286,3 +18294,273 @@ func test_give_action() -> void:
 	get_window().size = window_before
 	await get_tree().process_frame
 	_section_done("test_give_action")
+
+
+# ---- Every droppable row selectable, repeat on hold, the give message (Prompt B1c-i) ----
+
+## One of each new selectable kind (plant, hint, charm, souvenir, junk), DDEOK (three times),
+## the trophies, a 도감 page, the elixirs and enough plants for a long list.
+const MIXED_BAG := ["sucheop", "plant_ma", "ddeok", "spelling_hint", "slow_time_charm", "goranee_fang", "noru_antler", "empty_bottle", "dogam", "ddeok", "plant_meoru", "plant_minari", "plant_gosari", "deer_antler", "plant_gobi", "plant_siromi", "ssanghwatang", "ddeok", "gongjindan"]
+const MIXED_SELECTABLE := ["sucheop", "plant_ma", "spelling_hint", "slow_time_charm", "noru_antler", "empty_bottle", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "ssanghwatang", "gongjindan"]
+
+
+func _dogam_page() -> String:
+	for id in Content.notes:
+		if String(id).contains("dogam"):
+			return id
+	return ""
+
+
+func _fill_mixed_bag() -> void:
+	GameState.inventory.clear()
+	for id in MIXED_BAG:
+		GameState.inventory.add(_dogam_page() if id == "dogam" else id)
+
+
+func test_backpack_rows() -> void:
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	InputPrompts.reset()
+
+	# ---- By kind ----
+	for id in Content.items:
+		var kind := String(Content.item(id).get("kind", ""))
+		check(BackpackScript.is_selectable(id) == not (kind in ["currency", "trophy", "note"]), "'%s' (kind %s): selectable unless currency, trophy or note" % [id, kind])
+	var page := _dogam_page()
+	check(page != "" and not BackpackScript.is_selectable(page), "a 도감 page is not selectable (%s)" % page)
+	check(BackpackScript.is_selectable("tool:3") and not BackpackScript.is_selectable("bogus_item") and not BackpackScript.is_selectable(""), "a tool row is; an unknown id is not")
+
+	# ---- Place on the new kinds: nothing ----
+	var pack = BackpackScript.new()
+	pack.open(true)
+	for id in ["plant_ma", "spelling_hint", "slow_time_charm", "noru_antler", "empty_bottle"]:
+		var items: Array = [{"id": id, "count": 1}]
+		check(pack.select(id, items) and pack.key("place", items) == "" and pack.selected == id and not pack.choosing and not pack.notebook_open and pack.message == "", "place on %s does nothing" % id)
+		check(not pack.open_choice(5, 5) and not pack.choosing, "...and no question opens for it")
+
+	# ---- Both scenes ----
+	for scene in ["animals", "foraging"]:
+		var map: Node3D
+		if scene == "animals":
+			GameState.new_hike()
+			map = await _animals_map()
+		else:
+			map = await _drink_map({}, 4, 10)
+		_fill_mixed_bag()
+		var viewport := map.get_viewport()
+		pack = map.backpack
+		var hud = map.backpack_hud
+		check(map.open_backpack(), "(setup) %s: the backpack opens" % scene)
+		await _settle_scroll()
+		var ids: Array = BackpackScript.selectable_ids(hud._list_items())
+		check(ids == MIXED_SELECTABLE, "%s: the cursor's rows, in the bag's order %s" % [scene, str(ids)])
+		var ddeok_rows: Array[int] = []
+		for i in hud.row_count():
+			if hud.row_id(i) == "ddeok":
+				ddeok_rows.append(i)
+		check(ddeok_rows.size() == 1 and hud.row_label(ddeok_rows[0], "Count").text == "×3", "%s: DDEOK added three times is one row, ×3" % scene)
+		await _check_cursor_follows(map, scene + ", mixed bag")
+
+		for id in ["plant_ma", "spelling_hint", "slow_time_charm", "noru_antler", "empty_bottle"]:
+			await _step_to(map, id, ["key", KEY_S])
+			var bag: Dictionary = GameState.inventory.snapshot()
+			_tap(viewport, KEY_SPACE)
+			_tap(viewport, KEY_E)
+			_tap(viewport, KEY_ENTER)
+			_tap_pad(viewport, JOY_BUTTON_A)
+			await _settle_scroll()
+			check(pack.is_open and pack.selected == id and not pack.choosing and not pack.notebook_open and hud.message_text() == "" and GameState.inventory.snapshot() == bag, "%s: Space, E, Enter and Cross on %s do nothing" % [scene, id])
+
+		# A click selects a plant and asks nothing; DDEOK and a trophy take no click.
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = true
+		hud._on_row_input(click, "plant_gobi")
+		check(pack.selected == "plant_gobi" and not pack.choosing and not pack.notebook_open, "%s: a click selects a plant row and no more" % scene)
+		for i in hud.row_count():
+			var id: String = hud.row_id(i)
+			check((hud._rows.get_child(i).mouse_filter == Control.MOUSE_FILTER_STOP) == BackpackScript.is_selectable(id), "%s: row '%s' takes clicks only if selectable" % [scene, id])
+		check(not pack.select("ddeok", hud._list_items()) and not pack.select("goranee_fang", hud._list_items()) and pack.selected == "plant_gobi", "%s: DDEOK and a trophy can't be selected" % scene)
+
+		# Reopening keeps a plant selected and in view.
+		_send_press(viewport, ["key", KEY_TAB])
+		hud._scroll.scroll_vertical = 0
+		_send_press(viewport, ["key", KEY_TAB])
+		await _settle_scroll()
+		check(pack.selected == "plant_gobi" and _selected_row_shown(hud), "%s: reopened, the plant is still selected and in view" % scene)
+		map.close_backpack()
+		map.free()
+		get_tree().paused = false
+
+	_bare_hike()
+	InputPrompts.reset()
+	get_window().size = window_before
+	_section_done("test_backpack_rows")
+
+
+## One key, button or stick event, as a real one: the release also reaches InputPrompts.
+func _hold_event(viewport: Viewport, how: Array, down: bool, value := 1.0) -> void:
+	if how[0] == "key":
+		viewport.push_input(_key_event(how[1], down))
+	elif how[0] == "pad":
+		viewport.push_input(_pad_button(how[1], down, how[2]))
+	else:
+		var event := _pad_axis(JOY_AXIS_LEFT_Y, value if down else 0.0, how[1])
+		get_tree().root.window_input.emit(event)
+		viewport.push_input(event)
+
+
+## `frames` simulated frames of 0.05 s; the numbers (1-based) of those that moved the cursor.
+func _held_frames(hud, frames: int) -> Array[int]:
+	var moved: Array[int] = []
+	for frame in range(1, frames + 1):
+		var before: String = hud._backpack.selected
+		hud._process(0.05)
+		if hud._backpack.selected != before:
+			moved.append(frame)
+	return moved
+
+
+func test_backpack_repeat() -> void:
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	InputPrompts.reset()
+	var config: Dictionary = _config()["backpack_hud"]
+	check(is_equal_approx(float(config["repeat_delay"]), 0.35) and is_equal_approx(float(config["repeat_interval"]), 0.1), "the repeat timing is data: 0.35 s, then every 0.10 s")
+
+	GameState.new_hike()
+	var map: Node3D = await _animals_map()
+	_fill_mixed_bag()
+	var viewport := map.get_viewport()
+	var pack = map.backpack
+	var hud = map.backpack_hud
+	hud.set_process(false)  # the frames are simulated
+	check(map.open_backpack(), "(setup) the backpack opens")
+	var ids: Array = BackpackScript.selectable_ids(hud._list_items())
+	_tap(viewport, KEY_S)  # shows the cursor
+	check(pack.selected == ids[0] and not hud.repeating(), "a tapped key leaves no repeat")
+
+	var ways := [["S", ["key", KEY_S]], ["the Down arrow", ["key", KEY_DOWN]], ["the D-pad", ["pad", JOY_BUTTON_DPAD_DOWN, 0]], ["the D-pad (P2)", ["pad", JOY_BUTTON_DPAD_DOWN, 1]], ["the stick", ["stick", 0]], ["the stick (P2)", ["stick", 1]]]
+	for way in ways:
+		pack.select(ids[0], hud._list_items())
+		hud.refresh()
+		_hold_event(viewport, way[1], true)
+		check(pack.selected == ids[1] and hud.repeating(), "%s: the press steps once" % way[0])
+		if way[1][0] == "stick":
+			_hold_event(viewport, way[1], true, 0.9)  # the stream of motion events of a held stick
+			check(pack.selected == ids[1], "%s: more motion events of the same push do not step" % way[0])
+		var moved := _held_frames(hud, 15)
+		check(moved == [7, 9, 11, 13, 15] and pack.selected == ids[6], "%s held: again after 0.35 s, then every 0.10 s %s" % [way[0], str(moved)])
+		_hold_event(viewport, way[1], false)
+		check(not hud.repeating() and _held_frames(hud, 20).is_empty(), "%s released: it stops" % way[0])
+
+	# A long hold goes down the whole list and round, the row staying in view.
+	pack.select(ids[0], hud._list_items())
+	hud.refresh()
+	_hold_event(viewport, ["key", KEY_S], true)
+	var hidden: Array[String] = []
+	var seen := {}
+	for step in ids.size() + 2:
+		for frame in (7 if step == 0 else 2):
+			hud._process(0.05)
+		for i in 4:
+			await get_tree().process_frame
+			hud._process(0.0)
+		seen[pack.selected] = true
+		if not _selected_row_shown(hud):
+			hidden.append(pack.selected)
+	check(seen.size() == ids.size() and hidden.is_empty(), "a held S passes every row, each in view %s" % str(hidden))
+	_hold_event(viewport, ["key", KEY_S], false)
+
+	# The OS key echo adds no steps; an unrelated release does not stop the hold.
+	pack.select(ids[0], hud._list_items())
+	_hold_event(viewport, ["key", KEY_S], true)
+	for i in 5:
+		viewport.push_input(_key_event(KEY_S, true, true))
+	check(pack.selected == ids[1], "the OS echo does not step in the list")
+	viewport.push_input(_key_event(KEY_W, false))
+	viewport.push_input(_pad_button(JOY_BUTTON_DPAD_DOWN, false))
+	check(hud.repeating(), "letting go of something else leaves the hold")
+	_hold_event(viewport, ["key", KEY_S], false)
+	check(not hud.repeating(), "letting go of S ends it")
+
+	# The stick between the dead zone and the threshold: no repeat; back past it, the delay again.
+	pack.select(ids[0], hud._list_items())
+	_hold_event(viewport, ["stick", 0], true)
+	_held_frames(hud, 4)
+	_hold_event(viewport, ["stick", 0], true, 0.4)
+	check(hud.repeating() and _held_frames(hud, 20).is_empty(), "a stick eased to 0.4 does not repeat")
+	_hold_event(viewport, ["stick", 0], true, 0.8)
+	check(_held_frames(hud, 7) == [7], "pushed past the threshold again, it repeats after the delay")
+	_hold_event(viewport, ["stick", 0], true, 0.2)
+	check(not hud.repeating() and _held_frames(hud, 20).is_empty(), "inside the dead zone it stops")
+	_hold_event(viewport, ["stick", 0], false)
+
+	# Up repeats too.
+	pack.select(ids[5], hud._list_items())
+	_hold_event(viewport, ["pad", JOY_BUTTON_DPAD_UP, 0], true)
+	_held_frames(hud, 9)
+	check(pack.selected == ids[2], "a held D-pad up steps up")
+	_hold_event(viewport, ["pad", JOY_BUTTON_DPAD_UP, 0], false)
+
+	# Closing ends it, and reopening does not resume it.
+	for closer in [KEY_TAB, KEY_ESCAPE]:
+		_hold_event(viewport, ["key", KEY_S], true)
+		check(hud.repeating(), "(setup) held")
+		_tap(viewport, closer)
+		check(not pack.is_open and not hud.repeating(), "closing the backpack ends the repeat")
+		map.open_backpack()
+		check(_held_frames(hud, 20).is_empty(), "...and it is not resumed on reopening")
+		_hold_event(viewport, ["key", KEY_S], false)
+
+	# The question and the notebook keep their own behaviour.
+	pack.select("ssanghwatang", hud._list_items())
+	_tap(viewport, KEY_SPACE)
+	check(pack.choosing, "(setup) the question is up")
+	_hold_event(viewport, ["pad", JOY_BUTTON_DPAD_DOWN, 0], true)
+	var at: int = pack.choice
+	_held_frames(hud, 20)
+	check(not hud.repeating() and pack.choice == at, "the question does not repeat a held D-pad")
+	viewport.push_input(_key_event(KEY_S, true, true))
+	check(pack.choice != at, "...and still takes the OS echo, as before")
+	_hold_event(viewport, ["pad", JOY_BUTTON_DPAD_DOWN, 0], false)
+	_tap(viewport, KEY_ESCAPE)
+	pack.select("sucheop", hud._list_items())
+	_tap(viewport, KEY_SPACE)
+	_hold_event(viewport, ["key", KEY_S], true)
+	check(pack.notebook_open and not hud.repeating(), "the notebook starts no repeat")
+	_hold_event(viewport, ["key", KEY_S], false)
+
+	map.close_backpack()
+	map.free()
+	get_tree().paused = false
+	_bare_hike()
+	InputPrompts.reset()
+	get_window().size = window_before
+	_section_done("test_backpack_repeat")
+
+
+func test_give_messages() -> void:
+	var texts: Dictionary = _animals_config()["give"]
+	check(texts["no_animal_text"] == "No animal in reach" and texts["nothing_wanted_text"] == "This animal doesn't want anything you have!" and not texts.has("needs_text"), "the two give notes are data; 'It needs' is gone")
+	var here := Vector2(20.0, 0.0)
+	var made := await _give_map()
+	var map: Node3D = made["map"]
+	_put(map, map.player, here.x, here.y)
+	check(map.press_give() == "no_animal" and map.tool_hud.note_text() == texts["no_animal_text"], "nothing near: no animal in reach")
+	var noru = _standing(map, "noru", here + Vector2(0.5, 0.0))
+	check(map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == texts["nothing_wanted_text"], "an animal that wants no item")
+	map._remove_animal(noru)
+	GameState.inventory.remove("plant_meoru")
+	_standing(map, "osori", here + Vector2(0.5, 0.0))
+	check(map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == texts["nothing_wanted_text"] and map.needs.done.is_empty(), "an animal whose item is not held")
+	GameState.inventory.add("plant_meoru")
+	check(map.press_give() == "given", "with the item it is given")
+	check(map.press_give() == "nothing_wanted", "afterwards that animal wants nothing")
+	map.free()
+	get_tree().paused = false
+	InputPrompts.reset()
+	GameState.new_hike()
+	_section_done("test_give_messages")

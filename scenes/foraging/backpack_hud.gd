@@ -6,7 +6,9 @@ extends CanvasLayer
 ## selected row in view. The panel swallows clicks;
 ## the layer's root does not. Elixir rows can be selected (a click, or the
 ## players' movement keys and Space / Enter); selecting one asks who drinks it, and
-## the answer drinks it (see Backpack). A row whose item has an icon (items.json) draws it on the left, `icon_size` pixels square.
+## the answer drinks it (see Backpack). Most other rows can be highlighted too, with
+## nothing to do on them yet. A direction held in the list repeats its step after
+## repeat_delay seconds, then every repeat_interval (the OS key echo is ignored there). A row whose item has an icon (items.json) draws it on the left, `icon_size` pixels square.
 ## Keys: while it is open, either backpack key, Esc and the Close button ask the
 ## map to close it; while it is closed, a backpack key asks the map to open it
 ## through `open_handler` (and is only taken if the map did). This runs in
@@ -55,6 +57,10 @@ var _empty: Label
 var _scroll: ScrollContainer
 var _rows: VBoxContainer
 var _follow_frames := 0
+## The direction held in the list: {action, source ("key", "button" or "axis"), code,
+## device, side, beyond}, or {}; and the seconds until its next step.
+var _hold: Dictionary = {}
+var _hold_left := 0.0
 var _choice: PanelContainer
 var _choice_prompt: Label
 var _choice_buttons: Array[Button] = []
@@ -179,6 +185,7 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	advance_repeat(delta)
 	if _follow_frames > 0:
 		_follow_frames -= 1
 		_show_selected_row()
@@ -207,6 +214,88 @@ func refresh() -> void:
 	_update_choice()
 	_update_message()
 	_follow_frames = FOLLOW_FRAMES
+	if not _list_active():
+		stop_repeat()
+
+
+## True while the list itself takes the movement keys.
+func _list_active() -> bool:
+	return _backpack.is_open and not _backpack.notebook_open and not _backpack.choosing
+
+
+## Counts a held direction on, and steps when its time has come (at most once a call).
+func advance_repeat(delta: float) -> void:
+	if _hold.is_empty():
+		return
+	if not _list_active():
+		stop_repeat()
+		return
+	if not _hold["beyond"]:
+		return
+	_hold_left -= delta
+	if _hold_left > 0.00001:
+		return
+	_hold_left = maxf(_hold_left + float(_config["repeat_interval"]), 0.0)
+	_on_key_action(_hold["action"])
+
+
+func stop_repeat() -> void:
+	_hold = {}
+
+
+## Whether a direction is being held for repeating (tests).
+func repeating() -> bool:
+	return not _hold.is_empty()
+
+
+func _start_repeat(action: String, event: InputEvent) -> void:
+	_hold = {"action": action, "device": event.device, "side": 0, "beyond": true}
+	if event is InputEventKey:
+		_hold["source"] = "key"
+		_hold["code"] = _key_code(event)
+	elif event is InputEventJoypadButton:
+		_hold["source"] = "button"
+		_hold["code"] = event.button_index
+	else:
+		_hold["source"] = "axis"
+		_hold["code"] = event.axis
+		_hold["side"] = 1 if event.axis_value > 0.0 else -1
+	_hold_left = float(_config["repeat_delay"])
+
+
+static func _key_code(event: InputEventKey) -> int:
+	return event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+
+
+## Ends the hold when its key or button is let go, or its stick is back inside the dead zone. A
+## stick between the dead zone and the press threshold keeps the hold but does not repeat,
+## and the delay starts over.
+func _watch_release(event: InputEvent) -> void:
+	if _hold.is_empty():
+		return
+	var source: String = _hold["source"]
+	if event is InputEventKey:
+		if source == "key" and not event.pressed and _key_code(event) == _hold["code"]:
+			stop_repeat()
+	elif event is InputEventJoypadButton:
+		if source == "button" and not event.pressed and event.device == _hold["device"] and event.button_index == _hold["code"]:
+			stop_repeat()
+	elif event is InputEventJoypadMotion:
+		if source != "axis" or event.device != _hold["device"] or event.axis != _hold["code"]:
+			return
+		var push: float = event.axis_value * float(_hold["side"])
+		if push < InputPrompts.stick_release():
+			stop_repeat()
+			return
+		_hold["beyond"] = push >= InputPrompts.stick_threshold()
+		if not _hold["beyond"]:
+			_hold_left = float(_config["repeat_delay"])
+
+
+## The window losing the focus can swallow the release.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		stop_repeat()
 
 
 ## Scrolls the list just far enough that the selected row is wholly in view.
@@ -223,6 +312,7 @@ func _show_selected_row() -> void:
 ## so its own _unhandled_input is not reached: this is where the keys are read.
 ## One Esc does one thing: with the question up it cancels the question only.
 func _input(event: InputEvent) -> void:
+	_watch_release(event)
 	if not (event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion) or not event.is_pressed():
 		return
 	if _backpack.is_open:
@@ -231,8 +321,15 @@ func _input(event: InputEvent) -> void:
 			return
 		var action := BackpackLogic.action_for(event)
 		if action != "":
+			var direction := action != "place"
+			if direction and event.is_echo() and not _backpack.choosing:
+				get_viewport().set_input_as_handled()  # the list repeats on its own clock
+				return
+			var in_list := _list_active()  # (a step in the question starts no repeat)
 			if _on_key_action(action):
 				get_viewport().set_input_as_handled()
+				if direction and in_list:
+					_start_repeat(action, event)
 			return
 		if event.is_echo():
 			return
