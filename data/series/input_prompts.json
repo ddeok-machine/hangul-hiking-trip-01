@@ -19,7 +19,8 @@
     "0": "Left stick",
     "1": "Left stick",
     "2": "Right stick",
-    "3": "Right stick"
+    "3": "Right stick",
+    "5": "R2"
   },
   "key_names": {"Escape": "Esc", "Period": ".", "Slash": "/"},
   "stick_threshold": 0.5,

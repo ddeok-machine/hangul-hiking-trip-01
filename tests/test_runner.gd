@@ -186,12 +186,13 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_quit_c2",
 	"test_backpack_follow",
 	"test_foraging_props_b1a",
+	"test_give_action",
 ]
 
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 5233
+const MIN_CHECKS := 5295
 
 
 func check(condition: bool, label: String) -> void:
@@ -448,6 +449,8 @@ func _ready() -> void:
 	print("== Backpack follows the selection; no box rocks (Prompt B1a) ==")
 	await test_backpack_follow()
 	test_foraging_props_b1a()
+	print("== The give action (Prompt B1b) ==")
+	await test_give_action()
 	Settings.path = Settings.DEFAULT_PATH  # the run's own settings file goes now
 	if FileAccess.file_exists(RUN_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
@@ -12081,7 +12084,12 @@ func test_animals9b_needs_scene() -> void:
 	check(hud.word_select.is_open(), "(E opens selection with an item need in the list)")
 	hud.word_select.index = hud.word_select.words.find(item_id)
 	_tap(map.get_viewport(), KEY_ENTER)
-	check(GameState.inventory.count("plant_meoru") == 1 and map.spelling.is_done(item_id) and map.needs.done.has(item_id) and completed_ids == [item_id], "choosing it with the item gives one (2 -> 1) and completes the need, through the spelling's word_completed")
+	check(not hud.word_select.is_open() and GameState.inventory.count("plant_meoru") == 2 and not map.spelling.is_done(item_id), "choosing it gives nothing (the give action does)")
+	var taker = _standing(map, "osori", Vector2(20.5, 0.0))
+	_put(map, map.player, 20.0, 0.0)
+	_tap(map.get_viewport(), KEY_G)
+	map._remove_animal(taker)
+	check(GameState.inventory.count("plant_meoru") == 1 and map.spelling.is_done(item_id) and map.needs.done.has(item_id) and completed_ids == [item_id], "G beside the animal gives one (2 -> 1) and completes the need, through the spelling's word_completed")
 	check(not map.spelling_hud.is_open() and not get_tree().paused, "...with no spelling view")
 	check(not map.open_spelling(item_id) and GameState.inventory.count("plant_meoru") == 1, "a done item need cannot be given again")
 	# 6 of 6.
@@ -12534,7 +12542,7 @@ func test_animals9biii_logic() -> void:
 	# The guide: data, timing, once, queue.
 	var gcfg: Dictionary = cfg["guide"]
 	check(is_equal_approx(float(gcfg["show_s"]), 4.0) and is_equal_approx(float(gcfg["prompts"]["start"]["delay_s"]), 2.0), "the guide data: 4 s shown, the start prompt after 2 s")
-	check(gcfg["prompts"]["start"]["text"] == "Watch an animal to find out what it wants." and gcfg["prompts"]["grab"]["text"] == "Grab letters from animals: {p1_pick} or click." and gcfg["prompts"]["spell"]["text"] == "Press {spell_open} to spell." and gcfg["prompts"]["give"]["text"] == "Press {spell_open} to give it.", "the four prompt texts are as briefed (the data holds the keys as {action} tokens)")
+	check(gcfg["prompts"]["start"]["text"] == "Watch an animal to find out what it wants." and gcfg["prompts"]["grab"]["text"] == "Grab letters from animals: {p1_pick} or click." and gcfg["prompts"]["spell"]["text"] == "Press {spell_open} to spell." and gcfg["prompts"]["give"]["text"] == "Press {give} to give it.", "the four prompt texts are as briefed (the data holds the keys as {action} tokens)")
 	var seen := {}
 	var guide = GuideScript.new(gcfg, seen)
 	guide.update(1.9)
@@ -12698,7 +12706,7 @@ func test_animals9biii_scene() -> void:
 		if guide.current != before and guide.current != "":
 			shown.append(guide.current)
 	check(shown == ["grab", "spell"] and guide.current == "" and not map.guide_hud.panel.visible, "the prompts play one after another and the panel is gone (%s)" % str(shown))
-	# Item need: "Press E to give it." only with the item in the backpack.
+	# Item need: "Press G to give it." only with the item in the backpack.
 	GameState.inventory.add("plant_meoru")
 	var item_entry := {}
 	for i in 3:
@@ -12714,7 +12722,7 @@ func test_animals9biii_scene() -> void:
 	check(not guide.has_seen("give") and guide.current == "" and guide.queued().is_empty(), "the give prompt waits while the item is not in the backpack")
 	GameState.inventory.add("plant_meoru")
 	map._update_guide(0.0)
-	check(guide.current == "give" and guide.text() == "Press E to give it.", "with the item in the backpack: 'Press E to give it.'")
+	check(guide.current == "give" and guide.text() == "Press G to give it.", "with the item in the backpack: 'Press G to give it.'")
 	map._update_guide(60.0)
 	check(guide.current == "" and guide.queued().is_empty() and GameState.guide_seen.size() == 4, "all four prompts were seen once and nothing repeats (%d seen)" % GameState.guide_seen.size())
 	# A restart keeps them seen; a new hike brings them back.
@@ -17139,18 +17147,18 @@ func test_remap_c2() -> void:
 	var pause_before := InputMap.action_get_events("pause").map(func(e): return e.as_text())
 	InputPrompts.note_event(_key_event(KEY_SPACE))
 	# Bind a key; the alternates stay.
-	var r: Dictionary = remap.bind_key("p1_pick", _key_event(KEY_G))
-	check(r["result"] == "ok" and _bound_keys("p1_pick") == [[KEY_G, 0]], "p1_pick is bound to G")
-	check(InputPrompts.label_for("p1_pick") == "G", "label_for follows the remap: G")
+	var r: Dictionary = remap.bind_key("p1_pick", _key_event(KEY_J))
+	check(r["result"] == "ok" and _bound_keys("p1_pick") == [[KEY_J, 0]], "p1_pick is bound to J")
+	check(InputPrompts.label_for("p1_pick") == "J", "label_for follows the remap: J")
 	r = remap.bind_key("p2_pick", _key_event(KEY_H))
 	check(r["result"] == "ok" and _bound_keys("p2_pick") == [[KEY_H, 0], [KEY_KP_ENTER, 2]], "p2_pick: its first key is replaced, the keypad Enter stays")
-	check(remap.bind_key("p1_pick", _key_event(KEY_G))["result"] == "ok" and _bound_keys("p1_pick") == [[KEY_G, 0]], "binding what it already is changes nothing")
+	check(remap.bind_key("p1_pick", _key_event(KEY_J))["result"] == "ok" and _bound_keys("p1_pick") == [[KEY_J, 0]], "binding what it already is changes nothing")
 	var guide = GuideScript.new(Content.mountain("hallasan")["animals"]["guide"], {})
 	guide.trigger("grab")
-	check(guide.text() == "Grab letters from animals: G or click.", "the guide text follows the remap at once")
+	check(guide.text() == "Grab letters from animals: J or click.", "the guide text follows the remap at once")
 	# A conflict swaps.
 	r = remap.bind_key("p1_pick", _key_event(KEY_H))
-	check(r["result"] == "swap" and r["other"] == "p2_pick" and _bound_keys("p1_pick") == [[KEY_H, 0]] and _bound_keys("p2_pick") == [[KEY_G, 0], [KEY_KP_ENTER, 2]], "binding H, which p2_pick has, swaps: p1_pick H, p2_pick G")
+	check(r["result"] == "swap" and r["other"] == "p2_pick" and _bound_keys("p1_pick") == [[KEY_H, 0]] and _bound_keys("p2_pick") == [[KEY_J, 0], [KEY_KP_ENTER, 2]], "binding H, which p2_pick has, swaps: p1_pick H, p2_pick J")
 	r = remap.bind_key("p1_left", _key_event(KEY_D))
 	check(r["result"] == "swap" and _bound_keys("p1_left") == [[KEY_D, 0]] and _bound_keys("p1_right") == [[KEY_A, 0]], "movement keys swap too: A and D")
 	# Reserved inputs are refused.
@@ -17174,13 +17182,13 @@ func test_remap_c2() -> void:
 	check(r2["result"] == "ok" and _has_pad_button("notebook_p1", JOY_BUTTON_RIGHT_STICK, 0) and _has_pad_button("notebook_p1", JOY_BUTTON_BACK, 0), "notebook_p1: the touchpad slot is replaced, Share/Create stays")
 	# Saved: only what differs.
 	var changes: Dictionary = remap.changes()
-	check(changes.has("p1_pick") and changes["p1_pick"]["key"] == [KEY_H, 0] and changes["p2_pick"]["key"] == [KEY_G, 0] and changes["spell_open"]["pad"] == JOY_BUTTON_LEFT_SHOULDER and not changes.has("p1_up") and not changes.has("tool_next"), "changes() holds exactly the slots that differ")
+	check(changes.has("p1_pick") and changes["p1_pick"]["key"] == [KEY_H, 0] and changes["p2_pick"]["key"] == [KEY_J, 0] and changes["spell_open"]["pad"] == JOY_BUTTON_LEFT_SHOULDER and not changes.has("p1_up") and not changes.has("tool_next"), "changes() holds exactly the slots that differ")
 	Settings.save_settings()
 	remap.reset_all()
 	check(_bound_keys("p1_pick") == [[KEY_SPACE, 0]] and _bound_keys("p2_pick") == [[KEY_ENTER, 0], [KEY_KP_ENTER, 2]] and _bound_keys("p1_left") == [[KEY_A, 0]] and _bound_keys("p1_right") == [[KEY_D, 0]], "reset restores the keys of project.godot")
 	check(_has_pad_button("spell_open", JOY_BUTTON_Y, 0) and _has_pad_button("tool_prev", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_pad_button("p2_pick", JOY_BUTTON_A, 1) and _has_pad_button("notebook_p1", JOY_BUTTON_TOUCHPAD, 0) and remap.changes().is_empty(), "...and the buttons; nothing differs any more")
 	Settings.load_settings()
-	check(_bound_keys("p1_pick") == [[KEY_H, 0]] and _bound_keys("p2_pick") == [[KEY_G, 0], [KEY_KP_ENTER, 2]] and _has_pad_button("spell_open", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_pad_button("tool_prev", JOY_BUTTON_Y, 0) and _has_pad_button("p2_pick", JOY_BUTTON_X, 1), "the remaps come back from the file")
+	check(_bound_keys("p1_pick") == [[KEY_H, 0]] and _bound_keys("p2_pick") == [[KEY_J, 0], [KEY_KP_ENTER, 2]] and _has_pad_button("spell_open", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_pad_button("tool_prev", JOY_BUTTON_Y, 0) and _has_pad_button("p2_pick", JOY_BUTTON_X, 1), "the remaps come back from the file")
 	check(InputMap.action_get_deadzone("p1_left") == 0.5 and InputMap.action_has_event("p1_left", _pad_axis(JOY_AXIS_LEFT_X, -1.0, 0)), "a remapped movement action keeps its stick and dead zone")
 	remap.reset_all()
 	Settings.save_settings()
@@ -17297,15 +17305,15 @@ func test_pause_screens_c2() -> void:
 	_tap(viewport, KEY_ESCAPE)
 	check(controls.capturing == "" and menu.is_open and menu.sub == "controls" and _bound_keys("p1_pick") == [[KEY_SPACE, 0]], "Esc cancels the capture; the menu and the screen stay; nothing is bound")
 	_tap_pad(viewport, JOY_BUTTON_A)
-	_tap(viewport, KEY_G)
-	check(controls.capturing == "" and _bound_keys("p1_pick") == [[KEY_G, 0]] and controls.slot_text(pick_row, 0) == "G", "the next key (G) is bound and shown")
+	_tap(viewport, KEY_J)
+	check(controls.capturing == "" and _bound_keys("p1_pick") == [[KEY_J, 0]] and controls.slot_text(pick_row, 0) == "J", "the next key (J) is bound and shown")
 	check(menu.is_open and menu.sub == "controls", "the captured key did not reach the menu or the map")
 	var probe := KeyProbe.new()
 	probe.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(probe)
 	_tap_pad(viewport, JOY_BUTTON_A)
 	_tap(viewport, KEY_Q)  # Q is the notebook's key: a swap
-	check(_bound_keys("p1_pick") == [[KEY_Q, 0]] and _bound_keys("notebook_p1") == [[KEY_G, 0]] and hud.notice_text() == "Swapped with Notebook (수첩).", "a key another action has swaps (%s)" % hud.notice_text())
+	check(_bound_keys("p1_pick") == [[KEY_Q, 0]] and _bound_keys("notebook_p1") == [[KEY_J, 0]] and hud.notice_text() == "Swapped with Notebook (수첩).", "a key another action has swaps (%s)" % hud.notice_text())
 	_tap_pad(viewport, JOY_BUTTON_A)
 	_tap(viewport, KEY_ESCAPE)
 	check(probe.seen == 0, "no captured key reached the unhandled stage (%d)" % probe.seen)
@@ -17975,3 +17983,306 @@ func test_foraging_props_b1a() -> void:
 	check(moved.is_empty(), "every stone and tree has the position, rotation and size it had %s" % str(moved.slice(0, 6)))
 	map.free()
 	_section_done("test_foraging_props_b1a")
+
+
+# ---- The give action (Prompt B1b) ----
+
+## An animal scene with the osori's 머루 need and then the duck's 미나리 need shown (both items
+## held). {"map", "meoru", "minari"} (the need entries).
+func _give_map() -> Dictionary:
+	GameState.new_hike()
+	InputPrompts.reset()
+	var map: Node3D = await _animals_map(22)
+	var made := {"map": map}
+	for case in [["meoru", "osori", "plant_meoru"], ["minari", "ori", "plant_minari"]]:
+		GameState.inventory.add(case[2])
+		for i in 4:
+			var entry: Dictionary = map.needs.discover(case[1])
+			if entry.is_empty():
+				continue
+			entry["walker"] = 0
+			map._on_need_discovered(entry)
+			if entry["kind"] == "item":
+				made[case[0]] = entry
+				break
+	return made
+
+
+## An animal of `kind_id` standing still at `at` (a duck on the water).
+func _standing(map: Node3D, kind_id: String, at: Vector2):
+	var walker = _spawn_kind(map, kind_id)
+	walker.held = true
+	walker.held_pos = at
+	walker.altitude = 0.0
+	return walker
+
+
+## One pull and release of R2 on a pad.
+func _pull_r2(viewport: Viewport, device := 0) -> void:
+	viewport.push_input(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0, device))
+	viewport.push_input(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0, device))
+
+
+## The note on screen after clearing it and doing `act`.
+func _note_after(map: Node3D, act: Callable) -> String:
+	map.tool_hud._note.visible = false
+	act.call()
+	return map.tool_hud.note_text()
+
+
+## Give (G, then R2) next to an osori that could take it: nothing happens and nothing is said.
+func _give_silent(map: Node3D, label: String) -> void:
+	var viewport := map.get_viewport()
+	map.tool_hud._note.visible = false
+	_tap(viewport, KEY_G)
+	_pull_r2(viewport)
+	check(map.press_give() == "" and map.tool_hud.note_text() == "" and map.needs.done.is_empty() and GameState.inventory.count("plant_meoru") == 1, "%s: give does nothing and says nothing" % label)
+
+
+## A give map with the controlled traveler at `here` and an osori 0.5 m beside.
+func _give_ready(here: Vector2) -> Node3D:
+	var made := await _give_map()
+	var map: Node3D = made["map"]
+	_put(map, map.player, here.x, here.y)
+	_standing(map, "osori", here + Vector2(0.5, 0.0))
+	return map
+
+
+func test_give_action() -> void:
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var here := Vector2(20.0, 0.0)
+
+	# ---- The reported failure: E / triangle only opens and closes the selection ----
+	for item in ["plant_meoru", "plant_minari"]:
+		for opener in [["E", ["key", KEY_E]], ["triangle", ["pad", JOY_BUTTON_Y, 0]]]:
+			var made := await _give_map()
+			var map: Node3D = made["map"]
+			var viewport := map.get_viewport()
+			var word_select = map.discovery_hud.word_select
+			_send_press(viewport, opener[1])
+			check(word_select.is_open() and word_select.words.has(item), "%s %s: the selection reaches the item entry" % [item, opener[0]])
+			_send_press(viewport, opener[1])
+			check(not word_select.is_open() and GameState.inventory.count(item) == 1 and not map.spelling.is_done(item), "%s %s pressed again only closes it: nothing is given" % [item, opener[0]])
+			map.free()
+	var map: Node3D = await _give_ready(here)
+	var viewport := map.get_viewport()
+	_tap_pad(viewport, JOY_BUTTON_Y, 1)
+	check(not map.discovery_hud.word_select.is_open(), "player 2's triangle never opened the selection (spell_open is player 1's pad)")
+
+	# ---- E / Cross on an item entry: the hint, nothing given ----
+	for way in [[["key", KEY_E], ["key", KEY_SPACE], "G"], [["key", KEY_E], ["key", KEY_ENTER], "G"], [["pad", JOY_BUTTON_Y, 0], ["pad", JOY_BUTTON_A, 0], "R2"]]:
+		map.tool_hud._note.visible = false
+		# (push_input skips window_input, where a consumed press still tells the prompts the device)
+		InputPrompts.note_event(_key_event(KEY_E) if way[0][0] == "key" else _pad_button(way[0][1]))
+		_send_press(viewport, way[0])
+		map.discovery_hud.word_select.index = map.discovery_hud.word_select.words.find("plant_meoru")
+		_send_press(viewport, way[1])
+		check(not map.discovery_hud.word_select.is_open() and map.tool_hud.note_text() == "Give with %s near the 오소리" % way[2], "choosing the item entry closes the selection and says how (%s)" % map.tool_hud.note_text())
+		check(GameState.inventory.count("plant_meoru") == 1 and not map.spelling.is_done("plant_meoru") and not map.spelling_hud.is_open() and not get_tree().paused, "...and gives nothing, even next to the animal")
+	InputPrompts.reset()
+	map.tool_hud._note.visible = false
+	map.open_spelling("plant_minari")
+	check(map.tool_hud.note_text() == "Give with G at the water's edge to the 오리", "a clicked duck entry says to give from the water's edge (%s)" % map.tool_hud.note_text())
+	# A word need is chosen as before; while it is spelled, give does nothing.
+	_tap(viewport, KEY_E)
+	_tap(viewport, KEY_ENTER)
+	check(map.spelling_hud.is_open() and not map.needs.is_item(map.spelling.open_id), "a word entry still opens the spelling view")
+	_give_silent(map, "spelling view open")
+	map.free()
+	get_tree().paused = false
+
+	# ---- G in reach, whichever traveler is controlled ----
+	for who in ["fernanda", "nestor"]:
+		var made := await _give_map()
+		map = made["map"]
+		if who == "nestor":
+			GameState.heart_units["fernanda"] = 0
+			map._sync_downed()
+		_put(map, map.player, here.x, here.y)
+		_standing(map, "osori", here + Vector2(1.15, 0.0))
+		var done: Array[String] = []
+		map.spelling.word_completed.connect(func(id: String) -> void: done.append(id))
+		_tap(map.get_viewport(), KEY_G)
+		check(GameState.controlled == who and GameState.inventory.count("plant_meoru") == 0 and map.needs.done.has("plant_meoru") and done == ["plant_meoru"], "%s: G gives to the animal 1.15 m away and the need is finished through the spelling" % who)
+		check(GameState.inventory.count("plant_minari") == 1 and map.needs.done.size() == 1, "...one item, one need")
+		map.free()
+
+	# ---- R2, either pad; once per pull ----
+	for device in [0, 1]:
+		var made := await _give_map()
+		map = made["map"]
+		viewport = map.get_viewport()
+		_put(map, map.player, here.x, here.y)
+		_standing(map, "osori", here + Vector2(0.6, 0.0))
+		_standing(map, "ori", here + Vector2(0.0, 0.9))
+		viewport.push_input(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 0.4, device))
+		check(map.needs.done.is_empty(), "pad %d: R2 pulled 0.4 does nothing (dead zone 0.5)" % device)
+		for value in [0.7, 0.9, 1.0, 0.8]:
+			viewport.push_input(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, value, device))
+		check(map.needs.done.size() == 1 and map.needs.done.has("plant_meoru") and InputPrompts.label_for("give") == "R2", "pad %d: one pull of R2 gives once, to the nearer animal" % device)
+		viewport.push_input(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0, device))
+		_pull_r2(viewport, device)
+		check(map.needs.done.size() == 2 and GameState.inventory.count("plant_minari") == 0, "pad %d: released and pulled again, it gives again" % device)
+		map.free()
+
+	# ---- Reach, nearest, missing item, echo ----
+	var made := await _give_map()
+	map = made["map"]
+	viewport = map.get_viewport()
+	_put(map, map.player, here.x, here.y)
+	var osori = _standing(map, "osori", here + Vector2(1.3, 0.0))
+	map.tool_hud._note.visible = false
+	_tap(viewport, KEY_G)
+	check(map.tool_hud.note_text() == "No animal in reach" and GameState.inventory.count("plant_meoru") == 1, "1.3 m away: nothing given, 'No animal in reach' (%s)" % map.tool_hud.note_text())
+	osori.held_pos = here + Vector2(0.9, 0.0)
+	viewport.push_input(_key_event(KEY_G, true, true))
+	check(map.needs.done.is_empty(), "a held (echoing) G does not give")
+	var duck = _standing(map, "ori", here + Vector2(0.0, 0.5))
+	_tap(viewport, KEY_G)
+	check(map.needs.done.keys() == ["plant_minari"] and GameState.inventory.count("plant_meoru") == 1, "of two animals the nearest gets it, though its need is the younger")
+	map._remove_animal(duck)
+	GameState.inventory.remove("plant_meoru")
+	map.tool_hud._note.visible = false
+	_tap(viewport, KEY_G)
+	check(map.tool_hud.note_text() == "It needs: 머루" and map.needs.done.size() == 1, "in reach without the item: 'It needs: 머루' (%s)" % map.tool_hud.note_text())
+	map._remove_animal(osori)
+	_standing(map, "noru", here + Vector2(0.5, 0.0))
+	map.tool_hud._note.visible = false
+	_tap(viewport, KEY_G)
+	check(map.tool_hud.note_text() == "No animal in reach", "an animal with no item need counts as none")
+	map.free()
+
+	# ---- The oldest need first ----
+	made = await _give_map()
+	map = made["map"]
+	viewport = map.get_viewport()
+	made["minari"]["from_kind"] = "osori"  # (the data gives a kind one item; two on one kind are made here)
+	_put(map, map.player, here.x, here.y)
+	_standing(map, "osori", here + Vector2(0.5, 0.0))
+	_tap(viewport, KEY_G)
+	check(map.needs.done.keys() == ["plant_meoru"], "two needs of one animal: the oldest first")
+	GameState.inventory.remove("plant_minari")
+	map.tool_hud._note.visible = false
+	_tap(viewport, KEY_G)
+	check(map.tool_hud.note_text() == "It needs: 미나리", "then the other one is asked for")
+	map.free()
+
+	# ---- Pause, backpack, downed, death beat ----
+	map = await _give_ready(here)
+	check(map.open_pause_menu(), "(setup) paused")
+	_give_silent(map, "paused")
+	map.free()
+	get_tree().paused = false
+	map = await _give_ready(here)
+	check(map.open_backpack(), "(setup) the backpack is open")
+	_give_silent(map, "backpack open")
+	map.close_backpack()
+	var hearts: Dictionary = GameState.heart_units.duplicate()
+	for id in GameState.TRAVELERS:
+		GameState.heart_units[id] = 0
+	_give_silent(map, "downed")
+	GameState.heart_units = hearts
+	map.begin_death_beat()
+	_give_silent(map, "death beat")
+	map.free()
+
+	# ---- The duck: from the water's edge ----
+	made = await _give_map()
+	map = made["map"]
+	viewport = map.get_viewport()
+	var center: Vector2 = map.lake_center
+	var edge: float = map.lake_radius
+	duck = _standing(map, "ori", center + Vector2(0.0, -3.0))
+	_put(map, map.player, center.x, center.y - edge - 1.3)
+	map.tool_hud._note.visible = false
+	_tap(viewport, KEY_G)
+	check(map.tool_hud.note_text() == "No animal in reach", "1.3 m from the water: the duck is out of reach")
+	_put(map, map.player, center.x, center.y - edge - 0.5)
+	duck.altitude = 3.0
+	_tap(viewport, KEY_G)
+	check(map.needs.done.is_empty(), "a duck flying over the middle of the lake cannot be given to")
+	duck.altitude = 0.0
+	_tap(viewport, KEY_G)
+	check(map.needs.done.has("plant_minari") and GameState.inventory.count("plant_minari") == 0, "at the water's edge, 9 m from the duck: the toss gives it")
+	map.free()
+	# A duck on its own route, not placed by hand.
+	made = await _give_map()
+	map = made["map"]
+	duck = _spawn_kind(map, "ori")
+	for i in 4000:
+		if duck.altitude <= 0.0 and map.in_lake(duck.position()):
+			break
+		duck.advance(0.05)
+	var out: Vector2 = (duck.position() - center).normalized()
+	_put(map, map.player, center.x + out.x * (edge + 0.4), center.y + out.y * (edge + 0.4))
+	var gap: float = duck.position().distance_to(Vector2(map.player.global_position.x, map.player.global_position.z))
+	_tap(map.get_viewport(), KEY_G)
+	check(map.needs.done.has("plant_minari") and gap > map.picking.pick_radius, "a swimming duck on its own route is given to from the shore (%.1f m away)" % gap)
+	map.free()
+
+	# ---- The sixth need met by giving ----
+	made = await _give_map()
+	map = made["map"]
+	var signals := [0]
+	map.needs_complete.connect(func() -> void: signals[0] += 1)
+	for kind_id in _animals_config()["needs"]["table"]:
+		var entry: Dictionary = map.needs.discover(kind_id)
+		if not entry.is_empty():
+			map._on_need_discovered(entry)
+	for entry in map.needs.entries:
+		if entry["id"] != "plant_meoru":
+			map.spelling.complete_word(entry["id"])
+	check(map.needs.entries.size() == 6 and map.needs.done.size() == 5 and signals[0] == 0, "(setup) five of six met")
+	_put(map, map.player, here.x, here.y)
+	_standing(map, "osori", here + Vector2(0.5, 0.0))
+	_tap(map.get_viewport(), KEY_G)
+	check(map.needs.done.size() == 6 and signals[0] == 1 and map.complete_hud.visible, "the sixth met by giving: 6/6 and needs_complete once")
+	map.free()
+
+	# ---- Prompts, remaps and the Controls row ----
+	InputPrompts.reset()
+	check(_has_key("give", KEY_G) and _bound_keys("give").size() == 1 and is_equal_approx(InputMap.action_get_deadzone("give"), 0.5), "give: G, dead zone 0.5")
+	check(InputMap.event_is_action(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0, 0), "give") and InputMap.event_is_action(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0, 1), "give"), "give: R2 on any pad")
+	var others: Array[String] = []
+	for action in InputMap.get_actions():
+		if action != "give" and not String(action).begins_with("ui_") and _has_key(action, KEY_G):
+			others.append(String(action))
+	check(others.is_empty(), "no other action of the game has G by default %s" % str(others))
+	var guide = GuideScript.new(_animals_config()["guide"], {})
+	guide.trigger("give")
+	check(InputPrompts.label_for("give") == "G" and guide.text() == "Press G to give it.", "keyboard: the prompt and the guide say G")
+	InputPrompts.note_event(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0))
+	check(InputPrompts.label_for("give") == "R2" and guide.text() == "Press R2 to give it.", "a pulled trigger switches them to R2")
+	InputPrompts.reset()
+	check(Settings.remap.bind_key("give", _key_event(KEY_J))["result"] == "ok" and InputPrompts.label_for("give") == "J" and guide.text() == "Press J to give it.", "a remapped key shows at once")
+	check(InputMap.event_is_action(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0, 0), "give") and Settings.remap.bind_pad("give", JOY_BUTTON_A)["result"] == "invalid", "...R2 stays, and cannot be rebound")
+	var swap: Dictionary = Settings.remap.bind_key("p1_pick", _key_event(KEY_J))
+	check(swap["result"] == "swap" and swap["other"] == "give" and _bound_keys("give") == [[KEY_SPACE, 0]], "giving its key to another action swaps them")
+	Settings.remap.reset_all()
+	made = await _give_map()
+	map = made["map"]
+	viewport = map.get_viewport()
+	_tap(viewport, KEY_ESCAPE)
+	_open_pause_screen(viewport, 3)
+	await _settle_layout()
+	var controls = map.pause_hud.controls_logic()
+	var at := -1
+	for i in controls.rows.size():
+		if controls.rows[i].get("action", "") == "give":
+			at = i
+	check(at >= 0 and controls.rows[at]["label"] == "Give" and controls.slot_text(at, 0) == "G" and controls.slot_text(at, 1) == "R2", "Controls: the Give row shows G and R2")
+	var key_button: Button = map.pause_hud._row_nodes[at]["key"]
+	var pad_button: Button = map.pause_hud._row_nodes[at]["pad"]
+	check(key_button.text == "G" and not key_button.disabled and pad_button.text == "R2" and pad_button.disabled, "...the R2 slot is shown read-only")
+	controls.focus_on(at)
+	controls.move_slot(1)
+	check(controls.slot == 0, "...and cannot take the focus")
+	map.free()
+	get_tree().paused = false
+	InputPrompts.reset()
+	GameState.new_hike()
+	get_window().size = window_before
+	await get_tree().process_frame
+	_section_done("test_give_action")

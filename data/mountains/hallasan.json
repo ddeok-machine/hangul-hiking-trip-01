@@ -494,6 +494,13 @@
       "click_pad_m": 0.3,
       "fly_font_size": 40
     },
+    "give": {
+      "_note": "Prompt B1b: the give action (G / R2) hands an item to an animal whose kind showed an unmet item need: within animals.grab_radius of the controlled traveler, or, for an animal on the lake (the ducks), from within grab_radius of the water's edge however far out it swims. The texts are the one-line notes; {item} and {animal} are Korean names, {give} the key or button.",
+      "no_animal_text": "No animal in reach",
+      "needs_text": "It needs: {item}",
+      "hint_text": "Give with {give} near the {animal}",
+      "hint_water_text": "Give with {give} at the water's edge to the {animal}"
+    },
     "watch": {
       "_note": "A traveler within 'radius' m of one animal for 'seconds' (the clock restarts if it steps out) shows one of that animal's needs (one need per animal, never more than needs.needs_total in all). 'ring' is the progress ring on the animal: pad_m outside its box, width_m thick, colour r, g, b, alpha.",
       "radius": 8.0,
@@ -534,7 +541,7 @@
         "start": {"delay_s": 2.0, "text": "Watch an animal to find out what it wants."},
         "grab": {"text": "Grab letters from animals: {p1_pick} or click."},
         "spell": {"text": "Press {spell_open} to spell."},
-        "give": {"text": "Press {spell_open} to give it."}
+        "give": {"text": "Press {give} to give it."}
       }
     },
     "heal_pickups": {

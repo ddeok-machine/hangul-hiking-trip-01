@@ -162,11 +162,12 @@ func _notice(text: String, seconds: float) -> void:
 
 
 ## What a slot shows: the key or button name (InputPrompts' naming), "Press ..." while capturing it.
+## A row with `fixed_pad` (Give: R2) has no pad slot to rebind, but shows its pad control.
 func slot_text(index: int, which: int) -> String:
 	if capturing != "" and index == focus and which == slot:
 		return String(texts["press_key" if which == KEY else "press_button"])
 	var action: String = rows[index]["action"]
-	if which == PAD and not (rows[index]["slots"] as Array).has("pad"):
+	if which == PAD and not (rows[index]["slots"] as Array).has("pad") and not rows[index].get("fixed_pad", false):
 		return String(texts["none"])
 	var shown: String = InputPrompts.key_label_of(action) if which == KEY else InputPrompts.pad_label_of(action)
 	return shown if shown != "" else String(texts["none"])

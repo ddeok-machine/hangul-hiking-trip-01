@@ -436,7 +436,7 @@ func _refresh_controls() -> void:
 				var style := _focused if here and which == _controls.slot else _plain
 				for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 					button.add_theme_stylebox_override(state, style if not button.disabled else _plain)
-				if button.disabled:
+				if button.disabled and not _controls.rows[i].get("fixed_pad", false):  # (a fixed control shows, greyed)
 					button.text = ""
 	_notice.text = _controls.message
 	_scroll_to.call_deferred(_controls.focus)

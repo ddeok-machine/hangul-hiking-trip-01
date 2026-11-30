@@ -326,6 +326,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("p1_pick") or event.is_action_pressed("p2_pick"):  # no echo: holding the key grabs once
 		pick_nearest()
 		get_viewport().set_input_as_handled()
+	elif InputPrompts.pressed(event, "give"):  # (a trigger counts once per pull; no echo)
+		press_give()
+		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("tool_next"):
 		cycle_tool()
 		get_viewport().set_input_as_handled()
@@ -736,11 +739,13 @@ func _update_guide(delta: float) -> void:
 
 
 ## A discovery-list entry was chosen (click or E): a word opens the spelling view and pauses
-## the map; an item is handed over if the backpack holds it. False if nothing happened.
+## the map. An item entry only says how to give it (the give action hands it over). False if
+## the view did not open.
 func open_spelling(id: String) -> bool:
 	discovery_hud.close_word_select()  # a click or a confirm both end keyboard selection
 	if needs.is_item(id):
-		return give_item(id)
+		_hint_give(id)
+		return false
 	if spelling_hud.is_open() or hint_hud.is_open() or not spelling.open(id, picks_allowed()):
 		return false
 	picking.cancel_walk()
@@ -760,6 +765,68 @@ func give_item(id: String) -> bool:
 		return false
 	spelling.complete_word(id)
 	return true
+
+
+## The give action (G, R2): the nearest animal in reach whose kind showed an unmet item need the
+## backpack can meet gets the item (its oldest such need first). Returns "given"; else, with a
+## note on screen, "needs" (an animal in reach wants an item the backpack lacks) or "no_animal";
+## "" if giving is not possible now (paused, a menu, backpack or view open, downed, dying).
+func press_give() -> String:
+	if get_tree().paused or restarting or _dim != null or spelling_hud.is_open() or not picks_allowed():
+		return ""
+	var me := _flat_of(player)
+	var best := ""
+	var best_distance := INF
+	var best_age := 0
+	var lacking := ""
+	var lacking_distance := INF
+	for walker in animal_nodes:
+		if not _in_give_reach(walker, me):
+			continue
+		var distance: float = walker.position().distance_to(me)
+		for age in needs.entries.size():  # the list is in the order shown: the oldest first
+			var entry: Dictionary = needs.entries[age]
+			if entry["kind"] != Needs.ITEM or entry["from_kind"] != walker.kind["id"] or spelling.is_done(String(entry["id"])):
+				continue
+			if GameState.inventory.count(String(entry["item"])) < 1:
+				if distance < lacking_distance:
+					lacking = String(entry["item"])
+					lacking_distance = distance
+				continue
+			if distance < best_distance or (is_equal_approx(distance, best_distance) and age < best_age):
+				best = String(entry["id"])
+				best_distance = distance
+				best_age = age
+			break
+	discovery_hud.close_word_select()
+	picking.cancel_walk()
+	if best != "" and give_item(best):
+		return "given"
+	var texts: Dictionary = config["give"]
+	if lacking != "":
+		tool_hud.show_note(String(texts["needs_text"]).replace("{item}", String(Content.item(lacking)["name_ko"])))
+		return "needs"
+	tool_hud.show_note(String(texts["no_animal_text"]))
+	return "no_animal"
+
+
+## In reach of the give action from `me`: within the grab radius, or, for an animal on the water,
+## from the water's edge (within the grab radius of it), however far out it swims.
+func _in_give_reach(walker, me: Vector2) -> bool:
+	if walker.position().distance_to(me) <= picking.pick_radius:
+		return true
+	return walker.habitat == "lake" and walker.altitude <= 0.05 and in_lake(walker.position()) 			and me.distance_to(lake_center) - lake_radius <= picking.pick_radius
+
+
+## An item entry was chosen: one line saying how and to whom it is given.
+func _hint_give(id: String) -> void:
+	if not picks_allowed() or spelling_hud.is_open() or spelling.is_done(id):
+		return
+	var kind_id := String(needs.entry_of(id)["from_kind"])
+	for kind in config["kinds"]:
+		if kind["id"] == kind_id:
+			var key := "hint_water_text" if (kind["habitat"] as Array).has("lake") else "hint_text"
+			tool_hud.show_note(InputPrompts.fill(String(config["give"][key]).replace("{animal}", String(kind["name_ko"]))))
 
 
 func _on_spelling_changed() -> void:

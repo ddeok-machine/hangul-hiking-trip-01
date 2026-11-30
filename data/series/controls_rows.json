@@ -126,12 +126,21 @@
     },
     {
       "action": "spell_open",
-      "label": "Spell / give",
+      "label": "Spell",
       "slots": [
         "key",
         "pad"
       ],
       "device": 0
+    },
+    {
+      "action": "give",
+      "label": "Give",
+      "slots": [
+        "key"
+      ],
+      "device": 0,
+      "fixed_pad": true
     },
     {
       "action": "tool_next",
