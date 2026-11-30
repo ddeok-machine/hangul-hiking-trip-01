@@ -184,12 +184,14 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_pause_screens_c2",
 	"test_walking_hardening",
 	"test_quit_c2",
+	"test_backpack_follow",
+	"test_foraging_props_b1a",
 ]
 
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 5174
+const MIN_CHECKS := 5233
 
 
 func check(condition: bool, label: String) -> void:
@@ -443,6 +445,9 @@ func _ready() -> void:
 	print("== Walking hardening, --pad-debug and the Quit screen (Prompt C3) ==")
 	test_walking_hardening()
 	await test_quit_c2()
+	print("== Backpack follows the selection; no box rocks (Prompt B1a) ==")
+	await test_backpack_follow()
+	test_foraging_props_b1a()
 	Settings.path = Settings.DEFAULT_PATH  # the run's own settings file goes now
 	if FileAccess.file_exists(RUN_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
@@ -689,7 +694,8 @@ func test_foraging() -> void:
 	check(is_equal_approx(map.stage_width, 64.0) and is_equal_approx(map.stage_depth, 24.0), "the stage is 64 x 24 m")
 	var density := float(config["props"]["density_per_100m2"])
 	var expected := roundi(density * map.ground_rect.get_area() / 100.0)
-	check(map.get_node("Props").get_child_count() == expected, "prop count follows the density value (%d)" % expected)
+	# B1a: every third slot (the box rocks) is empty; the stones are every slot i % 3 == 1.
+	check(_stone_count(map) == (expected + 1) / 3 and map.get_node("Props").get_child_count() == 112, "prop slots follow the density value (%d): %d stones, 112 props" % [expected, _stone_count(map)])
 	for t in map.travelers.values():
 		check(t.find_children("*", "Label3D", true, false).is_empty(), "%s has no name label" % t.name)
 
@@ -788,10 +794,16 @@ func test_foraging() -> void:
 	var dense: Node3D = load("res://scenes/foraging/foraging.tscn").instantiate()
 	add_child(dense)
 	dense.set_physics_process(false)
-	check(dense.get_node("Props").get_child_count() == roundi(original * 2.0 * map_area / 100.0), "doubling the density doubles the props")
+	# B1a: counted by the stones, which are exactly a third of the slots (boxes are not built).
+	check(_stone_count(dense) == (roundi(original * 2.0 * map_area / 100.0) + 1) / 3, "doubling the density doubles the prop slots (%d stones)" % _stone_count(dense))
 	config["props"]["density_per_100m2"] = original
 	dense.free()
 	_section_done("test_foraging")
+
+
+## The one-mesh props: the cylinder stones.
+func _stone_count(map: Node3D) -> int:
+	return map.get_node("Props").get_children().filter(func(n: Node) -> bool: return n.get_child_count() == 1).size()
 
 
 ## True if every sampled screen point looks at ground or backdrop: no sky
@@ -6565,7 +6577,7 @@ func test_drink_logic() -> void:
 	pack.open(true)
 	pack.open_choice(10, 10)
 	check(pack.escape() == "cancel_choice" and pack.is_open, "the first Esc only cancels the question")
-	check(pack.escape() == "close" and not pack.is_open and pack.selected == "" and not pack.choosing, "the next Esc closes, and the selection is forgotten")
+	check(pack.escape() == "close" and not pack.is_open and pack.selected == "ssanghwatang" and not pack.choosing, "the next Esc closes, and the selection is kept")
 	check(BackpackScript.hearts_number(3.5) == "3.5" and BackpackScript.hearts_number(5.0) == "5" and BackpackScript.hearts_number(0.5) == "0.5", "hearts read 3.5, 5 and 0.5")
 
 	# sync: the selection follows when its row goes.
@@ -6717,7 +6729,7 @@ func test_drink_scene() -> void:
 	# A real click on a button drinks.
 	_tap(viewport, KEY_TAB)
 	await _settle_layout()
-	check(pack.selected == "" and not hud.row_selected(0), "reopened: the selection did not survive the close")
+	check(pack.selected == "ssanghwatang" and hud.row_selected(0), "reopened: the selection survived the close")
 	_click_at(viewport, hud.row_rect(0).get_center())
 	await _settle_layout()
 	var labels_before: int = map.find_children("*", "Label3D", true, false).size()
@@ -6825,7 +6837,7 @@ func test_drink_input() -> void:
 	check(not pack.choosing and pack.is_open and pack.selected == "gongjindan", "Esc: question gone, backpack open, selection kept")
 	_tap(viewport, KEY_SPACE)
 	_tap(viewport, KEY_TAB)
-	check(not pack.is_open and not pack.choosing and pack.selected == "" and not get_tree().paused, "Tab with the question up closes the backpack and clears the state")
+	check(not pack.is_open and not pack.choosing and pack.selected == "gongjindan" and not get_tree().paused, "Tab with the question up closes the backpack and the question, keeping the selection")
 	for opener in [[KEY_TAB, 0, "Tab"], [KEY_SHIFT, 2, "right Shift"], [KEY_CTRL, 2, "right Ctrl"]]:
 		_tap(viewport, opener[0], opener[1])
 		check(pack.is_open and get_tree().paused, "%s still opens the backpack" % opener[2])
@@ -6833,7 +6845,7 @@ func test_drink_input() -> void:
 		_tap(viewport, KEY_SPACE)
 		check(pack.choosing, "(setup) %s: the question is up" % opener[2])
 		_tap(viewport, opener[0], opener[1])
-		check(not pack.is_open and not get_tree().paused and not pack.choosing and pack.selected == "", "%s still closes it, even with the question up" % opener[2])
+		check(not pack.is_open and not get_tree().paused and not pack.choosing and pack.selected != "", "%s still closes it, even with the question up" % opener[2])
 	_tap(viewport, KEY_ESCAPE)
 	check(map.pause_menu.is_open and not pack.is_open, "with the backpack closed Esc opens the pause menu")
 	_tap(viewport, KEY_ESCAPE)
@@ -6866,7 +6878,7 @@ func test_drink_restart() -> void:
 	map.backpack.select("gongjindan", GameState.inventory.items())
 	map.backpack_hud._ask()
 	check(map.backpack.choosing and map.backpack.selected == "gongjindan", "(setup) and a question is pending")
-	check(map.close_backpack() and not map.backpack.choosing and map.backpack.selected == "" and map.backpack.message == "", "closing clears the selection, the question and the message")
+	check(map.close_backpack() and not map.backpack.choosing and map.backpack.selected == "gongjindan" and map.backpack.message == "", "closing clears the question and the message and keeps the selection")
 	check(map.open_pause_menu(), "(setup) the pause menu is open")
 	map.pause_hud.choose(1)
 	map.pause_hud.choose(0)
@@ -8897,7 +8909,7 @@ func test_backpack_notebook_rows() -> void:
 	_tap(viewport, KEY_TAB)
 	check(not pack.is_open and not get_tree().paused and not pack.notebook_open, "Tab over a notebook opened from the list closes the panel and resumes the map")
 	_tap(viewport, KEY_TAB)
-	check(pack.is_open and not pack.notebook_open and pack.selected == "", "reopened, the list is back with nothing selected")
+	check(pack.is_open and not pack.notebook_open and pack.selected == "sucheop", "reopened, the list is back with the 수첩 still selected")
 	_tap(viewport, KEY_ESCAPE)
 	_remove_test_notes()
 	map.free()
@@ -17745,3 +17757,221 @@ func test_quit_c2() -> void:
 	main.free()
 	_c2_end()
 	_section_done("test_quit_c2")
+
+
+# ---- The backpack list follows the selection; foraging's box rocks are gone (Prompt B1a) ----
+
+const OLD_PROPS_PATH := "res://tests/fixtures/foraging_props_19441ca.txt"
+
+
+## Enough frames for the list to be laid out and scrolled.
+func _settle_scroll() -> void:
+	for i in 6:
+		await get_tree().process_frame
+
+
+## True if the selected row is wholly inside the part of the list that shows.
+func _selected_row_shown(hud) -> bool:
+	var view: Rect2 = hud._scroll.get_global_rect().grow(0.5)
+	for i in hud.row_count():
+		if hud.row_selected(i):
+			return hud._scroll.is_visible_in_tree() and view.encloses(hud.row_rect(i))
+	return false
+
+
+## One press (and release) of a key, a pad button or a push of the left stick.
+func _send_press(viewport: Viewport, press: Array) -> void:
+	if press[0] == "key":
+		_tap(viewport, press[1])
+	elif press[0] == "pad":
+		_tap_pad(viewport, press[1], press[2])
+	else:
+		for value in [press[1], 0.0]:
+			var event := _pad_axis(JOY_AXIS_LEFT_Y, value, press[2])
+			get_tree().root.window_input.emit(event)  # as a real event does: InputPrompts hears the release while paused
+			viewport.push_input(event)
+
+
+## Every plant, junk and gift items, then (added last) the two elixirs.
+func _fill_big_bag() -> void:
+	for id in ["plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "empty_bottle", "goranee_fang", "deer_antler", "noru_antler", "ddeok", "ssanghwatang", "gongjindan"]:
+		GameState.inventory.add(id)
+
+
+## From the first row, walks the cursor down every selectable row and round to the first, then
+## up (wrapping to the last) with each way of pressing. `label` names the scene.
+func _check_cursor_follows(map: Node3D, label: String) -> void:
+	var viewport := map.get_viewport()
+	var pack = map.backpack
+	var hud = map.backpack_hud
+	var ids: Array = BackpackScript.selectable_ids(hud._list_items())
+	var ways := [
+		["S", ["key", KEY_S], ["key", KEY_W]],
+		["the Down arrow (P2)", ["key", KEY_DOWN], ["key", KEY_UP]],
+		["the D-pad", ["pad", JOY_BUTTON_DPAD_DOWN, 0], ["pad", JOY_BUTTON_DPAD_UP, 0]],
+		["the D-pad (P2)", ["pad", JOY_BUTTON_DPAD_DOWN, 1], ["pad", JOY_BUTTON_DPAD_UP, 1]],
+		["the left stick", ["stick", 1.0, 0], ["stick", -1.0, 0]],
+		["the left stick (P2)", ["stick", 1.0, 1], ["stick", -1.0, 1]],
+	]
+	_send_press(viewport, ["key", KEY_S])  # shows the cursor
+	await _settle_scroll()
+	check(pack.selected == ids[0] and _selected_row_shown(hud), "%s: the cursor starts on the first row, in view" % label)
+	check(hud._rows.size.y > hud._scroll.size.y, "%s: (setup) the list is longer than its window" % label)
+	for way in ways:
+		var hidden: Array[String] = []
+		var wrong: Array[String] = []
+		for step in range(1, ids.size() + 1):  # down to the last row and on to the first
+			_send_press(viewport, way[1])
+			await _settle_scroll()
+			if pack.selected != ids[step % ids.size()]:
+				wrong.append(str(step))
+			if not _selected_row_shown(hud):
+				hidden.append(pack.selected)
+		check(wrong.is_empty(), "%s, %s: each press steps to the next row, wrapping to the first %s" % [label, way[0], str(wrong)])
+		check(hidden.is_empty(), "%s, %s: the selected row is in view after each step down (out of view: %s)" % [label, way[0], str(hidden)])
+		hidden.clear()
+		for step in range(1, ids.size() + 1):  # up: wraps to the last row first
+			_send_press(viewport, way[2])
+			await _settle_scroll()
+			if not _selected_row_shown(hud):
+				hidden.append(pack.selected)
+		check(pack.selected == ids[0] and hidden.is_empty(), "%s, %s: and after each step up, wrapping to the last (out of view: %s)" % [label, way[0], str(hidden)])
+
+
+## Steps down with `press` until `id` is selected (at most once round).
+func _step_to(map: Node3D, id: String, press: Array) -> void:
+	for i in BackpackScript.selectable_ids(map.backpack_hud._list_items()).size():
+		if map.backpack.selected == id:
+			break
+		_send_press(map.get_viewport(), press)
+	await _settle_scroll()
+
+
+func test_backpack_follow() -> void:
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	InputPrompts.reset()
+
+	# ---- The animal scene ----
+	GameState.new_hike()
+	var map: Node3D = await _animals_map()
+	_fill_big_bag()
+	for id in ["jamjarichae", "tteulchae", "deungsan_stick"]:
+		GameState.tools.add(id)
+	var viewport := map.get_viewport()
+	var pack = map.backpack
+	var hud = map.backpack_hud
+	check(map.open_backpack(), "(setup) animals: the backpack opens")
+	await _settle_scroll()
+	var ids: Array = BackpackScript.selectable_ids(hud._list_items())
+	check(ids.size() == 6 and ids[0] == "sucheop" and ids[1] == "ssanghwatang" and ids[2] == "gongjindan" and BackpackScript.is_tool_row(ids[5]), "animals: the cursor's rows are the notebook, the two elixirs and the three tools (%s)" % str(ids))
+	await _check_cursor_follows(map, "animals")
+
+	# An elixir reached by keys is drunk: 쌍화탕 with keys, 공진단 with the pad.
+	GameState.heart_units["nestor"] = 4
+	await _step_to(map, "ssanghwatang", ["key", KEY_S])
+	check(pack.selected == "ssanghwatang" and _selected_row_shown(hud), "animals: S reaches 쌍화탕, in view")
+	_tap(viewport, KEY_SPACE)
+	await _settle_scroll()
+	check(pack.choosing and hud.choice_visible() and _selected_row_shown(hud), "animals: with the question up the row stays in view")
+	_tap(viewport, KEY_SPACE)
+	await _settle_scroll()
+	check(int(GameState.heart_units["nestor"]) == 5 and GameState.inventory.count("ssanghwatang") == 0, "animals: Nestor drinks 쌍화탕")
+	check(pack.selected == "gongjindan" and _selected_row_shown(hud), "animals: the bag changed: the cursor moves to 공진단, in view")
+	_tap_pad(viewport, JOY_BUTTON_A)
+	await _settle_scroll()
+	_tap_pad(viewport, JOY_BUTTON_A)
+	await _settle_scroll()
+	check(int(GameState.heart_units["nestor"]) == 7 and GameState.inventory.count("gongjindan") == 0, "animals: and 공진단 with Cross")
+	check(pack.selected != "" and _selected_row_shown(hud), "animals: the cursor is still in view (%s)" % pack.selected)
+
+	# Reopening keeps the selection and brings it into view.
+	ids = BackpackScript.selectable_ids(hud._list_items())
+	await _step_to(map, ids[-1], ["key", KEY_S])
+	for closer in [["key", KEY_TAB], ["pad", JOY_BUTTON_X, 0]]:
+		_send_press(viewport, closer)
+		check(not pack.is_open, "(setup) animals: closed")
+		hud._scroll.scroll_vertical = 0  # so reopening has to scroll
+		_send_press(viewport, closer)
+		await _settle_scroll()
+		check(pack.is_open and pack.selected == ids[-1] and _selected_row_shown(hud), "animals: reopened (%s %d), the last tool is still selected and in view" % [closer[0], closer[1]])
+
+	# A bottle picked up while it is closed: the selection stays, and the new row is reachable.
+	_send_press(viewport, ["key", KEY_TAB])
+	GameState.inventory.add("ssanghwatang")
+	_send_press(viewport, ["key", KEY_TAB])
+	await _settle_scroll()
+	check(pack.selected == ids[-1] and _selected_row_shown(hud), "animals: after a bottle is found the same tool is selected and in view")
+	await _step_to(map, "ssanghwatang", ["pad", JOY_BUTTON_DPAD_DOWN, 0])
+	check(pack.selected == "ssanghwatang" and _selected_row_shown(hud), "animals: the new bottle is reached, in view")
+
+	# A selected row that went while the panel was closed gives way to its neighbour.
+	_send_press(viewport, ["key", KEY_TAB])
+	GameState.inventory.remove("ssanghwatang")
+	_send_press(viewport, ["key", KEY_TAB])
+	await _settle_scroll()
+	check(pack.selected != "" and pack.selected != "ssanghwatang" and _selected_row_shown(hud), "animals: a row that has gone leaves its neighbour selected (%s)" % pack.selected)
+	map.close_backpack()
+	map.free()
+	get_tree().paused = false
+
+	# ---- Foraging ----
+	map = await _drink_map({"sucheop": 1}, 4, 10)
+	_fill_big_bag()
+	check(map.open_backpack(), "(setup) foraging: the backpack opens")
+	await _settle_scroll()
+	await _check_cursor_follows(map, "foraging")
+	pack = map.backpack
+	hud = map.backpack_hud
+	viewport = map.get_viewport()
+	await _step_to(map, "gongjindan", ["key", KEY_S])
+	_send_press(viewport, ["key", KEY_TAB])
+	hud._scroll.scroll_vertical = 0
+	_send_press(viewport, ["key", KEY_TAB])
+	await _settle_scroll()
+	check(pack.selected == "gongjindan" and _selected_row_shown(hud), "foraging: reopened, 공진단 is still selected and in view")
+	map.close_backpack()
+	map.free()
+	get_tree().paused = false
+	_bare_hike()
+	InputPrompts.reset()
+	get_window().size = window_before
+	_section_done("test_backpack_follow")
+
+
+## Foraging's scattered props against the layout of commit 19441ca: the stones and trees are
+## where, how and as big as they were, and nothing else is built.
+func test_foraging_props_b1a() -> void:
+	_bare_hike()
+	var map: Node3D = load("res://scenes/foraging/foraging.tscn").instantiate()
+	add_child(map)
+	var old: PackedStringArray = FileAccess.get_file_as_string(OLD_PROPS_PATH).replace("\r", "").strip_edges().split("\n")
+	var props: Array = map.get_node("Props").get_children()
+	check(old.size() == 112 and props.size() == old.size(), "112 props: the 72 stones and 40 trees of before (%d)" % props.size())
+	var boxes := 0
+	for mesh in map.get_node("Props").find_children("*", "MeshInstance3D", true, false):
+		boxes += 1 if mesh.mesh is BoxMesh else 0
+	check(boxes == 0, "no box rock among the foraging props (%d)" % boxes)
+	var registered := 0
+	for cell in map._props_by_cell.values():
+		registered += cell.size()
+	check(registered == props.size() + map.get_node("Scenery").get_child_count(), "nothing is registered for a box that was not built")
+	var moved: Array[String] = []
+	for i in mini(old.size(), props.size()):
+		var halves: PackedStringArray = old[i].split(" | ")
+		var head: PackedStringArray = halves[0].split(" ")  # index kind x y z rotation
+		var meshes: PackedStringArray = halves[1].split(" ; ")  # cyl top bottom height @y
+		var prop: Node3D = props[i]
+		var same: bool = prop.position.distance_to(Vector3(float(head[2]), float(head[3]), float(head[4]))) < 0.001 and absf(angle_difference(prop.rotation.y, float(head[5]))) < 0.001 and prop.get_child_count() == meshes.size()
+		if same:
+			for m in meshes.size():
+				var want: PackedStringArray = meshes[m].split(" ")
+				var part: MeshInstance3D = prop.get_child(m)
+				var mesh := part.mesh as CylinderMesh
+				same = same and mesh != null and absf(mesh.top_radius - float(want[1])) < 0.001 and absf(mesh.bottom_radius - float(want[2])) < 0.001 and absf(mesh.height - float(want[3])) < 0.001 and absf(part.position.y - float(want[4].trim_prefix("@"))) < 0.001
+		if not same:
+			moved.append(head[0])
+	check(moved.is_empty(), "every stone and tree has the position, rotation and size it had %s" % str(moved.slice(0, 6)))
+	map.free()
+	_section_done("test_foraging_props_b1a")

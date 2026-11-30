@@ -13,6 +13,7 @@ extends RefCounted
 ##   open_choice() / cancel_choice()            the "who drinks" question
 ##   drink(inventory, traveler) -> Dictionary   one elixir gone, the traveler healed
 ##   escape() -> String                         "cancel_choice", "close_notebook", "close" or ""
+##   close()                                    closed; the selection is kept for the next open
 ##   reset()                                    selection, choice and message forgotten
 
 const NotebookLogic := preload("res://scenes/foraging/notebook.gd")
@@ -53,13 +54,17 @@ func open(allowed: bool) -> bool:
 	return true
 
 
-## Closes it and forgets the selection, the question and the message. False if it
-## was not open.
+## Closes it and forgets the question and the message; the selected row is kept, so
+## reopening starts there (sync() moves it if the row has gone). False if it was not open.
 func close() -> bool:
 	if not is_open:
 		return false
 	is_open = false
+	var kept := selected
+	var kept_row := _row
 	reset()
+	selected = kept
+	_row = kept_row
 	return true
 
 

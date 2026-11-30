@@ -2,7 +2,8 @@ extends CanvasLayer
 ## Fernanda's backpack: a panel titled "Fernanda's backpack" with one row per item
 ## in GameState.inventory (Korean name, English name, ×count, and the description
 ## in smaller text), or "Empty". Placed and sized from foraging.backpack_hud. It
-## runs while the tree is paused (process mode ALWAYS). The panel swallows clicks;
+## runs while the tree is paused (process mode ALWAYS). The list scrolls to keep the
+## selected row in view. The panel swallows clicks;
 ## the layer's root does not. Elixir rows can be selected (a click, or the
 ## players' movement keys and Space / Enter); selecting one asks who drinks it, and
 ## the answer drinks it (see Backpack). A row whose item has an icon (items.json) draws it on the left, `icon_size` pixels square.
@@ -25,6 +26,10 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 const ItemIcon := preload("res://scenes/foraging/item_icon.gd")
 const BackpackLogic := preload("res://scenes/foraging/backpack.gd")
 const BookLogic := preload("res://scenes/foraging/notebook.gd")
+
+## Frames after a redraw during which the list is scrolled to the selected row: the new rows
+## are laid out deferred, and wrapped text can take a second pass.
+const FOLLOW_FRAMES := 3
 
 ## The panel should close (key, Esc or the Close button). The map unpauses on this.
 signal close_requested
@@ -49,6 +54,7 @@ var _close_button: Button
 var _empty: Label
 var _scroll: ScrollContainer
 var _rows: VBoxContainer
+var _follow_frames := 0
 var _choice: PanelContainer
 var _choice_prompt: Label
 var _choice_buttons: Array[Button] = []
@@ -173,6 +179,9 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if _follow_frames > 0:
+		_follow_frames -= 1
+		_show_selected_row()
 	if _backpack.message != "":
 		_backpack.tick(delta)
 		_update_message()
@@ -197,6 +206,17 @@ func refresh() -> void:
 	_update_book(items)
 	_update_choice()
 	_update_message()
+	_follow_frames = FOLLOW_FRAMES
+
+
+## Scrolls the list just far enough that the selected row is wholly in view.
+func _show_selected_row() -> void:
+	if not _scroll.is_visible_in_tree():
+		return
+	for row in _rows.get_children():
+		if row.get_meta("item_id") == _backpack.selected:
+			_scroll.ensure_control_visible(row)
+			return
 
 
 ## Backpack keys, Esc and the selection keys. The map is paused while it is open,

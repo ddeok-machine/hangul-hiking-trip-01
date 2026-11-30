@@ -1506,8 +1506,10 @@ func _clear_of_keep_out(spot: Vector2) -> Vector2:
 	return spot
 
 
-## Rocks and trees scattered over the whole ground at the data's density.
-## Placeholder dressing: no collision.
+## Stones and trees scattered over the whole ground at the data's density.
+## Placeholder dressing: no collision. Every third slot (and a tree slot in the alpine
+## zone) is empty: it held a box rock. Its random draws are still made, so every stone
+## and tree stays where it was.
 func _build_props(props: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(props["seed"])
@@ -1516,20 +1518,19 @@ func _build_props(props: Dictionary) -> void:
 	for i in count:
 		var spot := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
 		spot = _clear_of_keep_out(spot)
-		var prop := Prop.new()
-		prop.position = Vector3(spot.x, terrain.height_at(spot.x), spot.y)
-		prop.rotation.y = rng.randf_range(0.0, TAU)
+		var turn := rng.randf_range(0.0, TAU)
 		# The alpine grassland has no forest: its trees are the 구상나무 scenery.
 		var kind := i % 3
 		if kind == 2 and zone_at(spot.x)["id"] == "alpine":
 			kind = 0
+		if kind == 0:
+			for draw in 3:  # the box's width, height and depth
+				rng.randf()
+			continue
+		var prop := Prop.new()
+		prop.position = Vector3(spot.x, terrain.height_at(spot.x), spot.y)
+		prop.rotation.y = turn
 		match kind:
-			0:
-				var box := BoxMesh.new()
-				box.size = Vector3(rng.randf_range(0.8, 1.6), rng.randf_range(0.5, 1.1), rng.randf_range(0.8, 1.4))
-				var rock := Traveler.gray_mesh(box, Color(0.38, 0.38, 0.4))
-				rock.position.y = box.size.y / 2.0
-				prop.add_child(rock)
 			1:
 				var cyl := CylinderMesh.new()
 				cyl.top_radius = rng.randf_range(0.3, 0.5)
