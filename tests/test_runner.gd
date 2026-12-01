@@ -2,6 +2,11 @@ extends Node
 ## Headless tests. Run:
 ##   godot --headless --path . res://tests/test_runner.tscn
 ## Exits with code 0 if everything passes, 1 otherwise.
+## User arguments (after --):
+##   --list             print every section name and exit
+##   --only=a,b         run just those sections, with or without the test_ prefix (a PARTIAL RUN:
+##                      no completeness checks)
+##   --timing           seconds, checks, static memory and orphan nodes per section
 
 const Foraging := preload("res://scenes/foraging/foraging.gd")
 
@@ -10,8 +15,11 @@ var failed := 0
 ## Each test section ends with _section_done("<its name>"). A script error stops a
 ## section before that line, so the section is missing from the list below.
 var finished: Array[String] = []
+## The placement seeds of the random foraging layouts the running section built, last built last.
+## A failed check prints them; -- --only=<section> --placement-seed=N builds that layout again.
+var _layout_seeds: Array[int] = []
 
-## Every section _ready() runs. Add a new section's name here when adding it.
+## Every section, in the order they run. Add a new section's name here when adding it.
 const EXPECTED_SECTIONS: Array[String] = [
 	"test_compose",
 	"test_curriculum",
@@ -144,6 +152,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_animals_handoff",
 	"test_animals_ground",
 	"test_animals_props",
+	"test_animals_water",
 	"test_animals_edges",
 	"test_animals_offscreen",
 	"test_animals_cover",
@@ -194,12 +203,79 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_ground_pickup",
 	"test_ground_lifetime",
 	"test_ground_rng",
+	"test_runner_helpers",
+]
+
+## The heading printed before a section (it covers the sections that follow, up to the next one).
+const HEADINGS := {
+	"test_compose": "Hangul engine",
+	"test_curriculum": "Curriculum",
+	"test_hallasan_words": "Hallasan words",
+	"test_game_state": "Game state",
+	"test_settings": "Settings",
+	"test_foraging": "Foraging map",
+	"test_terrain_data": "Terrain, zones and plants (data)",
+	"test_decoy_letters": "Decoy letters and discovery (data)",
+	"test_terrain_scene": "Terrain, plants and hover (scene)",
+	"test_discovery_scene": "Discovery list (scene)",
+	"test_backdrop_scene": "Backdrop and prop fade (scene)",
+	"test_picking_data": "Picking",
+	"test_basket_hud_data": "HUD clicks and basket layout",
+	"test_reach_data": "Keyboard picking, walk-up names, reach ring",
+	"test_spelling_data": "Spelling view",
+	"test_damage_data": "Spelling failure damage, gore, hearts, death",
+	"test_spares_data": "Spare plants",
+	"test_credits_logic": "Spare credits",
+	"test_walk_limit_data": "Walk limit toward the camera",
+	"test_keyboard_data": "Keyboard control in the spelling view",
+	"test_stuck_data": "Stuck check, countdown, music and monster",
+	"test_pause_menu_data": "Pause menu",
+	"test_items_data": "Items and Fernanda's backpack",
+	"test_decoy_gore_data": "Harm decoy gore beats",
+	"test_drink_data": "Drinking elixirs",
+	"test_placement_data": "Random decoys and chaos DDEOK piles",
+	"test_decoy_outcome_picks": "Full chaos decoys: outcomes, new gore beats, captions",
+	"test_plant_items_data": "Plant items, the 수첩 and notes",
+	"test_word_select_logic": "Keyboard word selection",
+	"test_ending_data": "Ending",
+	"test_animals_data": "Animal sightseeing scene (skeleton)",
+	"test_animals_ground": "Animal ground and props",
+	"test_animals_edges": "Animal screen edges, lake, off-screen entries",
+	"test_animals9b_data": "Animal letters, grabs and needs",
+	"test_animals9bii_logic": "Animal playtest fixes and healing sources",
+	"test_animals9biii_logic": "Animal English entries, picture bubbles, guide prompts",
+	"test_revive_logic": "Downed travelers and revive (both scenes)",
+	"test_tools9c_data": "Animal tools (Prompt 9c)",
+	"test_downed9cii_logic": "Downed countdown, no leaving, the monsters (Prompt 9c-ii)",
+	"test_hint9ciii_logic": "Hint letters (Prompt 9c-iii)",
+	"test_predators9d_data": "Predators: hunts, attacks, blocks (Prompt 9d)",
+	"test_exit9e_data": "Scene timer, bear, Exit Note 2, cairn and exit (Prompt 9e)",
+	"test_gifts9f_data": "Gifts, 도감 pages, trophies, more bottles, the dev kit (Prompt 9f)",
+	"test_gamepad_bindings": "Gamepad: bindings, prompts, both scenes (Prompt C1)",
+	"test_settings_c2": "Settings, vibration, remapping, the pause menu's new screens (Prompt C2)",
+	"test_walking_hardening": "Walking hardening, --pad-debug and the Quit screen (Prompt C3)",
+	"test_backpack_follow": "Backpack follows the selection; no box rocks (Prompt B1a)",
+	"test_give_action": "The give action (Prompt B1b)",
+	"test_backpack_rows": "Every row selectable, repeat on hold, the give notes (Prompt B1c-i)",
+	"test_drop_backpack": "Dropping items and picking them up (Prompt B1c-ii)",
+	"test_runner_helpers": "The runner's own helpers (Prompt T1)",
+}
+
+## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
+## [first, last] runs of EXPECTED_SECTIONS. Every other section starts with it on: the decoys at
+## the fixed places of the data and no piles. The first run is the 7d sections. The second is what
+## the sections after test_revive_scene have always run with.
+const RANDOM_LAYOUT_RUNS := [
+	["test_placement_data", "test_pile_restart"],
+	["test_tools9c_data", "test_ground_pickup"],
 ]
 
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 5798
+const MIN_CHECKS := 5799
+## How many random layouts a setup may roll to get the one it needs.
+const LAYOUT_TRIES := 50
 
 
 func check(condition: bool, label: String) -> void:
@@ -208,16 +284,157 @@ func check(condition: bool, label: String) -> void:
 	else:
 		failed += 1
 		print("  FAIL: ", label)
+		if not _layout_seeds.is_empty():
+			print("        random layout seeds (last built last): ", ", ".join(PackedStringArray(_layout_seeds.map(func(s: int) -> String: return str(s)))))
+
+
+## Notes the seed of every foraging map that rolls a random layout.
+func _watch_layout(node: Node) -> void:
+	if node.get_script() == Foraging:
+		node.ready.connect(_note_layout_seed.bind(node), CONNECT_ONE_SHOT)
+
+
+func _note_layout_seed(map: Node) -> void:
+	if map.layout.get("source", "legacy") != "legacy":
+		_layout_seeds.erase(map.placement_seed)
+		_layout_seeds.append(map.placement_seed)
 
 
 func _section_done(section: String) -> void:
 	finished.append(section)
+	_free_section()
+	_animals_with([])
+	_remove_test_notes()  # content a section registered (harmless when it did not)
+	_coarse_ground(false)
+
+
+## Building the ground image is most of what an animal map costs. A section that never reads its
+## pixels draws it at COARSE_PX_PER_M (nothing but the picture depends on it); _section_done()
+## puts the data's own value back.
+const COARSE_PX_PER_M := 1
+var _px_per_m = null  # the data's value while the coarse one is in
+
+
+func _coarse_ground(on := true) -> void:
+	var ground: Dictionary = Content.mountain("hallasan")["animals"]["ground"]
+	if on and _px_per_m == null:
+		_px_per_m = ground["px_per_m"]
+		ground["px_per_m"] = COARSE_PX_PER_M
+	elif not on and _px_per_m != null:
+		ground["px_per_m"] = _px_per_m
+		_px_per_m = null
+
+
+## The root's children before the first section (the autoloads and this runner).
+var _kept: Array[Node] = []
+## What the running section made that _section_done() has to take back: nodes that may never be
+## added to the tree, and [signal, callable] connections to objects that outlive the section.
+var _tracked: Array[Node] = []
+var _connections: Array = []
+
+
+## `node`, freed when the section is done (if the section has not freed it itself).
+func _track(node: Node):
+	_tracked.append(node)
+	return node
+
+
+## Connects, and disconnects when the section is done (if still connected then).
+func _connect(from: Signal, to: Callable) -> void:
+	from.connect(to)
+	_connections.append([from, to])
+
+
+## Disconnects and frees what the section made: the tracked connections and nodes, and anything
+## it left under the runner or the root (a map, a reloaded scene).
+func _free_section() -> void:
+	for pair in _connections:
+		if pair[0].is_connected(pair[1]):
+			pair[0].disconnect(pair[1])
+	_connections.clear()
+	for i in _tracked.size():
+		if is_instance_valid(_tracked[i]):
+			_tracked[i].free()
+	_tracked.clear()
+	for node in get_children():
+		node.free()
+	for node in get_tree().root.get_children():
+		if not _kept.has(node):
+			node.free()
+
+
+## Turns on exactly the named features of the animal scene (animals.gd `features`); the rest go
+## off. Every section starts with all of them off and says at its top what it needs.
+func _animals_with(names: Array) -> void:
+	for feature in AnimalsScript.features:
+		AnimalsScript.features[feature] = names.has(feature)
+	for feature in names:
+		if not AnimalsScript.features.has(feature):
+			check(false, "no such animal scene feature: " + feature)
+
+
+## The user arguments: {"list", "timing", "partial": bool, "only": the sections named, in run
+## order, "unknown": the names that are no section}.
+func _parse_args(user_args: Array) -> Dictionary:
+	var args := {"list": false, "timing": false, "partial": false, "only": [], "unknown": []}
+	var named := {}
+	for arg: String in user_args:
+		if arg == "--list":
+			args["list"] = true
+		elif arg == "--timing":
+			args["timing"] = true
+		elif arg == "--only" or arg.begins_with("--only="):
+			args["partial"] = true
+			for part in arg.trim_prefix("--only").trim_prefix("=").split(","):
+				var wanted := part.strip_edges()
+				var section := wanted if wanted.begins_with("test_") else "test_" + wanted
+				if EXPECTED_SECTIONS.has(section):
+					named[section] = true
+				else:
+					args["unknown"].append(wanted)
+	args["only"] = EXPECTED_SECTIONS.filter(func(section: String) -> bool: return named.has(section))
+	return args
+
+
+func _legacy_layout_for(section: String) -> bool:
+	var at := EXPECTED_SECTIONS.find(section)
+	for span in RANDOM_LAYOUT_RUNS:
+		if at >= EXPECTED_SECTIONS.find(span[0]) and at <= EXPECTED_SECTIONS.find(span[1]):
+			return false
+	return true
+
+
+## --timing: the sections slowest first, the total, and the three that grew static memory and the
+## orphan node count the most.
+func _print_timings(rows: Array, total_s: float) -> void:
+	var by := func(key: String) -> Array:
+		var sorted := rows.duplicate()
+		sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a[key] > b[key])
+		return sorted
+	print("\n== Timing (seconds, slowest first) ==")
+	for row in by.call("seconds"):
+		print("  %8.2f  %s" % [row["seconds"], row["section"]])
+	print("  %8.2f  total (%d sections)" % [total_s, rows.size()])
+	print("Most static memory kept:")
+	for row in by.call("memory_grew").slice(0, 3):
+		print("  %+.2f MB  %s" % [row["memory_grew"] / 1048576.0, row["section"]])
+	print("Most orphan nodes left:")
+	for row in by.call("orphans_grew").slice(0, 3):
+		print("  %+d  %s" % [row["orphans_grew"], row["section"]])
+	print("At the end: static memory %.2f MB, %d orphan nodes" % [OS.get_static_memory_usage() / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))])
 
 
 func _ready() -> void:
-	# The sections written before random decoys and chaos piles (Prompt 7d) expect the
-	# decoys at the fixed positions of the data and no piles; they run in the legacy
-	# layout. The 7d sections switch it off and build maps with pinned seeds.
+	var args := _parse_args(OS.get_cmdline_user_args())
+	if args["list"]:
+		for section in EXPECTED_SECTIONS:
+			print(section)
+		get_tree().quit(0)
+		return
+	if not args["unknown"].is_empty():
+		print("unknown section: '%s' (-- --list prints the names)" % "', '".join(PackedStringArray(args["unknown"])))
+		get_tree().quit(1)
+		return
 	# The run never touches the real settings file, a window or a controller: its own settings
 	# file (deleted at the end), a window function and a rumble that do nothing.
 	Settings.path = RUN_PATH
@@ -226,255 +443,55 @@ func _ready() -> void:
 	if FileAccess.file_exists(RUN_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
 	Settings.load_settings()
-	Foraging.legacy_layout = true
-	AnimalsScript.tools_enabled = false  # the animal sections before Prompt 9c expect no tools in the scene; the 9c section turns them on
-	AnimalsScript.hints_enabled = false  # nor a hint letter pausing a long run; the 9c-iii section turns them on
-	AnimalsScript.predators_enabled = false  # nor predators hunting and attacking; the 9d section turns them on
-	AnimalsScript.timer_enabled = false  # nor the hidden scene timer's bear; the 9e section turns it on
-	AnimalsScript.exit_enabled = false  # nor a cairn and a wall before it; the 9e section turns them on
-	AnimalsScript.gifts_enabled = false  # nor the animals' gifts and pages; the 9f section turns them on
-	print("== Hangul engine ==")
-	test_compose()
-	print("== Curriculum ==")
-	test_curriculum()
-	print("== Hallasan words ==")
-	test_hallasan_words()
-	print("== Game state ==")
-	test_game_state()
-	test_heart_units()
-	print("== Settings ==")
-	test_settings()
-	print("== Foraging map ==")
-	test_foraging()
-	print("== Terrain, zones and plants (data) ==")
-	test_terrain_data()
-	test_zones_data()
-	test_plants_data()
-	test_backdrop_data()
-	test_fade_and_tooltip_data()
-	test_names_and_colors_data()
-	print("== Decoy letters and discovery (data) ==")
-	test_decoy_letters()
-	test_discovery_logic()
-	print("== Terrain, plants and hover (scene) ==")
-	await test_terrain_scene()
-	print("== Discovery list (scene) ==")
-	test_discovery_scene()
-	print("== Backdrop and prop fade (scene) ==")
-	test_backdrop_scene()
-	test_prop_fade()
-	print("== Picking ==")
-	test_picking_data()
-	test_picking_logic()
-	test_steam_sound()
-	await test_picking_scene()
-	print("== HUD clicks and basket layout ==")
-	test_basket_hud_data()
-	await test_hud_clicks_and_layout()
-	print("== Keyboard picking, walk-up names, reach ring ==")
-	test_reach_data()
-	test_reach_logic()
-	await test_reach_scene()
-	print("== Spelling view ==")
-	test_spelling_data()
-	test_spelling_logic()
-	await test_spelling_scene()
-	print("== Spelling failure damage, gore, hearts, death ==")
-	test_damage_data()
-	test_damage_logic()
-	await test_hearts_scene()
-	print("== Spare plants ==")
-	test_spares_data()
-	test_spares_logic()
-	await test_spares_scene()
-	await test_spares_real_events()
-	print("== Spare credits ==")
-	test_credits_logic()
-	await test_credits_scene()
-	await test_credits_real_events()
-	print("== Walk limit toward the camera ==")
-	test_walk_limit_data()
-	await test_walk_limit_scene()
-	print("== Keyboard control in the spelling view ==")
-	test_keyboard_data()
-	test_cursor_logic()
-	await test_keyboard_scene()
-	print("== Stuck check, countdown, music and monster ==")
-	test_stuck_data()
-	test_stuck_logic()
-	test_stuck_brute_force()
-	test_countdown_logic()
-	test_kill_timeline()
-	test_stuck_music()
-	await test_stuck_playtest()
-	await test_stuck_scene()
-	await test_stuck_monster()
-	await test_stuck_real_events()
-	print("== Pause menu ==")
-	test_pause_menu_data()
-	test_pause_menu_logic()
-	await test_pause_menu_scene()
-	await test_pause_menu_ignored()
-	await test_pause_menu_input()
-	await test_pause_menu_restart()
-	print("== Items and Fernanda's backpack ==")
-	test_items_data()
-	test_inventory_logic()
-	test_inventory_game_state()
-	test_backpack_data()
-	test_backpack_logic()
-	await test_backpack_scene()
-	await test_backpack_ignored()
-	await test_backpack_restart()
-	test_backpack_input()
-	test_ddeok_item()
-	test_reward_table()
-	await test_reward_pick()
-	await test_harm_pick()
-	await test_backpack_icons()
-	print("== Harm decoy gore beats ==")
-	test_decoy_gore_data()
-	test_decoy_gore_logic()
-	await test_decoy_gore_scene()
-	await test_decoy_gore_gating()
-	await test_decoy_gore_countdown()
-	await test_decoy_gore_lethal()
-	await test_decoy_gore_restart()
-	print("== Drinking elixirs ==")
-	test_drink_data()
-	test_drink_logic()
-	await test_drink_scene()
-	await test_drink_input()
-	await test_drink_restart()
-	print("== Random decoys and chaos DDEOK piles ==")
-	Foraging.legacy_layout = false
-	await test_placement_data()
-	test_placement_logic()
-	test_chaos_piles_logic()
-	test_decoy_roll_stats()
-	await test_placement_timing()
-	await test_legacy_default()
-	await test_decoys_at_any_position()
-	print("== Full chaos decoys: outcomes, new gore beats, captions ==")
-	await test_decoy_outcome_picks()
-	test_new_gore_data()
-	await test_new_gore_scene()
-	await test_new_gore_flow()
-	await test_gore_captions()
-	await test_hidden_outcome()
-	await test_slot_generator()
-	await test_pile_pickup()
-	await test_pile_restart()
-	print("== Plant items, the 수첩 and notes ==")
-	Foraging.legacy_layout = true  # the decoys at their fixed places, as the older backpack sections expect
-	test_plant_items_data()
-	test_notebook_logic()
-	await test_word_rewards()
-	await test_scene_loot_rules()
-	await test_backpack_notebook_rows()
-	await test_notebook_pages_scene()
-	await test_notebook_fit()
-	test_notebook_input()
-	await test_notebook_quick_keys()
-	print("== Keyboard word selection ==")
-	test_word_select_logic()
-	await test_word_select_scene()
-	await test_debug_notes()
-	print("== Ending ==")
-	test_ending_data()
-	test_pending_bank()
-	test_ending_logic()
-	await test_ending_keys()
-	await test_ending_note()
-	await test_ending_flight_follows()
-	await test_ending_landing_spots()
-	await test_ending_exit()
-	await test_ending_leftovers()
-	print("== Animal sightseeing scene (skeleton) ==")
-	test_animals_data()
-	test_animals_crossing()
-	await test_animals_scene()
-	await test_animals_handoff()
-	print("== Animal ground and props ==")
-	test_animals_ground()
-	await test_animals_props()
-	await test_animals_water()
-	print("== Animal screen edges, lake, off-screen entries ==")
-	await test_animals_edges()
-	test_animals_offscreen()
-	await test_animals_cover()
-	print("== Animal letters, grabs and needs ==")
-	test_animals9b_data()
-	test_animals9b_needs()
-	test_animals9b_supply()
-	test_animals9b_grab_logic()
-	await test_animals9b_scene()
-	await test_animals9b_needs_scene()
-	print("== Animal playtest fixes and healing sources ==")
-	test_animals9bii_logic()
-	await test_animals9bii_scene()
-	print("== Animal English entries, picture bubbles, guide prompts ==")
-	test_animals9biii_logic()
-	await test_animals9biii_scene()
-	print("== Downed travelers and revive (both scenes) ==")
-	test_revive_logic()
-	await test_revive_scene()
-	print("== Animal tools (Prompt 9c) ==")
-	test_tools9c_data()
-	test_tools9c_logic()
-	await test_tools9c_scene()
-	print("== Downed countdown, no leaving, the monsters (Prompt 9c-ii) ==")
-	test_downed9cii_logic()
-	await test_downed9cii_scene()
-	print("== Hint letters (Prompt 9c-iii) ==")
-	test_hint9ciii_logic()
-	await test_hint9ciii_scene()
-	print("== Predators: hunts, attacks, blocks (Prompt 9d) ==")
-	test_predators9d_data()
-	test_predators9d_logic()
-	await test_predators9d_scene()
-	print("== Scene timer, bear, Exit Note 2, cairn and exit (Prompt 9e) ==")
-	test_exit9e_data()
-	test_exit9e_logic()
-	await test_exit9e_scene()
-	await test_exit9e_placeholder()
-	print("== Gifts, 도감 pages, trophies, more bottles, the dev kit (Prompt 9f) ==")
-	test_gifts9f_data()
-	test_gifts9f_logic()
-	await test_gifts9f_scene()
-	print("== Gamepad: bindings, prompts, both scenes (Prompt C1) ==")
-	test_gamepad_bindings()
-	test_gamepad_prompts()
-	await test_gamepad_scenes()
-	print("== Settings, vibration, remapping, the pause menu's new screens (Prompt C2) ==")
-	test_settings_c2()
-	test_remap_c2()
-	await test_pause_screens_c2()
-	print("== Walking hardening, --pad-debug and the Quit screen (Prompt C3) ==")
-	test_walking_hardening()
-	await test_quit_c2()
-	print("== Backpack follows the selection; no box rocks (Prompt B1a) ==")
-	await test_backpack_follow()
-	test_foraging_props_b1a()
-	print("== The give action (Prompt B1b) ==")
-	await test_give_action()
-	print("== Every row selectable, repeat on hold, the give notes (Prompt B1c-i) ==")
-	await test_backpack_rows()
-	await test_backpack_repeat()
-	await test_give_messages()
-	print("== Dropping items and picking them up (Prompt B1c-ii) ==")
-	await test_drop_backpack()
-	await test_ground_pickup()
-	await test_ground_lifetime()
-	await test_ground_rng()
+	_animals_with([])
+	_kept = get_tree().root.get_children()
+	get_tree().node_added.connect(_watch_layout)
+	var partial: bool = args["partial"]
+	if partial:
+		print("PARTIAL RUN: %d of %d sections" % [args["only"].size(), EXPECTED_SECTIONS.size()])
+	var heading := ""
+	var shown := ""
+	var rows: Array = []
+	var run_started := Time.get_ticks_msec()
+	for section in EXPECTED_SECTIONS:
+		heading = HEADINGS.get(section, heading)
+		if partial and not args["only"].has(section):
+			continue
+		if heading != shown:
+			print("== %s ==" % heading)
+			shown = heading
+		Foraging.legacy_layout = _legacy_layout_for(section)
+		_layout_seeds.clear()
+		var started := Time.get_ticks_msec()
+		var checks_before := passed + failed
+		var memory_before := OS.get_static_memory_usage()
+		var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+		await call(section)
+		for frame in 2:  # what the section queued for deletion goes before the next one starts
+			await get_tree().process_frame
+		if args["timing"]:
+			var memory := OS.get_static_memory_usage()
+			var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+			var row := {"section": section, "seconds": (Time.get_ticks_msec() - started) / 1000.0, "memory_grew": memory - memory_before, "orphans_grew": orphans - orphans_before}
+			rows.append(row)
+			print("  [%s: %.2f s, %d checks, static memory %.2f MB, %d orphan nodes]" % [section, row["seconds"], passed + failed - checks_before, memory / 1048576.0, orphans])
+	_layout_seeds.clear()  # the checks below belong to no section
+	if args["timing"]:
+		_print_timings(rows, (Time.get_ticks_msec() - run_started) / 1000.0)
 	Settings.path = Settings.DEFAULT_PATH  # the run's own settings file goes now
 	if FileAccess.file_exists(RUN_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
-	for section in EXPECTED_SECTIONS:
+	for section in (args["only"] if partial else EXPECTED_SECTIONS):
 		if not finished.has(section):
 			check(false, "section did not run to its end: " + section)
-	check(passed + failed >= MIN_CHECKS, "at least %d checks ran (%d)" % [MIN_CHECKS, passed + failed])
+	if partial:
+		print("\nPARTIAL RUN: the completeness checks (MIN_CHECKS, every section) were skipped")
+	else:
+		check(passed + failed >= MIN_CHECKS, "at least %d checks ran (%d)" % [MIN_CHECKS, passed + failed])
 	print("\n%d passed, %d failed" % [passed, failed])
+	# A sound a section started and freed is released by the audio server a moment later; quitting
+	# at once reports it as leaked.
+	await get_tree().create_timer(0.5).timeout
 	get_tree().quit(0 if failed == 0 else 1)
 
 
@@ -554,25 +571,21 @@ func test_hallasan_words() -> void:
 
 func test_game_state() -> void:
 	GameState.game_id = "hallasan"
-	GameState.new_hike(0)
+	GameState.new_hike()
 	check(GameState.heart_units["nestor"] == 10 and GameState.heart_units["fernanda"] == 10, "5 hearts (10 units) at the start of the hike")
 	GameState.begin_scene("foraging")
 	check(not GameState.damage("nestor", "eye_branch"), "first hit doesn't kill")
 	check(GameState.heart_units["nestor"] == 8, "damage removes exactly one heart")
 	check(GameState.heart_units["fernanda"] == 10, "the other traveler is untouched")
-	check(GameState.score_word("머루") == 10 and GameState.ddeok == 10, "review word scores the review value")
 	GameState.begin_scene("animals")
 	check(GameState.heart_units["nestor"] == 8, "no refill between scenes")
-	check(GameState.score_word("고사리") == 30 and GameState.ddeok == 40, "bonus guess scores the bonus value")
-	check(GameState.score_word("노루", true) == 100, "monster capture scores its value")
-	GameState.ddeok = 40
 	GameState.begin_scene("monster")
 	var deaths := []
 	var on_death := func(dead, survivor, injury): deaths.append([dead, survivor, injury])
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	var downs := []
 	var on_down := func(who, injury): downs.append([who, injury])
-	GameState.traveler_downed.connect(on_down)
+	_connect(GameState.traveler_downed, on_down)
 	GameState.heart_units["nestor"] = 2
 	var died := GameState.damage("nestor", "antler_skewer")
 	check(not died and GameState.is_downed("nestor"), "1 heart to 0 downs that traveler; the scene does not end (9b-iv: was 'kills')")
@@ -585,10 +598,8 @@ func test_game_state() -> void:
 	GameState.travelers_died.disconnect(on_death)
 	GameState.traveler_downed.disconnect(on_down)
 	GameState.heart_units["fernanda"] = 10  # (the snapshot below restores it anyway)
-	GameState.add_ddeok(100)
 	GameState.restart_scene()
 	check(GameState.heart_units["nestor"] == 8 and GameState.heart_units["fernanda"] == 10, "restart restores both travelers' hearts")
-	check(GameState.ddeok == 40, "restart restores ddeok from the scene's start")
 	GameState.difficulty = "easy"
 	var easy := GameState.time_limit("머리")
 	GameState.difficulty = "diffi"
@@ -603,15 +614,15 @@ func test_heart_units() -> void:
 	check(GameState.units_per_heart() == 2 and GameState.max_units() == 10, "Hallasan: 5 hearts are 10 units")
 	var changes := []
 	var on_change := func(t, units): changes.append([t, units])
-	GameState.hearts_changed.connect(on_change)
+	_connect(GameState.hearts_changed, on_change)
 	var deaths := []
 	var on_death := func(dead, survivor, injury): deaths.append(dead)
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	var downs := []
 	var on_down := func(who, injury): downs.append(who)
-	GameState.traveler_downed.connect(on_down)
+	_connect(GameState.traveler_downed, on_down)
 
-	_bare_hike(0)
+	_bare_hike()
 	check(GameState.heart_units["nestor"] == 10 and GameState.heart_units["fernanda"] == 10, "hike start: everyone at max units")
 	GameState.begin_scene("units")
 	check(not GameState.damage_units("nestor", 1), "a half hit doesn't kill")
@@ -621,12 +632,12 @@ func test_heart_units() -> void:
 	check(changes.back() == ["nestor", 9], "hearts_changed carries units on damage")
 	GameState.damage_units("nestor", 1)
 	check(GameState.heart_units["nestor"] == 8 and not GameState.has_half("nestor"), "two half hits equal one whole heart")
-	_bare_hike(0)
+	_bare_hike()
 	GameState.damage("fernanda", "test")
 	check(GameState.heart_units["fernanda"] == 8, "the whole-heart damage call takes exactly 2 units")
 
 	# Heal: caps, no-op on the dead, exact round trip.
-	_bare_hike(0)
+	_bare_hike()
 	GameState.heal("nestor", 1)
 	check(GameState.heart_units["nestor"] == 10, "heal caps at max")
 	GameState.damage_units("nestor", 3)
@@ -638,7 +649,7 @@ func test_heart_units() -> void:
 	check(GameState.heart_units["nestor"] == 8, "heal raises by exactly the units given")
 
 	# Floor and death.
-	_bare_hike(0)
+	_bare_hike()
 	deaths.clear()
 	GameState.heart_units["nestor"] = 1
 	check(not GameState.damage_units("nestor", 5, "x"), "damage past 0 downs one traveler, not the scene (9b-iv: was 'kills')")
@@ -650,7 +661,7 @@ func test_heart_units() -> void:
 	check(GameState.damage_units("fernanda", 99, "x") and deaths == ["fernanda"], "the second one down ends the scene, announced once (9b-iv)")
 
 	# Restart restores an odd unit count exactly.
-	_bare_hike(0)
+	_bare_hike()
 	GameState.damage_units("fernanda", 3)
 	GameState.begin_scene("odd")
 	GameState.damage_units("fernanda", 4)
@@ -663,7 +674,7 @@ func test_heart_units() -> void:
 	GameState.hearts_changed.disconnect(on_change)
 	GameState.travelers_died.disconnect(on_death)
 	GameState.traveler_downed.disconnect(on_down)
-	_bare_hike(0)
+	_bare_hike()
 	_section_done("test_heart_units")
 
 
@@ -675,7 +686,7 @@ func test_settings() -> void:
 	check(not Settings.romanization and not Settings.english_subtitles, "settings default to off")
 	var events := []
 	var on_change := func(key, value): events.append([key, value])
-	Settings.setting_changed.connect(on_change)
+	_connect(Settings.setting_changed, on_change)
 	Settings.set_romanization(true)
 	check(events == [["romanization", true]], "changing a setting emits a signal")
 	Settings.set_romanization(true)
@@ -1308,8 +1319,8 @@ func _down_both() -> void:
 	GameState.damage_units("nestor", 99, "test")
 
 
-func _bare_hike(starting_ddeok := -1) -> void:
-	GameState.new_hike(starting_ddeok)
+func _bare_hike() -> void:
+	GameState.new_hike()
 	GameState.inventory.clear()
 	GameState.begin_scene("")
 
@@ -2857,8 +2868,8 @@ func test_damage_logic() -> void:
 	var damage = DamageScript.new(config)
 	var deaths := []
 	var on_death := func(dead, survivor, injury): deaths.append([dead, survivor, injury])
-	GameState.travelers_died.connect(on_death)
-	_bare_hike(0)
+	_connect(GameState.travelers_died, on_death)
+	_bare_hike()
 	check(damage.settle() == {"failures": 0, "died": false} and GameState.heart_units["nestor"] == 10, "settling with nothing queued changes nothing")
 	damage.queue_failure()
 	check(GameState.heart_units["nestor"] == 10 and GameState.heart_units["fernanda"] == 10, "queuing a failure costs nothing yet")
@@ -2867,7 +2878,7 @@ func test_damage_logic() -> void:
 	check(GameState.heart_units["nestor"] == 10 - step and GameState.heart_units["fernanda"] == 10 - step and GameState.heart_units["nestor"] == 9, "a failure lowers BOTH travelers by failure_damage_units (10 -> 9)")
 	check(damage.settle()["failures"] == 0, "a failure is applied once")
 	# Ten in a row, settled one at a time: the tenth kills, once.
-	_bare_hike(0)
+	_bare_hike()
 	deaths.clear()
 	var died_at := []
 	for i in 10:
@@ -2878,7 +2889,7 @@ func test_damage_logic() -> void:
 	check(deaths == [["fernanda", "nestor", "spelling"]], "the end was announced exactly once, naming the one downed last, with the injury 'spelling' (9b-iv: was nestor first)")
 	check(GameState.heart_units["nestor"] == 0 and GameState.heart_units["fernanda"] == 0, "equal hearts: the failure that downs one downs the other too (9b-iv: was 'the survivor's units are left as they were')")
 	# Unequal hearts: only the one who reaches 0 is downed, and the downed take no more damage.
-	_bare_hike(0)
+	_bare_hike()
 	deaths.clear()
 	GameState.heart_units["nestor"] = 1
 	damage.queue_failure()
@@ -2891,7 +2902,7 @@ func test_damage_logic() -> void:
 	damage.queue_failure()
 	result = damage.settle()
 	check(result["died"] and deaths == [["fernanda", "nestor", "spelling"]], "when the standing one goes down the scene ends, once (9b-iv)")
-	_bare_hike(0)
+	_bare_hike()
 	deaths.clear()
 	for i in 10:
 		damage.queue_failure()
@@ -2900,7 +2911,7 @@ func test_damage_logic() -> void:
 	check(damage.settle() == {"failures": 0, "died": false} and deaths.size() == 1, "failures after the death do nothing and announce nothing")
 	# Ten queued at once and twelve queued at once.
 	for count in [10, 12]:
-		_bare_hike(0)
+		_bare_hike()
 		deaths.clear()
 		for i in count:
 			damage.queue_failure()
@@ -2908,7 +2919,7 @@ func test_damage_logic() -> void:
 		check(result["died"] and deaths.size() == 1 and damage.pending == 0, "%d queued at once: one end, nothing left over" % count)
 		check(result["failures"] == 10, "%d queued at once: only the 10 that happened are applied (%d)" % [count, result["failures"]])
 	# The old whole-heart call still works.
-	_bare_hike(0)
+	_bare_hike()
 	GameState.damage("nestor", "test")
 	check(GameState.heart_units["nestor"] == 8, "the old damage() still takes exactly one whole heart")
 	# Nothing in the foraging scripts heals.
@@ -2917,7 +2928,7 @@ func test_damage_logic() -> void:
 		heals += FileAccess.get_file_as_string("res://scenes/foraging/%s.gd" % path).count("heal(")
 	check(heals == 0, "nothing in the foraging scripts calls heal()")
 	GameState.travelers_died.disconnect(on_death)
-	_bare_hike(0)
+	_bare_hike()
 	_section_done("test_damage_logic")
 
 
@@ -3060,7 +3071,7 @@ func test_hearts_scene() -> void:
 	map.death_beat_started.connect(func(): beats.append(true))
 	var deaths := []
 	var on_death := func(dead, _survivor, _injury): deaths.append(dead)
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	for i in 9:
 		_fail_and_close(map)
 	check(GameState.heart_units["nestor"] == 1 and GameState.is_alive("nestor") and beats.is_empty() and not map.restarting, "nine failures leave both on half a heart, no beat")
@@ -3643,7 +3654,7 @@ func test_credits_scene() -> void:
 	var map: Node3D = await _spares_map()
 	var hearts_seen := []
 	var on_hearts := func(_who: String, _units: int) -> void: hearts_seen.append(map.spare_plants.size())
-	GameState.hearts_changed.connect(on_hearts)
+	_connect(GameState.hearts_changed, on_hearts)
 	# The playtest: five words spelled cleanly, then the sixth fails.
 	var five := ["ma", "meoru", "minari", "gosari", "gobi"]
 	for n in five.size():
@@ -4178,7 +4189,7 @@ func test_keyboard_scene() -> void:
 	check(total == 28 and cursor.columns == 7, "28 letters in the basket, 7 per row")
 
 	# While open, no key reaches the map's unhandled-input stage; closed, it does (the control).
-	var probe := KeyProbe.new()
+	var probe = _track(KeyProbe.new())
 	probe.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(probe)
 	check(map.open_spelling("ma"), "마 opens")
@@ -4868,7 +4879,7 @@ func test_stuck_monster() -> void:
 	check(_fail_until_stuck(map) > 0 and map.countdown.running, "the scene is stuck with the countdown running")
 	var snapshot_n := 9
 	var snapshot_f := 7
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	# Count down to the last seconds in steps.
 	_run(map, 30.0, 0.05)
 	check(absf(map.countdown.left - 10.0) < 0.1 and not map.restarting, "at 10 s left the scene still plays")
@@ -5091,7 +5102,7 @@ func _menu_decoy(map: Node3D) -> Dictionary:
 
 
 func _fake_music(map: Node3D) -> AudioStreamPlayer:
-	var player := AudioStreamPlayer.new()
+	var player = _track(AudioStreamPlayer.new())
 	player.stream = StuckMusicScript.make(_config()["stuck_music"])
 	map.add_child(player)
 	player.play()
@@ -5309,7 +5320,7 @@ func test_pause_menu_input() -> void:
 
 	# No key reaches the map while open (the probe listens where the map does); a control after.
 	_tap(viewport, KEY_ESCAPE)
-	var probe := KeyProbe.new()
+	var probe = _track(KeyProbe.new())
 	probe.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(probe)
 	var keys: Array = [KEY_W, KEY_S, KEY_A, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]
@@ -5510,7 +5521,7 @@ func test_inventory_logic() -> void:
 
 
 func test_inventory_game_state() -> void:
-	GameState.new_hike(0)
+	GameState.new_hike()
 	var inv = GameState.inventory
 	check(inv.items() == [{"id": "sucheop", "count": 1}], "a new hike starts with the starting kit only: the 수첩")
 	inv.add("ssanghwatang")
@@ -5910,7 +5921,7 @@ func test_ddeok_item() -> void:
 	check(Content.item_problem({"id": "n", "kind": "note"}, {}) == "" and Content.item_problem({"id": "n", "kind": "note", "icon": "baekseolgi"}, {}) == "", "the icon field is optional")
 	check(Content.item_problem({"id": "n", "kind": "note", "icon": ""}, {}) != "" and Content.item_problem({"id": "n", "kind": "note", "icon": 3}, {}) != "", "an icon that is not a name is rejected")
 	check(not Content.item("ssanghwatang").has("icon"), "the other items have no icon")
-	_bare_hike(0)
+	_bare_hike()
 	check(GameState.inventory.add("ddeok", 1000) and GameState.inventory.count("ddeok") == 1000, "ddeok stacks with no cap")
 	_bare_hike()
 	_section_done("test_ddeok_item")
@@ -6090,7 +6101,7 @@ func test_harm_pick() -> void:
 	GameState.heart_units["nestor"] = 0  # 9b-iv: Nestor is already down, so this pick downs the last one standing and the scene ends (it used to end with the picker alone)
 	var deaths: Array = []
 	var on_death := func(dead, survivor, injury): deaths.append([dead, survivor, injury])
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	var restarts := [0]
 	map.restarted.connect(func(): restarts[0] += 1)
 	map.pick_plant(_plant_of(map, "decoy_harm", 0))
@@ -6393,7 +6404,7 @@ func test_decoy_gore_lethal() -> void:
 		GameState.heart_units["nestor"] = 0  # 9b-iv: Nestor is already down, so this pick downs the last one standing and the scene ends (it used to end with the picker alone)
 		var deaths: Array = []
 		var on_death := func(dead, _survivor, _injury): deaths.append(dead)
-		GameState.travelers_died.connect(on_death)
+		_connect(GameState.travelers_died, on_death)
 		var beats := [0]
 		var restarts := [0]
 		map.death_beat_started.connect(func(): beats[0] += 1)
@@ -6641,7 +6652,7 @@ func test_drink_logic() -> void:
 		drinker.select(c[0], held.items())
 		var seen: Array = []
 		var listener := func(who, units): seen.append([who, units])
-		GameState.hearts_changed.connect(listener)
+		_connect(GameState.hearts_changed, listener)
 		var r: Dictionary = drinker.drink(held, "fernanda")
 		GameState.hearts_changed.disconnect(listener)
 		var label := "%s at %s hearts" % [c[0], c[1] / 2.0]
@@ -8099,7 +8110,7 @@ func test_new_gore_scene() -> void:
 	map = await _seeded_map(_seed_with_decoy("deulchuknamu", "harm"), {})
 	picker = map.travelers["fernanda"]
 	base_pos = picker.global_position
-	var solo := DecoyGoreFxScript.new()
+	var solo = _track(DecoyGoreFxScript.new())
 	map.add_child(solo)
 	solo.setup(picker, "deulssuk_drunk", entry, map._blood, Color.RED, {"walkable": func(_p): return false})
 	var stayed := true
@@ -8151,7 +8162,7 @@ func test_new_gore_flow() -> void:
 		GameState.heart_units["nestor"] = 0  # 9b-iv: Nestor is already down, so this pick downs the last one standing and the scene ends
 		var deaths: Array = []
 		var on_death := func(dead, _survivor, _injury): deaths.append(dead)
-		GameState.travelers_died.connect(on_death)
+		_connect(GameState.travelers_died, on_death)
 		var beats := [0]
 		var restarts := [0]
 		map.death_beat_started.connect(func(): beats[0] += 1)
@@ -8258,7 +8269,9 @@ func _dump(thing: Object) -> String:
 		var value: Variant = thing.get(p["name"])
 		if value is Node:
 			continue
-		if value is Object and value != null:
+		if value is Font:  # by identity: writing out a whole font file takes seconds
+			parts.append("%s=Font %d" % [p["name"], value.get_instance_id()])
+		elif value is Object and value != null:
 			parts.append("%s=%s" % [p["name"], _dump(value)])
 		else:
 			parts.append("%s=%s" % [p["name"], str(value)])
@@ -8275,9 +8288,9 @@ func test_hidden_outcome() -> void:
 	for kind in _hangul_plants():
 		if kind["kind"] != "decoy":
 			continue
-		var harm := PlantScript.new()
+		var harm = _track(PlantScript.new())
 		harm.setup(kind, "ㅏ", "harm")
-		var reward := PlantScript.new()
+		var reward = _track(PlantScript.new())
 		reward.setup(kind, "ㅏ", "reward")
 		var tag: String = kind["id"] + ": "
 		check(harm.outcome != reward.outcome and harm.kind != reward.kind, tag + "(setup) the two plants differ in the rolled outcome only")
@@ -8300,6 +8313,8 @@ func test_hidden_outcome() -> void:
 		for kind_id in by_kind:
 			if by_kind[kind_id].size() == 2 and seed_value < 0:
 				seed_value = s
+		if seed_value > 0:
+			break
 	check(seed_value > 0, "(setup) a scene with both outcomes of one kind exists (seed %d)" % seed_value)
 	var map: Node3D = await _seeded_map(seed_value)
 	var kind_id := ""
@@ -9278,10 +9293,10 @@ func _empty_scene_paths(map: Node3D) -> void:
 	map.ending_logic.config["scene_paths"] = {}
 
 
-## A map with the real kit, optional extra items and DDEOK held at the scene start, and every
+## A map with the real kit and optional extra items held at the scene start, and every
 ## target letter in the basket (legacy layout: decoys at their fixed spots, no piles).
-func _held_kit_map(held := {}, ddeok := 0, pick_all := true) -> Node3D:
-	GameState.new_hike(ddeok)
+func _held_kit_map(held := {}, pick_all := true) -> Node3D:
+	GameState.new_hike()
 	for id in held:
 		GameState.inventory.add(id, held[id])
 	GameState.begin_scene("")
@@ -9376,34 +9391,31 @@ func test_ending_data() -> void:
 
 
 func test_pending_bank() -> void:
-	GameState.new_hike(10)
+	GameState.new_hike()
 	GameState.inventory.add("plant_ma", 2)
 	GameState.damage_units("nestor", 3)
 	GameState.begin_scene("foraging")
 	GameState.inventory.add("plant_gobi", 2)  # gained in the scene
-	GameState.add_ddeok(7)
 	var bank_inventory := GameState.inventory.snapshot()
 	var bank_units := GameState.heart_units.duplicate()
 	GameState.store_pending_bank("next_x")
-	check(GameState.has_pending_bank() and GameState.pending_bank["target"] == "next_x" and GameState.pending_bank["ddeok"] == 17 and GameState.pending_bank["inventory"] == bank_inventory and GameState.pending_bank["units"] == bank_units, "the pending bank holds the backpack, hearts, DDEOK and the target id")
-	check(GameState.inventory.snapshot() == bank_inventory and GameState.ddeok == 17, "storing it changes nothing that is live")
+	check(GameState.has_pending_bank() and GameState.pending_bank["target"] == "next_x" and GameState.pending_bank["inventory"] == bank_inventory and GameState.pending_bank["units"] == bank_units, "the pending bank holds the backpack, hearts and the target id")
+	check(GameState.inventory.snapshot() == bank_inventory and GameState.heart_units == bank_units, "storing it changes nothing that is live")
 	GameState.inventory.add("plant_ma", 1)  # (the bank is a copy)
 	check(GameState.pending_bank["inventory"] == bank_inventory, "it is a copy, not a view of the live backpack")
 	GameState.inventory.restore(bank_inventory)
 	# Restarting the old scene still gives its own start snapshot, bank or not.
 	GameState.restart_scene()
-	check(GameState.inventory.snapshot() == {"sucheop": 1, "plant_ma": 2} and GameState.ddeok == 10 and GameState.has_pending_bank(), "Restart scene returns to the scene-start snapshot while a bank waits")
+	check(GameState.inventory.snapshot() == {"sucheop": 1, "plant_ma": 2} and GameState.has_pending_bank(), "Restart scene returns to the scene-start snapshot while a bank waits")
 	GameState.inventory.restore(bank_inventory)
-	GameState.ddeok = 3
 	GameState.heart_units["fernanda"] = 1
 	GameState.begin_scene("some_other_scene")
-	check(GameState.has_pending_bank() and GameState.ddeok == 3, "another scene's begin_scene does not take the bank")
+	check(GameState.has_pending_bank() and GameState.heart_units["fernanda"] == 1, "another scene's begin_scene does not take the bank")
 	GameState.begin_scene("next_x")
-	check(not GameState.has_pending_bank() and GameState.inventory.snapshot() == bank_inventory and GameState.ddeok == 17 and GameState.heart_units == bank_units, "the target scene's begin_scene applies the bank")
+	check(not GameState.has_pending_bank() and GameState.inventory.snapshot() == bank_inventory and GameState.heart_units == bank_units, "the target scene's begin_scene applies the bank")
 	GameState.inventory.clear()
-	GameState.ddeok = 0
 	GameState.restart_scene()
-	check(GameState.inventory.snapshot() == bank_inventory and GameState.ddeok == 17, "...and it is that scene's start snapshot")
+	check(GameState.inventory.snapshot() == bank_inventory and GameState.heart_units == bank_units, "...and it is that scene's start snapshot")
 	GameState.store_pending_bank("next_x")
 	GameState.discard_pending_bank()
 	check(not GameState.has_pending_bank(), "a bank can be discarded")
@@ -9516,7 +9528,7 @@ func test_ending_keys() -> void:
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	var map: Node3D = await _held_kit_map({}, 0, false)
+	var map: Node3D = await _held_kit_map({}, false)
 	var viewport := map.get_viewport()
 	_tap(viewport, KEY_N)
 	await _settle_layout()
@@ -9635,7 +9647,7 @@ func test_ending_note() -> void:
 	get_tree().paused = false
 	# A death removes it, flying or picked.
 	for stage in ["flying", "landed", "picked"]:
-		map = await _held_kit_map({"plant_ma": 1}, 4)
+		map = await _held_kit_map({"plant_ma": 1})
 		var start_inventory := GameState.inventory.snapshot()
 		_finish_words(map)
 		_run(map, 1.6)
@@ -9755,7 +9767,7 @@ func test_ending_exit() -> void:
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
 	_add_test_notes()
-	var map: Node3D = await _held_kit_map({"plant_ma": 1, "test_note_a": 1}, 50)
+	var map: Node3D = await _held_kit_map({"plant_ma": 1, "test_note_a": 1})
 	_empty_scene_paths(map)  # this part tests the hold on black, which needs a target with no scene
 	GameState.heart_units["nestor"] = 7
 	GameState.begin_scene("foraging")
@@ -9798,8 +9810,7 @@ func test_ending_exit() -> void:
 	# The fade.
 	var bank_inventory := GameState.inventory.snapshot()
 	var bank_units := GameState.heart_units.duplicate()
-	var bank_ddeok := GameState.ddeok
-	check(GameState.has_pending_bank() and GameState.pending_bank["target"] == NEXT_ID and GameState.pending_bank["inventory"] == bank_inventory and GameState.pending_bank["units"] == bank_units and GameState.pending_bank["ddeok"] == bank_ddeok, "the pending bank (backpack, hearts, DDEOK) and the target id are stored at the fade")
+	check(GameState.has_pending_bank() and GameState.pending_bank["target"] == NEXT_ID and GameState.pending_bank["inventory"] == bank_inventory and GameState.pending_bank["units"] == bank_units, "the pending bank (backpack, hearts) and the target id are stored at the fade")
 	check(bank_inventory.size() > start_inventory.size() and bank_inventory.get("plant_ma", 0) == 3, "(sanity) the bank includes what was gained in the scene")
 	var frozen_at := _xz(map.player)
 	map.step(Vector2(-1.0, 0.0), 0.25)
@@ -9825,7 +9836,7 @@ func test_ending_exit() -> void:
 	map.pause_hud.choose(0)
 	check(not GameState.has_pending_bank(), "Restart scene from the hold discards the pending bank")
 	check(GameState.inventory.snapshot() == start_inventory and GameState.inventory.count(EXIT_ITEM) == 0 and GameState.inventory.count("plant_ma") == 1 and GameState.inventory.count("test_note_a") == 1, "...and the backpack is the scene-start snapshot: plants and notes as at the start, no loot duplicated")
-	check(GameState.ddeok == 50 and GameState.heart_units == start_units, "...with the DDEOK and hearts of the start")
+	check(GameState.heart_units == start_units, "...with the hearts of the start")
 	check(map.exit_state == "" and not map.exit_open and map.ending_hud.alpha() == 0.0 and map.ending_hud.line_text() == "" and map.note_node == null, "...the black is lifted, the exit shut and no note left")
 	map.free()
 	get_tree().paused = false
@@ -10475,10 +10486,8 @@ func test_animals_scene() -> void:
 	_tap(viewport, KEY_TAB)
 	check(not map.backpack.is_open and not get_tree().paused, "Tab again closes the backpack")
 	# Restart scene.
-	var start_ddeok := GameState.ddeok
 	GameState.damage_units("nestor", 3)
 	GameState.inventory.add("plant_ma", 2)
-	GameState.add_ddeok(9)
 	check(GameState.heart_units["nestor"] == 7 and GameState.inventory.count("plant_ma") == 2, "(setup) hearts and the backpack changed in the scene")
 	var restarts: Array = []
 	map.restarted.connect(func() -> void: restarts.append(true))
@@ -10488,7 +10497,7 @@ func test_animals_scene() -> void:
 	check(map.pause_menu.confirming and restarts.is_empty() and GameState.heart_units["nestor"] == 7, "Restart scene asks first")
 	map.pause_hud.choose(0)  # Yes
 	check(restarts.size() == 1 and not get_tree().paused, "Yes restarts the scene")
-	check(GameState.heart_units == {"nestor": 10, "fernanda": 10} and GameState.inventory.snapshot() == {"sucheop": 1} and GameState.ddeok == start_ddeok, "...with the hearts, DDEOK and backpack of the scene start")
+	check(GameState.heart_units == {"nestor": 10, "fernanda": 10} and GameState.inventory.snapshot() == {"sucheop": 1}, "...with the hearts and backpack of the scene start")
 	map.free()
 	get_tree().paused = false
 	GameState.new_hike()
@@ -10501,7 +10510,7 @@ func test_animals_handoff() -> void:
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	var map: Node3D = await _held_kit_map({"plant_ma": 1}, 20)
+	var map: Node3D = await _held_kit_map({"plant_ma": 1})
 	GameState.damage_units("nestor", 3)
 	GameState.begin_scene("foraging")
 	var handoffs: Array = []
@@ -10515,16 +10524,14 @@ func test_animals_handoff() -> void:
 	check(ResourceLoader.exists(ANIMALS_PATH) and GameState.has_pending_bank() and GameState.pending_bank["target"] == NEXT_ID, "...the scene file exists and the bank waits for it")
 	var bank_inventory: Dictionary = GameState.pending_bank["inventory"].duplicate()
 	var bank_units: Dictionary = GameState.pending_bank["units"].duplicate()
-	var bank_ddeok: int = GameState.pending_bank["ddeok"]
 	check(bank_inventory.get("plant_ma", 0) > 1 and bank_units["nestor"] == 7, "(sanity) the bank holds what was gained and lost in foraging")
 	map.free()
 	get_tree().paused = false
 	# The animal scene applies a pending bank stored for it.
 	GameState.heart_units = {"nestor": 10, "fernanda": 10}  # the live state is wiped; only the pending bank remembers
 	GameState.inventory.clear()
-	GameState.ddeok = 0
 	var animals: Node3D = await _animals_map()
-	check(GameState.heart_units == bank_units and GameState.inventory.snapshot() == bank_inventory and GameState.ddeok == bank_ddeok and not GameState.has_pending_bank(), "the animal scene starts with the hearts, backpack and DDEOK foraging banked")
+	check(GameState.heart_units == bank_units and GameState.inventory.snapshot() == bank_inventory and not GameState.has_pending_bank(), "the animal scene starts with the hearts and backpack foraging banked")
 	check(animals.hearts_hud.drawn_states("nestor") == animals.hearts_hud.states_for(7) and animals.backpack_hud.row_count() >= 1, "...and its HUDs show them")
 	# Restart scene returns to the banked start, not to a fresh hike.
 	GameState.damage_units("fernanda", 4)
@@ -10861,8 +10868,8 @@ func test_animals_water() -> void:
 	var ducks := 0
 	var floating := true
 	var walked_ducks := {}
-	for i in 14000:
-		map.step(Vector2.ZERO, DT)
+	for i in 1167:  # 233 s of crossing
+		map.step(Vector2.ZERO, 0.2)
 		for walker in map.animal_nodes:
 			if walker.habitat != "lake":
 				continue
@@ -10920,8 +10927,8 @@ func test_animals_edges() -> void:
 	var high := Vector2(-INF, -INF)
 	for spot in [Vector2(radius, depth / 2.0 - radius), Vector2(width - radius, depth / 2.0 - radius), Vector2(radius, -depth / 2.0 + radius), Vector2(width - radius, -depth / 2.0 + radius), Vector2(width / 2.0, 0.0), Vector2(30.0, depth / 2.0 - radius)]:
 		await _place_pair(map, spot, spot + Vector2(1.0 if spot.x < width / 2.0 else -1.0, 0.0))
-		for i in 120:
-			map.step(Vector2.ZERO, DT)
+		for i in 8:  # 2 s for the camera to settle (its follow is exponential: the step does not matter)
+			map.step(Vector2.ZERO, 0.25)
 		for corner in map.camera_footprint():
 			low = Vector2(minf(low.x, corner.x), minf(low.y, corner.y))
 			high = Vector2(maxf(high.x, corner.x), maxf(high.y, corner.y))
@@ -10939,7 +10946,7 @@ func test_animals_edges() -> void:
 	for edge in trials:
 		var plan: Array = trials[edge]
 		await _place_pair(map, plan[1], plan[2])
-		_walk_checked(map, plan[0], 14.0)
+		_walk_checked(map, plan[0], 6.0)  # at most 12 m to walk at 4.5 m/s, then pushing
 		var p := _xz(map.player)
 		var gap := {"west": p.x, "east": width - p.x, "far": p.y + depth / 2.0, "near": depth / 2.0 - p.y}[edge] as float
 		check(gap <= radius + 0.05 and gap >= radius - 0.001, "pushed toward the %s edge, Fernanda stops %.3f m from it (radius %.2f)" % [edge, gap, radius])
@@ -11196,7 +11203,7 @@ func test_word_select_scene() -> void:
 	var hud = map.discovery_hud
 	var ids: Array[String] = hud.spellable_ids()
 	check(ids.size() == 6, "(setup) six words can be spelled")
-	var probe := KeyProbe.new()
+	var probe = _track(KeyProbe.new())
 	probe.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(probe)
 	# E opens on the first word; Esc and E close.
@@ -11845,6 +11852,7 @@ func _beside(map: Node3D, walker, offset := Vector2(0.5, 0.0)) -> void:
 
 
 func test_animals9b_scene() -> void:
+	_coarse_ground()
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
@@ -11861,7 +11869,7 @@ func test_animals9b_scene() -> void:
 		seen_kinds[walker.kind["id"]] = true
 		tiles_ok = tiles_ok and node.tile.visible and node.tile_label.text == walker.letter and NINE_B_LETTERS.has(walker.letter) and node.tile_back.material_override is StandardMaterial3D
 	check(map.animal_nodes.size() >= 2 and tiles_ok, "every animal on the map shows a letter tile with its jamo, one of the ten (%d animals)" % map.animal_nodes.size())
-	var node_a = AnimalScript.new()
+	var node_a = _track(AnimalScript.new())
 	node_a.setup(cfg["kinds"][0], cfg["label"], cfg["letters"]["tile"], cfg["watch"]["ring"])
 	node_a.set_letter("ㅏ")
 	var vowel_color: Color = node_a.tile_back.material_override.albedo_color
@@ -12330,6 +12338,7 @@ func test_animals9bii_logic() -> void:
 
 
 func test_animals9bii_scene() -> void:
+	_coarse_ground()
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
@@ -12471,9 +12480,9 @@ func test_animals9bii_scene() -> void:
 	var ground_count := 0
 	for stop in [Vector2(20.0, 20.0), Vector2(72.0, -10.0), Vector2(120.0, 10.0), Vector2(30.0, -25.0)]:
 		await _place_pair(map, stop, stop + Vector2(1.0, 0.0))
-		for i in 400:
+		for i in 200:  # 40 s of crossing at this stop
 			var before: Array = map.crossing.alive.duplicate()
-			map.step(Vector2.ZERO, 0.1)
+			map.step(Vector2.ZERO, 0.2)
 			map.partner.global_position = map.player.global_position + Vector3(1.0, 0.0, 0.0)
 			for walker in map.crossing.alive:
 				if not seen.has(walker):
@@ -12538,7 +12547,7 @@ func test_animals9biii_logic() -> void:
 	check(ids.size() == 11 and pictures.size() == 11, "there are 11 needs (nine words, two plants) and 11 pictures (%d, %d)" % [ids.size(), pictures.size()])
 	var covered := true
 	var drawable := true
-	var probe = NeedPictureScript.new()
+	var probe = _track(NeedPictureScript.new())
 	for id in ids:
 		covered = covered and pictures.has(id) and NeedPictureScript.is_known(String(pictures[id]))
 		drawable = drawable and probe.has_method("_draw_%s" % pictures[id])
@@ -12609,12 +12618,12 @@ func test_animals9biii_scene() -> void:
 	var cfg := _animals_config()
 	GameState.new_hike()
 	# Each picture is drawn (the control's _draw ran) at a small and a large size.
-	var holder := Control.new()
+	var holder = _track(Control.new())
 	add_child(holder)
 	var made: Array = []
 	for picture_id in NeedPictureScript.IDS:
 		for px in [44.0, 60.0]:
-			var picture = NeedPictureScript.new()
+			var picture = _track(NeedPictureScript.new())
 			picture.setup(picture_id, px)
 			holder.add_child(picture)
 			made.append(picture)
@@ -12780,11 +12789,11 @@ func test_revive_logic() -> void:
 	var on_death := func(dead, survivor, injury): deaths.append([dead, survivor, injury])
 	var on_up := func(who, units): ups.append([who, units])
 	var on_change := func(_who, _units): changes[0] += 1
-	GameState.traveler_downed.connect(on_down)
-	GameState.travelers_died.connect(on_death)
-	GameState.traveler_revived.connect(on_up)
-	GameState.hearts_changed.connect(on_change)
-	_bare_hike(0)
+	_connect(GameState.traveler_downed, on_down)
+	_connect(GameState.travelers_died, on_death)
+	_connect(GameState.traveler_revived, on_up)
+	_connect(GameState.hearts_changed, on_change)
+	_bare_hike()
 	var over := GameState.damage_units("fernanda", 99, "bite")
 	check(not over and GameState.is_downed("fernanda") and not GameState.is_alive("fernanda") and GameState.heart_units["fernanda"] == 0 and not GameState.all_downed(), "damage to 0 downs one traveler; the scene does not end")
 	check(downs == [["fernanda", "bite"]] and deaths.is_empty() and GameState.is_alive("nestor"), "traveler_downed fires once, travelers_died does not")
@@ -12795,7 +12804,7 @@ func test_revive_logic() -> void:
 	check(GameState.damage_units("nestor", 99, "bite") and GameState.all_downed(), "the second traveler going down ends the scene")
 	check(deaths == [["nestor", "fernanda", "bite"]] and downs.size() == 2, "travelers_died fires once, naming the one downed last")
 	check(GameState.damage_units("nestor", 1) and deaths.size() == 1, "hitting the downed afterwards announces nothing more")
-	_bare_hike(0)
+	_bare_hike()
 	GameState.damage_units("nestor", 99, "bite")
 	check(GameState.revive("nestor", 2) and GameState.heart_units["nestor"] == 2 and not GameState.is_downed("nestor") and ups == [["nestor", 2]], "revive() stands the downed up with the units given and announces it")
 	check(not GameState.revive("nestor", 1) and ups.size() == 1, "revive() on a standing traveler does nothing")
@@ -12807,7 +12816,7 @@ func test_revive_logic() -> void:
 	GameState.hearts_changed.disconnect(on_change)
 
 	# Who is controlled.
-	_bare_hike(0)
+	_bare_hike()
 	GameState.controlled = "fernanda"
 	check(ReviveScript.controller() == "fernanda", "nobody downed: control stays")
 	GameState.damage_units("fernanda", 99, "x")
@@ -12821,7 +12830,7 @@ func test_revive_logic() -> void:
 
 	# Range and the pick action.
 	var rv = ReviveScript.new(cfg)
-	_bare_hike(0)
+	_bare_hike()
 	GameState.damage_units("fernanda", 99, "x")
 	var pos := {"fernanda": Vector2(5.0, 5.0), "nestor": Vector2(6.19, 5.0)}
 	check(rv.downed_near("nestor", pos) == "fernanda", "1.19 m from the downed: in range (radius 1.2)")
@@ -12882,7 +12891,7 @@ func test_revive_logic() -> void:
 
 	# Bleed-out.
 	var bleeding = ReviveScript.new({"radius_m": 1.2, "channel_s": 1.5, "bleed_out_s": 5.0, "note_s": 2.0})
-	_bare_hike(0)
+	_bare_hike()
 	GameState.damage_units("fernanda", 99, "x")
 	check(bleeding.tick(4.9, "nestor", pos).is_empty(), "bleed_out_s 5: nothing at 4.9 s")
 	events = bleeding.tick(0.2, "nestor", pos)
@@ -12896,7 +12905,7 @@ func test_revive_logic() -> void:
 	GameState.revive("fernanda", 1)
 	bleeding.tick(0.1, "nestor", pos)
 	check(bleeding.downed_for("fernanda") == 0.0, "a revived traveler's clock is cleared")
-	_bare_hike(0)
+	_bare_hike()
 	_section_done("test_revive_logic")
 
 
@@ -12946,7 +12955,7 @@ func _revive_flow(map: Node3D, tag: String) -> void:
 	check(absf(map.camera.global_position.x - nes.global_position.x) < 3.0 and absf(map.camera.global_position.x - down_at.x) > 6.0, tag + "the camera follows Nestor, not her (cam %.1f, Nestor %.1f, Fernanda %.1f)" % [map.camera.global_position.x, nes.global_position.x, down_at.x])
 	check(_xz(fern).is_equal_approx(down_at), tag + "the partner AI no longer follows the downed traveler")
 	# A downed traveler takes no damage: not from a hit, not from a failed syllable.
-	GameState.hearts_changed.connect(on_change)
+	_connect(GameState.hearts_changed, on_change)
 	GameState.damage_units("fernanda", 5, "x")
 	check(GameState.heart_units["fernanda"] == 0 and hearts_changes[0] == 0, tag + "a hit on the downed changes nothing")
 	_fail_and_close(map)
@@ -13023,7 +13032,7 @@ func _revive_both_failure(map: Node3D, tag: String) -> void:
 	GameState.heart_units["nestor"] = 1
 	var deaths := []
 	var on_death := func(dead, _survivor, _injury): deaths.append(dead)
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	_fail_and_close(map)
 	GameState.travelers_died.disconnect(on_death)
 	check(GameState.all_downed() and map.restarting and map.is_death_beat_playing() and deaths.size() == 1, tag + "a failed syllable that downs both ends the scene (one announcement)")
@@ -13123,7 +13132,7 @@ func test_revive_scene() -> void:
 	GameState.heart_units["fernanda"] = 1
 	var deaths := []
 	var on_death := func(dead, _survivor, _injury): deaths.append(dead)
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	var harm: Node3D = _pick_new_harm(map, "norugui")
 	check(deaths.is_empty() and GameState.is_downed("fernanda") and map.is_gore_playing(), "foraging: a lethal harm decoy downs the picker; the gore plays first, no death")
 	_finish_gore(map)
@@ -13146,7 +13155,7 @@ func test_revive_scene() -> void:
 	map.step(Vector2.ZERO, DT)
 	var killed := []
 	var on_kill := func(dead, _survivor, injury): killed.append([dead, injury])
-	GameState.travelers_died.connect(on_kill)
+	_connect(GameState.travelers_died, on_kill)
 	map._begin_monster()
 	_run(map, 20.0, 0.05)
 	GameState.travelers_died.disconnect(on_kill)
@@ -13400,10 +13409,10 @@ func test_tools9c_logic() -> void:
 
 
 func test_tools9c_scene() -> void:
+	_animals_with(["tools"])
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	AnimalsScript.tools_enabled = true
 	var cfg := _animals_config()
 	GameState.new_hike()
 	var map: Node3D = await _animals_map(51)
@@ -13612,7 +13621,6 @@ func test_tools9c_scene() -> void:
 	map.spelling.complete_word(e["id"])
 	check(expected_tool != "" and GameState.tools.count(expected_tool) == held_before + 1 and ("+1 " + String(Content.item(expected_tool)["name_ko"])) in _float_texts(map), "meeting a need can drop a tool (%s): into the belt with a floating label" % expected_tool)
 	map.free()
-	AnimalsScript.tools_enabled = false
 	GameState.new_hike()
 	get_window().size = window_before
 	await get_tree().process_frame
@@ -13709,7 +13717,7 @@ func test_downed9cii_logic() -> void:
 	check(bear.entry_side(Vector3(66.0, 0.0, 10.0)) == "east" and is_equal_approx(east.x, 70.0 + margin) and not view.has_point(Vector2(east.x, east.z)), "...from the east when nearest the east edge")
 	check(bear.entry_side(Vector3(55.0, 0.0, 1.0)) == "far" and is_equal_approx(far.z, -margin) and not view.has_point(Vector2(far.x, far.z)), "...from the far edge when nearest it")
 	check(bear.entry_side(Vector3(55.0, 0.0, 19.0)) == "near" and near.z > 20.0 + margin and not view.has_point(Vector2(near.x, near.z)), "...from the near edge when nearest it, farther out by its height over tan(pitch) (%.1f m)" % (near.z - 20.0))
-	var victim := Node3D.new()
+	var victim = _track(Node3D.new())
 	add_child(victim)
 	victim.global_position = Vector3(55.0, 0.0, 10.0)
 	check(not bear.visible and not bear.is_active(), "the bear is hidden until it hunts")
@@ -13728,7 +13736,7 @@ func test_downed9cii_logic() -> void:
 	check(kills == 1 and dones == 1 and absf(gap - float(bear_cfg["reach_m"])) < 0.01, "the bear reaches the target (%.2f m away), 'kill' fires once, 'done' once" % gap)
 	check(absf(float(ticks) / 60.0 - ((start_gap - float(bear_cfg["reach_m"])) / float(bear_cfg["speed_mps"]) + float(bear_cfg["kill_beat_s"]))) < 0.1, "...the run takes distance / speed, the kill beat after it (%.2f s)" % (float(ticks) / 60.0))
 	check(bear.tick(1.0).is_empty(), "...and it sends nothing more")
-	var other := Node3D.new()
+	var other = _track(Node3D.new())
 	add_child(other)
 	other.global_position = Vector3(60.0, 0.0, 10.0)
 	check(bear.hunt(other, true) and bear.tick(1.0).has("kill") and not bear.tick(1.0).has("kill"), "hunt(other, true) sends it on from where it stands: a second kill, once")
@@ -13824,7 +13832,7 @@ func test_downed9cii_scene() -> void:
 	restarts = []
 	var downs := []
 	var on_down := func(id, _injury): downs.append(id)
-	GameState.traveler_downed.connect(on_down)
+	_connect(GameState.traveler_downed, on_down)
 	map.restarted.connect(func() -> void: restarts.append(1))
 	GameState.damage_units("fernanda", 99, "x")
 	map.step(Vector2.ZERO, DT)
@@ -13853,7 +13861,7 @@ func test_downed9cii_scene() -> void:
 	get_tree().paused = false
 
 	# The exit trigger.
-	map = await _held_kit_map({"plant_ma": 1}, 20)
+	map = await _held_kit_map({"plant_ma": 1})
 	_finish_words(map)
 	var trigger: Rect2 = map.ending_logic.trigger_rect()
 	GameState.damage_units("nestor", 99, "x")
@@ -13876,7 +13884,7 @@ func test_downed9cii_scene() -> void:
 	map = await _fresh_reach_map()
 	var deaths := []
 	var on_death := func(dead, _survivor, injury): deaths.append([dead, injury])
-	GameState.travelers_died.connect(on_death)
+	_connect(GameState.travelers_died, on_death)
 	GameState.damage_units("fernanda", 99, "x")
 	map.step(Vector2.ZERO, DT)
 	map.downed_countdown.clock.left = 0.01
@@ -14199,13 +14207,17 @@ func test_hint9ciii_logic() -> void:
 	_section_done("test_hint9ciii_logic")
 
 
+## The hint scene waits minutes of play for its letters; test_hint9ciii_logic holds the clock to
+## 1/60 s ticks.
+const HINT_RUN_DT := 0.25
+
+
 func test_hint9ciii_scene() -> void:
+	_coarse_ground()
+	_animals_with(["hints"])  # no tools: grabs here are bare-handed (the starting skewer would take them)
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	AnimalsScript.hints_enabled = true
-	var tools_before: bool = AnimalsScript.tools_enabled
-	AnimalsScript.tools_enabled = false  # grabs here are bare-handed (the starting skewer would take them)
 	var cfg: Dictionary = _animals_config()["hint_letters"]
 	var idle := float(cfg["idle_s"])
 	var viewport := get_viewport()
@@ -14217,10 +14229,10 @@ func test_hint9ciii_scene() -> void:
 	map.needs.seconds = 1.0e9  # nobody finds a need just by standing near an animal
 	var ids := _hint_discover(map, ["goraeni", "saseum", "noru"])
 	check(ids == ["고구마", "나무", "우리"], "(setup) three word needs, oldest first: %s" % str(ids))
-	_run(map, idle - 1.0)
+	_run(map, idle - 1.0, HINT_RUN_DT)
 	check(not map.hint_hud.is_open() and not get_tree().paused and map.hint.clock > idle - 1.5, "59 s of play: nothing yet (clock %.1f)" % map.hint.clock)
 	var backpack_before = GameState.inventory.items().duplicate(true)
-	_run(map, 2.0)
+	_run(map, 2.0, HINT_RUN_DT)
 	check(map.hint_hud.is_open() and map.hint_hud.letter_id == "고구마" and map.hint.given.has("고구마"), "60 s: the oldest need's letter (고구마) opens")
 	check(get_tree().paused and not map.picks_allowed() and not map.open_pause_menu() and not map.open_backpack(), "...the scene is paused and nothing else opens over it")
 	check(map.get_node_or_null("ExitNote") != null and not map.hint_hud._center.visible, "...first the paper floats in (the exit note's flight), no panel yet")
@@ -14235,17 +14247,17 @@ func test_hint9ciii_scene() -> void:
 	check(not map.hint_hud.is_open() and not get_tree().paused, "Space closes it, the scene plays on")
 	check(GameState.inventory.items() == backpack_before, "...it was never in the backpack")
 	check(map.hint.clock == 0.0, "...and the clock restarted when it opened")
-	_run(map, idle - 1.0)
+	_run(map, idle - 1.0, HINT_RUN_DT)
 	check(not map.hint_hud.is_open(), "the next 59 s: nothing")
-	_run(map, 2.0)
+	_run(map, 2.0, HINT_RUN_DT)
 	check(map.hint_hud.is_open() and map.hint_hud.letter_id == "나무", "60 s again: the next need's letter (나무)")
 	viewport.push_input(_click_event(Vector2(20.0, 20.0)))
 	check(not map.hint_hud.is_open() and not get_tree().paused, "a click closes it")
-	_run(map, idle + 1.0)
+	_run(map, idle + 1.0, HINT_RUN_DT)
 	check(map.hint_hud.is_open() and map.hint_hud.letter_id == "우리", "...and the third (우리)")
 	viewport.push_input(_key_event(KEY_ENTER))
 	check(not map.hint_hud.is_open(), "Enter closes it")
-	_run(map, idle * 2.0 + 5.0)
+	_run(map, idle * 2.0 + 5.0, HINT_RUN_DT)
 	check(not map.hint_hud.is_open() and map.hint.given.size() == 3 and not get_tree().paused, "every word need has had its letter: nothing opens again")
 	check(map.hint.clock < idle, "...and the idle clock was restarted, not left due")
 	map.free()
@@ -14302,7 +14314,7 @@ func test_hint9ciii_scene() -> void:
 	map.hint.clock = idle
 	map.step(Vector2.ZERO, DT)
 	check(map.guide.current != "" and not map.hint_hud.is_open(), "it waits while a guide prompt is up (%s)" % map.guide.current)
-	_run(map, 14.0)
+	_run(map, 14.0, HINT_RUN_DT)
 	check(map.guide.current == "" and map.hint_hud.is_open(), "...and opens when the prompts are gone")
 	map.hint_hud.close()
 	map.free()
@@ -14316,22 +14328,22 @@ func test_hint9ciii_scene() -> void:
 	ids = _hint_discover(map, ["goraeni"])
 	map.hint.clock = 10.0
 	check(map.open_backpack(), "(setup) the backpack is open")
-	_run(map, 5.0)
+	_run(map, 5.0, HINT_RUN_DT)
 	check(map.hint.clock == 10.0, "the backpack: the clock stands")
 	map.close_backpack()
 	check(map.open_pause_menu(), "(setup) the pause menu is open")
-	_run(map, 5.0)
+	_run(map, 5.0, HINT_RUN_DT)
 	check(map.hint.clock == 10.0, "the pause menu: the clock stands")
 	map.pause_menu.close()
 	get_tree().paused = false
 	check(map.open_spelling(ids[0]), "(setup) the spelling view is open")
-	_run(map, 5.0)
+	_run(map, 5.0, HINT_RUN_DT)
 	check(map.hint.clock == 10.0, "the spelling view: the clock stands")
 	map.spelling_hud.close()
-	_run(map, 5.0)
+	_run(map, 5.0, HINT_RUN_DT)
 	check(map.hint.clock > 14.5 and map.hint.clock < 15.5, "...and runs again with all closed (%.1f)" % map.hint.clock)
 	map.begin_death_beat()
-	_run(map, 5.0)
+	_run(map, 5.0, HINT_RUN_DT)
 	check(map.hint.clock > 14.5 and map.hint.clock < 15.5, "the death beat (and a monster run, both `restarting`): the clock stands (%.1f)" % map.hint.clock)
 	map.free()
 	get_tree().paused = false
@@ -14404,8 +14416,6 @@ func test_hint9ciii_scene() -> void:
 	map.hint_hud.close()
 	map.free()
 	get_tree().paused = false
-	AnimalsScript.hints_enabled = false
-	AnimalsScript.tools_enabled = tools_before
 	_bare_hike()
 	get_window().size = window_before
 	await get_tree().process_frame
@@ -15012,12 +15022,11 @@ func test_predators9d_logic() -> void:
 
 
 func test_predators9d_scene() -> void:
+	_coarse_ground()
+	_animals_with(["predators"])  # no tools: the tools of these tests are put in by hand
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	var tools_before: bool = AnimalsScript.tools_enabled
-	AnimalsScript.tools_enabled = false  # the tools of these tests are put in by hand
-	AnimalsScript.predators_enabled = true
 	var gore_cfg: Dictionary = _animals_config()["predators"]["gore"]
 
 	# ---- A hunt on the map: the kill, the gore, the lost letter ----
@@ -15121,8 +15130,8 @@ func test_predators9d_scene() -> void:
 	map.free()
 	get_tree().paused = false
 
-	# ---- Off by default: no hunting or attacks while predators_enabled is false ----
-	AnimalsScript.predators_enabled = false
+	# ---- Off by default: no hunting or attacks while the "predators" feature is off ----
+	_animals_with([])
 	GameState.new_hike()
 	map = await _animals_map(93)
 	map.crossing._until_spawn = 1.0e9
@@ -15139,7 +15148,7 @@ func test_predators9d_scene() -> void:
 	check(not boar.held and map.predators.states.is_empty() and map.attack_marks.is_empty(), "with predators_enabled off nothing hunts or attacks")
 	map.free()
 	get_tree().paused = false
-	AnimalsScript.predators_enabled = true
+	_animals_with(["predators"])
 
 	# ---- An attack on the map: telegraph, ring, hit ----
 	GameState.new_hike()
@@ -15362,8 +15371,6 @@ func test_predators9d_scene() -> void:
 	map.free()
 	get_tree().paused = false
 
-	AnimalsScript.predators_enabled = false
-	AnimalsScript.tools_enabled = tools_before
 	_bare_hike()
 	get_window().size = window_before
 	await get_tree().process_frame
@@ -15539,11 +15546,11 @@ func test_exit9e_logic() -> void:
 
 
 func test_exit9e_scene() -> void:
+	_coarse_ground()
+	_animals_with(["timer", "exit"])
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	AnimalsScript.timer_enabled = true
-	AnimalsScript.exit_enabled = true
 	var cfg: Dictionary = _animals_config()
 	var timer_cfg: Dictionary = cfg["scene_timer"]
 	var viewport := get_viewport()
@@ -15647,7 +15654,7 @@ func test_exit9e_scene() -> void:
 	check(map.travelers["nestor"].global_position.is_equal_approx(nest_at), "...nobody walks")
 	var downs := []
 	var on_down := func(id, _injury): downs.append(id)
-	GameState.traveler_downed.connect(on_down)
+	_connect(GameState.traveler_downed, on_down)
 	var steps := 0
 	while map.bear.target == fern and steps < 3000:
 		map.step(Vector2.ZERO, DT)
@@ -15691,7 +15698,9 @@ func test_exit9e_scene() -> void:
 
 	# ---- The cairn, the wall and the trail ----
 	GameState.new_hike()
+	_coarse_ground(false)  # this map's ground pixels are read (the trail)
 	map = await _animals_map(105)
+	_coarse_ground()
 	_hint_quiet_guide()
 	map.crossing._until_spawn = 1.0e9
 	var at: Vector2 = CairnScript.center(cfg)
@@ -15859,8 +15868,6 @@ func test_exit9e_scene() -> void:
 	map.free()
 	get_tree().paused = false
 
-	AnimalsScript.timer_enabled = false
-	AnimalsScript.exit_enabled = false
 	_bare_hike()
 	get_window().size = window_before
 	await get_tree().process_frame
@@ -16323,10 +16330,11 @@ func _inv(id: String) -> int:
 
 
 func test_gifts9f_scene() -> void:
+	_coarse_ground()
+	_animals_with(["gifts"])
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
-	AnimalsScript.gifts_enabled = true
 	var cfg := _animals_config()
 
 	# ---- 6..9 heal bottles ----
@@ -16543,7 +16551,7 @@ func test_gifts9f_scene() -> void:
 	GameState.new_hike()
 	GameState.kits_given.erase("debug_kit")
 	AnimalsScript.debug_kit_override = true
-	AnimalsScript.exit_enabled = true
+	_animals_with(["gifts", "exit"])
 	map = await _animals_map(231)
 	_hint_quiet_guide()
 	map.crossing._until_spawn = 1.0e9
@@ -16568,8 +16576,6 @@ func test_gifts9f_scene() -> void:
 	get_tree().paused = false
 
 	AnimalsScript.debug_kit_override = false
-	AnimalsScript.gifts_enabled = false
-	AnimalsScript.exit_enabled = false
 	_bare_hike()
 	get_window().size = window_before
 	await get_tree().process_frame
@@ -16736,7 +16742,7 @@ func test_gamepad_prompts() -> void:
 	InputPrompts.reset()
 	var changes: Array[bool] = []
 	var on_change := func(gamepad: bool) -> void: changes.append(gamepad)
-	InputPrompts.device_changed.connect(on_change)
+	_connect(InputPrompts.device_changed, on_change)
 	InputPrompts.note_event(_key_event(KEY_SPACE))
 	check(not InputPrompts.gamepad_active, "a key press: keyboard prompts")
 	var keyboard := {"p1_pick": "Space", "p2_pick": "Enter", "spell_open": "E", "backpack_p1": "Tab", "notebook_p1": "Q", "notebook_p2": "/", "tool_next": "R", "tool_prev": "F", "pause": "Esc", "p1_left": "A", "p1_up": "W", "select_cancel": "Esc"}
@@ -16844,10 +16850,18 @@ func test_gamepad_scenes() -> void:
 	get_tree().paused = false
 
 	# ---- Foraging: Cross picks, for either player ----
-	map = await _fresh_reach_map()
-	var target := _lone_plant(map, "target")
-	var decoy := _lone_plant(map, "decoy")
-	check(target != null and decoy != null, "(setup) an isolated target and decoy")
+	# A random layout may have no decoy standing alone (about 1 in 20): roll again until one does.
+	var target: Node3D = null
+	var decoy: Node3D = null
+	for attempt in LAYOUT_TRIES:
+		if attempt > 0:
+			map.free()
+		map = await _fresh_reach_map()
+		target = _lone_plant(map, "target")
+		decoy = _lone_plant(map, "decoy")
+		if target != null and decoy != null:
+			break
+	check(target != null and decoy != null, "(setup) an isolated target and decoy (in at most %d random layouts)" % LAYOUT_TRIES)
 	if target != null and decoy != null:
 		_stand_near(map, target)
 		var letter: String = target.letter
@@ -17325,7 +17339,7 @@ func test_pause_screens_c2() -> void:
 	_tap(viewport, KEY_J)
 	check(controls.capturing == "" and _bound_keys("p1_pick") == [[KEY_J, 0]] and controls.slot_text(pick_row, 0) == "J", "the next key (J) is bound and shown")
 	check(menu.is_open and menu.sub == "controls", "the captured key did not reach the menu or the map")
-	var probe := KeyProbe.new()
+	var probe = _track(KeyProbe.new())
 	probe.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(probe)
 	_tap_pad(viewport, JOY_BUTTON_A)
@@ -17410,9 +17424,9 @@ func test_pause_screens_c2() -> void:
 
 	# ---- The animal scene: the same screens, and its roar on the SFX bus ----
 	GameState.new_hike()
-	AnimalsScript.timer_enabled = true
+	_animals_with(["timer"])
 	map = await _animals_map(5)
-	AnimalsScript.timer_enabled = false
+	_animals_with([])
 	viewport = map.get_viewport()
 	check(map.roar_player != null and map.roar_player.bus == &"SFX", "animals: the bear's roar player is on the SFX bus")
 	_tap_pad(viewport, JOY_BUTTON_START)
@@ -17613,7 +17627,7 @@ func test_walking_hardening() -> void:
 
 	# ---- --pad-debug ----
 	check(not PadDebugScript.flag_given() and InputPrompts.get_children().all(func(c): return c.get_script() != PadDebugScript), "without the flag no debug node runs")
-	var dbg = PadDebugScript.new()
+	var dbg = _track(PadDebugScript.new())
 	var lines: Array = []
 	dbg.sink = func(text: String) -> void: lines.append(text)
 	dbg.print_startup()
@@ -17623,7 +17637,7 @@ func test_walking_hardening() -> void:
 	for t in [0.0, 0.1, 0.2, 0.3, 0.4, 0.9, 1.05, 1.1]:
 		allowed.append(dbg.allow(t))
 	check(allowed == [true, true, true, true, false, false, true, true], "at most 4 lines a second (%s)" % str(allowed))
-	dbg = PadDebugScript.new()
+	dbg = _track(PadDebugScript.new())
 	lines.clear()
 	dbg.sink = func(text: String) -> void: lines.append(text)
 	axes.clear()
@@ -17699,7 +17713,6 @@ func test_quit_c2() -> void:
 	for i in 5:
 		inside = inside and panel.encloses(hud.button_rect(i)) and (i == 0 or not hud.button_rect(i).intersects(hud.button_rect(i - 1)))
 	check(inside, "all five buttons are inside the panel and apart")
-	GameState.ddeok = 77
 	GameState.damage_units("nestor", 2)
 	_open_pause_screen(viewport, 4)
 	await _settle_layout()
@@ -17720,7 +17733,7 @@ func test_quit_c2() -> void:
 	check(counts["menu"] == 0, "Exit to Main Menu asked again after the move")
 	_tap_pad(viewport, JOY_BUTTON_A)
 	check(counts["menu"] == 1 and counts["quit"] == 1 and paths == ["res://scenes/main_menu/main_menu.tscn"] and not get_tree().paused, "the second Cross exits to the main menu scene, once, unpaused")
-	check(GameState.ddeok == int(Content.rules.get("starting_ddeok_without_save", 0)) and GameState.heart_units["nestor"] == GameState.max_units(), "the game state was reset (a new hike)")
+	check(GameState.heart_units["nestor"] == GameState.max_units(), "the game state was reset (a new hike)")
 	# Back out, one level at a time.
 	get_tree().paused = true
 	_tap_pad(viewport, JOY_BUTTON_B)
@@ -17790,8 +17803,8 @@ const OLD_PROPS_PATH := "res://tests/fixtures/foraging_props_19441ca.txt"
 
 
 ## Enough frames for the list to be laid out and scrolled.
-func _settle_scroll() -> void:
-	for i in 6:
+func _settle_scroll(frames := 6) -> void:
+	for i in frames:
 		await get_tree().process_frame
 
 
@@ -17847,7 +17860,7 @@ func _check_cursor_follows(map: Node3D, label: String) -> void:
 		var wrong: Array[String] = []
 		for step in range(1, ids.size() + 1):  # down to the last row and on to the first
 			_send_press(viewport, way[1])
-			await _settle_scroll()
+			await _settle_scroll(3)  # one press moves the list a row: settled in two
 			if pack.selected != ids[step % ids.size()]:
 				wrong.append(str(step))
 			if not _selected_row_shown(hud):
@@ -17857,7 +17870,7 @@ func _check_cursor_follows(map: Node3D, label: String) -> void:
 		hidden.clear()
 		for step in range(1, ids.size() + 1):  # up: wraps to the last row first
 			_send_press(viewport, way[2])
-			await _settle_scroll()
+			await _settle_scroll(3)  # one press moves the list a row: settled in two
 			if not _selected_row_shown(hud):
 				hidden.append(pack.selected)
 		check(pack.selected == ids[0] and hidden.is_empty(), "%s, %s: and after each step up, wrapping to the last (out of view: %s)" % [label, way[0], str(hidden)])
@@ -18066,6 +18079,7 @@ func _give_ready(here: Vector2) -> Node3D:
 
 
 func test_give_action() -> void:
+	_coarse_ground()
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
@@ -18328,6 +18342,7 @@ func _fill_mixed_bag() -> void:
 
 
 func test_backpack_rows() -> void:
+	_add_test_notes()  # the loop over every item below takes in the three test notes
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
@@ -18623,6 +18638,7 @@ func _not_asked(map: Node3D) -> bool:
 
 
 func test_drop_backpack() -> void:
+	_add_test_notes()  # the loop over every item below takes in the three test notes
 	var window_before := get_window().size
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
@@ -19144,3 +19160,18 @@ func test_ground_rng() -> void:
 	_bare_hike()
 	InputPrompts.reset()
 	_section_done("test_ground_rng")
+
+
+# ---- Prompt T1: the runner's own helpers ----
+
+func test_runner_helpers() -> void:
+	_animals_with(["tools", "gifts"])
+	var on: Array = AnimalsScript.features.keys().filter(func(feature: String) -> bool: return AnimalsScript.feature_on(feature))
+	check(on == ["tools", "gifts"], "_animals_with turns exactly the named features on (%s)" % str(on))
+	var parsed := _parse_args(["--only=test_give_action,compose"])
+	check(parsed["partial"] and parsed["only"] == ["test_compose", "test_give_action"] and parsed["unknown"].is_empty(), "--only takes names with or without test_, and runs them in suite order")
+	check(_parse_args(["--only=compose,nope"])["unknown"] == ["nope"] and _parse_args(["--only="])["unknown"] == [""], "--only rejects a name that is no section, and an empty one")
+	var unlisted: Array = get_method_list().map(func(method: Dictionary) -> String: return method["name"]).filter(func(method: String) -> bool: return method.begins_with("test_") and not EXPECTED_SECTIONS.has(method))
+	check(unlisted.is_empty(), "every test_ function is in EXPECTED_SECTIONS (%s)" % str(unlisted))
+	_section_done("test_runner_helpers")
+	check(not AnimalsScript.features.values().has(true), "_section_done turns every feature off again")

@@ -14,7 +14,7 @@ Godot is not on PATH; use your local Godot 4.7 executable as `godot` below.
 
 - Run the game: `godot --path .` (main scene is `scenes/foraging/foraging.tscn`)
 - Run all tests (headless, exits 1 on failure): `godot --headless --path . res://tests/test_runner.tscn`
-- There is no per-test selector; edit `_ready()` in `tests/test_runner.gd` to run a subset. Tests use a custom `check(condition, label)` helper.
+- Test runner options go after `--`: `--list` (section names), `--only=name1,name2` (just those sections; the output says `PARTIAL RUN`) and `--timing`. Tests use a custom `check(condition, label)` helper.
 - Screenshots of the foraging map (needs a display): run `res://tests/capture.tscn`; output goes to `tests/shots/` (gitignored).
 
 ## Architecture

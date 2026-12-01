@@ -83,23 +83,15 @@ const GROUND_STEP := 1.0   # metres between ground mesh vertices along x
 ## Set by tests (and nothing else) before a scene is built: >= 0 fixes the crossing seed
 ## (a --seed=N user argument does the same when this is -1).
 static var seed_override := -1
-## Set by tests only: false leaves the tools out of the scene (no starting skewer, no tool
-## pickups, no tool rewards), as before Prompt 9c.
-static var tools_enabled := true
-## Set by tests only: false stops the hint letters from ever opening (the clock never runs), as
-## before Prompt 9c-iii; the long-running older sections would otherwise be paused by one.
-static var hints_enabled := true
-
-## False: the predators neither hunt nor attack (the sections written before Prompt 9d; the 9d
-## section turns it on).
-static var predators_enabled := true
-## False: no hidden scene timer (the sections written before Prompt 9e run for minutes of scene
-## time and expect no bear to come; the 9e section turns it on).
-static var timer_enabled := true
-## False: no cairn, no wall before it and no exit (the older sections walk to every edge).
-static var exit_enabled := true
-## Set by tests (default on): the animals' gifts and the 도감 pages and trophies (Prompt 9f).
-static var gifts_enabled := true
+## Set by tests (and nothing else): which parts of the scene are on. All on in the game; read
+## through feature_on(). Off means:
+##   tools      no starting skewer, no tool pickups, no tool rewards (as before Prompt 9c)
+##   hints      the hint letters never open, their clock never runs (as before 9c-iii)
+##   predators  the predators neither hunt nor attack (as before 9d)
+##   timer      no hidden scene timer, so no bear (as before 9e)
+##   exit       no cairn, no wall before it and no exit
+##   gifts      no animal gifts, no 도감 pages or trophies (as before 9f)
+static var features: Dictionary = {"tools": true, "hints": true, "predators": true, "timer": true, "exit": true, "gifts": true}
 ## Set by tests: acts as the --debug-kit user argument (the dev test kit and F9).
 static var debug_kit_override := false
 
@@ -170,7 +162,7 @@ var tool_hud: CanvasLayer
 var predators
 var attack_marks: Dictionary = {}
 var kill_gores := 0
-## Prompt 9e. The hidden scene timer (a SceneTimer; null when `timer_enabled` is off), the camera
+## Prompt 9e. The hidden scene timer (a SceneTimer; null when the "timer" feature is off), the camera
 ## shake and roars it makes, the shadow, the cairn, the exit (the note, the black, the hand-off)
 ## and whether the last need is met. `roars` lists what was played: {"loud"}.
 var scene_timer
@@ -230,6 +222,10 @@ var _ring_material: StandardMaterial3D
 var _ring_time := 0.0
 
 @onready var camera: Camera3D = $Camera3D
+
+
+static func feature_on(feature: String) -> bool:
+	return features[feature]
 
 
 func _ready() -> void:
@@ -432,7 +428,7 @@ func _tick_animals(delta: float) -> void:
 			_remove_animal(event["walker"])
 	if gifts != null:
 		_tick_gifts(delta)
-	if predators_enabled:
+	if feature_on("predators"):
 		_tick_predators(delta)
 	for walker in animal_nodes:
 		_pose(walker)
@@ -882,7 +878,7 @@ func _reward_need(id: String) -> Array[String]:
 			var at: Vector3 = player.global_position + Vector3(0.0, float_label_height + 0.5 * given.size(), 0.0)
 			FloatLabel.make(self, "+1 %s" % String(Content.item(item_id)["name_ko"]), at, float_label_config)
 			given.append(item_id)
-	if tools_enabled:  # Prompt 9c: one more roll, for a tool (its own rng, so the rolls above are untouched)
+	if feature_on("tools"):  # Prompt 9c: one more roll, for a tool (its own rng, so the rolls above are untouched)
 		var tool_id := NeedRewards.roll_tool(config["tool_rewards"], tier, config["tool_pickups"]["weights"], tool_rng)
 		if tool_id != "" and GameState.tools.add(tool_id) > 0:
 			var tool_at: Vector3 = player.global_position + Vector3(0.0, float_label_height + 0.5 * given.size(), 0.0)
@@ -1084,7 +1080,7 @@ func _build_pickups() -> void:
 		var index: int = picking.add_pile(spot, 1)
 		pickup_items[index] = String(entry["item"])
 		pickup_nodes[index] = node
-	if tools_enabled:
+	if feature_on("tools"):
 		_build_tool_pickups(starts, placed)
 
 
@@ -1289,7 +1285,7 @@ func _update_hint(delta: float) -> void:
 		if entry["kind"] == Needs.WORD and spelling.has_word(word_id):
 			solved += spelling.solved(word_id).size()
 	hint.note_solved(solved)
-	if hint_hud.is_open() or not hints_enabled:
+	if hint_hud.is_open() or not feature_on("hints"):
 		return
 	hint.tick(delta, _hint_playing())
 	if not hint.due():
@@ -1334,7 +1330,7 @@ func _flat_of(node: Node3D) -> Vector2:
 ## equipped; a restart gives them back through the belt's scene-start snapshot.
 func _give_start_tools() -> void:
 	var scene_id := String(config["begin_id"])
-	if not tools_enabled or GameState.kits_given.has(scene_id):
+	if not feature_on("tools") or GameState.kits_given.has(scene_id):
 		return
 	GameState.kits_given[scene_id] = true
 	var first := 0
@@ -1713,7 +1709,7 @@ func exit_frozen() -> bool:
 
 ## The cairn (with its collider) on the far edge, when the exit is on.
 func _build_cairn() -> void:
-	if not exit_enabled or not config.has("cairn"):
+	if not feature_on("exit") or not config.has("cairn"):
 		return
 	var at := Cairn.center(config)
 	cairn_node = Cairn.new()
@@ -1723,7 +1719,7 @@ func _build_cairn() -> void:
 
 ## The scene timer (seeded), its shadow and roar, and the exit (its note and the black).
 func _build_timer_and_exit() -> void:
-	if timer_enabled and config.has("scene_timer"):
+	if feature_on("timer") and config.has("scene_timer"):
 		scene_timer = SceneTimer.new(config["scene_timer"], DecoyPlacement.derive_seed(crossing_seed, SALT_TIMER))
 		warning_fx = WarningFx.new()
 		add_child(warning_fx)
@@ -1732,7 +1728,7 @@ func _build_timer_and_exit() -> void:
 		roar_player.name = "Roar"
 		roar_player.bus = Settings.BUS_SFX
 		add_child(roar_player)
-	if exit_enabled and config.has("ending"):
+	if feature_on("exit") and config.has("ending"):
 		ending_hud = EndingHud.new()
 		add_child(ending_hud)
 		ending_hud.setup(config["ending"])
@@ -1747,7 +1743,7 @@ func _build_timer_and_exit() -> void:
 # ---- Gifts, 도감 pages and trophies (Prompt 9f) ----
 
 func _build_gifts() -> void:
-	if gifts_enabled and config.has("gifts"):
+	if feature_on("gifts") and config.has("gifts"):
 		gifts = Gifts.new(config["gifts"], crossing, DecoyPlacement.derive_seed(crossing_seed, SALT_GIFTS))
 
 
@@ -2071,7 +2067,7 @@ func walk_bounds() -> Rect2:
 ## short of the cairn's line (an invisible wall they slide along; Prompt 9e).
 func open_bounds() -> Rect2:
 	var full := walk_bounds()
-	if not exit_enabled or needs_finished or not config.has("cairn"):
+	if not feature_on("exit") or needs_finished or not config.has("cairn"):
 		return full
 	var wall := Cairn.wall_z(config)
 	return Rect2(Vector2(full.position.x, wall), Vector2(full.size.x, full.end.y - wall))
