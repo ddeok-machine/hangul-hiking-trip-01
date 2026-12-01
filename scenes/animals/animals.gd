@@ -33,6 +33,7 @@ const NeedRewards := preload("res://scenes/animals/need_rewards.gd")
 const HealPickups := preload("res://scenes/animals/heal_pickups.gd")
 const HealPickup := preload("res://scenes/animals/heal_pickup.gd")
 const FloatLabel := preload("res://scenes/foraging/float_label.gd")
+const GroundItems := preload("res://scenes/foraging/ground_items.gd")
 const Revive := preload("res://scenes/foraging/revive.gd")
 const ReviveView := preload("res://scenes/foraging/revive_view.gd")
 const Bear := preload("res://scenes/animals/bear.gd")
@@ -126,6 +127,8 @@ var pause_menu
 var pause_hud: CanvasLayer
 var backpack
 var backpack_hud: CanvasLayer
+## The items dropped on the ground; they last as long as the scene does.
+var ground_items
 var hearts_hud: CanvasLayer
 ## Prompt 9b. The basket (a foraging Picking: one slot per hand-grabbable animal, its spot
 ## following the animal), the needs and their discovery list, the spelling view, the
@@ -274,6 +277,10 @@ func _ready() -> void:
 	backpack_hud.open_handler = open_backpack
 	backpack_hud.notebook_open_handler = open_notebook
 	backpack_hud.close_requested.connect(close_backpack)
+	ground_items = GroundItems.new()
+	ground_items.setup(ui["ground_items"], terrain.height_at)
+	add_child(ground_items)
+	backpack_hud.drop_handler = drop_item
 	crossing = Crossing.new(config, crossing_seed)
 	predators = Predators.new(config, crossing, DecoyPlacement.derive_seed(crossing_seed, SALT_PREDATORS))
 	_build_needs(ui)
@@ -986,8 +993,8 @@ func pickup_at(screen_pos: Vector2) -> int:
 	return best
 
 
-## Space: takes what is nearest within reach at once (an animal's letter, or a healing
-## bottle), and drops any click-walk. True if something was taken.
+## Space: takes what is nearest within reach at once (an animal's letter, a healing
+## bottle or a dropped item), and drops any click-walk. True if something was taken.
 func pick_nearest() -> bool:
 	picking.cancel_walk()
 	if not picks_allowed():
@@ -998,6 +1005,9 @@ func pick_nearest() -> bool:
 		return true
 	if exit_flow != null and picking.nearest_target(_flat_of(player))["type"] == "note":
 		return exit_flow.pick_note()  # the exit note (Prompt 9e), as in foraging
+	var dropped := _ground_target(_flat_of(player))
+	if dropped >= 0:
+		return not pick_ground(dropped).is_empty()
 	if not equipped_tool_def().is_empty():  # a tool in hand: a pickup under it first, else the tool grab
 		var near_pile: int = picking.nearest_pile(_flat_of(player))
 		if near_pile >= 0:
@@ -1010,6 +1020,49 @@ func pick_nearest() -> bool:
 		return false
 	var walker = slot_walker.get(int(target["index"]))
 	return walker != null and not grab_animal(walker).is_empty()
+
+
+## The dropped item Space would take from `me`, or -1: the nearest one within grab_radius, if
+## no bottle, tool or (bare-handed) animal's letter is nearer; it wins a tie. With a tool in
+## hand a pickup comes before the tool grab, as a bottle does. The exit note comes first.
+func _ground_target(me: Vector2) -> int:
+	var index: int = ground_items.nearest(me, picking.pick_radius)
+	if index < 0 or picking.is_note_in_reach(me):
+		return -1
+	var distance: float = me.distance_to(ground_items.spot_of(index))
+	var pile: int = picking.nearest_pile(me)
+	if pile >= 0 and me.distance_to(picking.pile_spot(pile)) < distance:
+		return -1
+	if equipped_tool_def().is_empty():
+		var slot: int = picking.nearest_pickable(me)
+		if slot >= 0 and me.distance_to(picking.spot_of(slot)) < distance:
+			return -1
+	return index
+
+
+## One item from the backpack lands by the controlled traveler's feet, on walkable ground out
+## of the lake. `uses` is a tool's uses left. False if the item is unknown.
+func drop_item(item_id: String, uses := -1) -> bool:
+	var spot: Vector2 = ground_items.landing_spot(_flat_of(player))
+	var box := open_bounds()
+	spot = Vector2(clampf(spot.x, box.position.x, box.end.x), clampf(spot.y, box.position.y, box.end.y))
+	return ground_items.drop(item_id, crossing.keep_out_lake(spot), uses) >= 0
+
+
+## A dropped item goes back to the bag (a tool onto the belt with the uses it had, not
+## equipped), with a floating "+1 쌍화탕". {} if picks are not allowed now; else {"item"}.
+func pick_ground(index: int) -> Dictionary:
+	if not picks_allowed() or index < 0 or index >= ground_items.count():
+		return {}
+	var at: Vector3 = ground_items.node_of(index).global_position
+	var entry: Dictionary = ground_items.take(index)
+	var item_id := String(entry["id"])
+	if String(Content.item(item_id).get("kind", "")) == "tool":
+		GameState.tools.add(item_id, int(entry["uses"]))
+	else:
+		GameState.inventory.add(item_id)
+	FloatLabel.make(self, "+1 %s" % GroundItems.name_of(item_id), at + Vector3(0.0, float_label_height - 1.0, 0.0), float_label_config)
+	return {"item": item_id}
 
 
 ## The scene's healing bottles (Prompt 9b-ii): seeded places, a node each, a Picking pile each.
@@ -1187,7 +1240,10 @@ func _update_reach(delta: float) -> void:
 	var bottle = null
 	var outer: float = picking.ring_radius()
 	var tool_def := equipped_tool_def()
-	if not tool_def.is_empty():  # a tool in hand: the ring marks the animal it would take, sized by its reach
+	var dropped := _ground_target(_flat_of(player))
+	if dropped >= 0:
+		bottle = ground_items.node_of(dropped)  # a dropped item is what Space takes
+	elif not tool_def.is_empty():  # a tool in hand: the ring marks the animal it would take, sized by its reach
 		var pile: int = picking.nearest_pile(_flat_of(player))
 		if pile >= 0:
 			bottle = pickup_nodes.get(pile)
@@ -1995,6 +2051,7 @@ func _restart() -> void:
 	if exit_flow != null:
 		exit_flow.clear()
 	GameState.restart_scene()
+	ground_items.clear()
 	backpack.reset()
 	backpack_hud.refresh()
 	restarted.emit()

@@ -10,7 +10,8 @@ extends RefCounted
 ##   "reserved"  the input belongs to pause or a ui_* action (and is no action's default): refused
 ##   "invalid"   not a remappable action or slot: refused
 ## Gamepad inputs only conflict between actions of the same device (player 1's Cross and
-## player 2's Cross are different bindings).
+## player 2's Cross are different bindings). A row of device -1 listens to every pad, so it
+## conflicts with all of them: a swap with it moves both players' holders of the two buttons.
 ##
 ## capture_defaults() must run before any binding is applied (the defaults are project.godot's).
 ## changes() / apply_changes() are what is saved in settings.cfg: only the slots that differ from
@@ -112,23 +113,50 @@ func bind_key(action: String, event: InputEventKey) -> Dictionary:
 func bind_pad(action: String, button: int) -> Dictionary:
 	if not is_remappable(action, "pad") or button < 0 or button >= JOY_BUTTON_MAX:
 		return {"result": "invalid", "other": ""}
-	var device := int(row_of(action).get("device", 0))
 	var old := pad_of(action)
 	if old != null and old.button_index == button:
 		return {"result": "ok", "other": ""}
+	var holders := _pad_holders(_device_of(action), button, [action])
+	if holders.is_empty():
+		if _reserved_pad(button):
+			return {"result": "reserved", "other": ""}
+		_set_pad(action, button)
+		return {"result": "ok", "other": ""}
+	var was := int(old.button_index) if old != null else -1
+	var moved: Array = [action] + holders
+	for other in holders:
+		_set_pad(other, was)
+	_set_pad(action, button)
+	for other in holders:
+		if was >= 0 and _device_of(other) < 0:  # the old button is now taken on every pad
+			for third in _pad_holders(-1, was, moved):
+				_set_pad(third, button)
+				moved.append(third)
+	return {"result": "swap", "other": holders[0]}
+
+
+## The gamepad of `action`'s row: 0, 1 or -1 (any).
+func _device_of(action: String) -> int:
+	return int(row_of(action).get("device", 0))
+
+
+## The remappable actions, but those in `skip`, that hold `button` on a pad `device` hears.
+func _pad_holders(device: int, button: int, skip: Array) -> Array:
+	var found: Array = []
 	for row in rows:
 		var other := String(row["action"])
-		if other == action or not (row["slots"] as Array).has("pad") or int(row.get("device", 0)) != device:
+		var its := int(row.get("device", 0))
+		if skip.has(other) or not (row["slots"] as Array).has("pad") or (its != device and its >= 0 and device >= 0):
 			continue
 		var held := pad_of(other)
 		if held != null and held.button_index == button:
-			_replace_first(other, false, _new_pad(old.button_index, device) if old != null else null)
-			_replace_first(action, false, _new_pad(button, device))
-			return {"result": "swap", "other": other}
-	if _reserved_pad(button):
-		return {"result": "reserved", "other": ""}
-	_replace_first(action, false, _new_pad(button, device))
-	return {"result": "ok", "other": ""}
+			found.append(other)
+	return found
+
+
+## Puts `button` in `action`'s gamepad slot, on its own device; -1 empties the slot.
+func _set_pad(action: String, button: int) -> void:
+	_replace_first(action, false, _new_pad(button, _device_of(action)) if button >= 0 else null)
 
 
 ## Every remappable action back to its captured defaults.

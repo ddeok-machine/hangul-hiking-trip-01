@@ -19,6 +19,8 @@ extends Node
 const InventoryScript := preload("res://scripts/inventory.gd")
 const ToolBeltScript := preload("res://scripts/tool_belt.gd")
 
+## new_hike() has set the state of a new hike (a scene throws away what lies on its ground).
+signal hike_started
 ## `units` is the traveler's new total in half-units, not hearts.
 signal hearts_changed(traveler: String, units: int)
 signal ddeok_changed(ddeok: int)
@@ -118,6 +120,7 @@ func new_hike(starting_ddeok: int = -1) -> void:
 	current_scene = ""
 	pending_bank = {}
 	begin_scene("")
+	hike_started.emit()
 
 
 ## Snapshots hearts, ddeok and the backpack so restart_scene() can restore them.

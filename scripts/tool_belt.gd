@@ -3,7 +3,8 @@ extends RefCounted
 ## counted items of Inventory every tool is its own instance with its own uses left, so two
 ## 집게 wear out separately. One tool is equipped at a time, or none ("Hands").
 ##
-##   add(item_id) -> int            the new instance's uid (> 0), 0 for an id that is not a tool
+##   add(item_id, uses := -1) -> int  the new instance's uid (> 0), 0 for an id that is not a tool;
+##                                  uses < 0 = the tool's full uses (a picked-up tool brings its own)
 ##   remove(uid) -> bool            a removed equipped tool leaves Hands equipped
 ##   count(item_id) -> int
 ##   tools() -> Array               [{uid, id, uses}] in the order they were added (copies)
@@ -22,13 +23,13 @@ var _next_uid := 1
 var _equipped_uid := 0
 
 
-func add(item_id: String) -> int:
+func add(item_id: String, uses := -1) -> int:
 	var def: Dictionary = Content.item(item_id)
-	if def.is_empty() or def.get("kind", "") != "tool":
+	if def.is_empty() or def.get("kind", "") != "tool" or uses == 0:
 		return 0
 	var uid := _next_uid
 	_next_uid += 1
-	_tools.append({"uid": uid, "id": item_id, "uses": int(def["uses"])})
+	_tools.append({"uid": uid, "id": item_id, "uses": int(def["uses"]) if uses < 0 else uses})
 	changed.emit()
 	return uid
 

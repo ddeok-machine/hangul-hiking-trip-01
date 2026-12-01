@@ -6,6 +6,9 @@ extends RefCounted
 ## row, "tool:<uid>", too) except items of the UNSELECTABLE_KINDS. An elixir asks who
 ## drinks it; the notebook row opens the 수첩 view in the panel (`notebook_open`); a
 ## tool row equips; the place key does nothing on any other row.
+## Every selectable row but the notebook can be dropped: the drop key asks first, and a
+## second press on the same row while the question shows drops one. Any other key action,
+## a new message, closing or the time running out takes the question back.
 ## The 수첩 can also be opened straight from the map by a quick
 ## key (`open_notebook_quick`); then the panel is open with the notebook showing
 ## and no list behind it.
@@ -14,6 +17,8 @@ extends RefCounted
 ##   open_choice() / cancel_choice()            the "who drinks" question
 ##   drink(inventory, traveler) -> Dictionary   one elixir gone, the traveler healed
 ##   escape() -> String                         "cancel_choice", "close_notebook", "close" or ""
+##   can_drop() / ask_drop(question, seconds)   the drop question for the selected row
+##   confirms_drop() / cancel_drop()            whether it is up for that row / takes it back
 ##   close()                                    closed; the selection is kept for the next open
 ##   reset()                                    selection, choice and message forgotten
 
@@ -46,6 +51,8 @@ var message := ""
 var message_left := 0.0
 ## True when the latest message was a wasted drink (the HUD colours it).
 var message_wasted := false
+## The row the drop question is up for ("" if none).
+var drop_armed := ""
 
 var _row := 0  # where the selected row was in the item list, to find its neighbour when it goes
 
@@ -83,6 +90,7 @@ func reset() -> void:
 	message = ""
 	message_left = 0.0
 	message_wasted = false
+	drop_armed = ""
 	_row = 0
 
 
@@ -129,6 +137,40 @@ static func is_tool_row(item_id: String) -> bool:
 ## The uid of a tool row id, 0 if it is not one.
 static func tool_uid(item_id: String) -> int:
 	return int(item_id.substr(5)) if is_tool_row(item_id) else 0
+
+
+## Everything selectable can be dropped but the notebook.
+static func is_droppable(item_id: String) -> bool:
+	return is_selectable(item_id) and not is_notebook(item_id)
+
+
+## True if the drop key may act on the selected row now.
+func can_drop() -> bool:
+	return is_open and not choosing and not notebook_open and is_droppable(selected)
+
+
+## True if the drop question is up for the selected row: the next drop key drops.
+func confirms_drop() -> bool:
+	return can_drop() and drop_armed == selected
+
+
+## Shows `question` for `seconds`, as long as a second press counts.
+func ask_drop(question: String, seconds: float) -> bool:
+	if not can_drop():
+		return false
+	set_message(question, seconds)
+	drop_armed = selected
+	return true
+
+
+## Takes the drop question back, and its line with it. False if none was up.
+func cancel_drop() -> bool:
+	if drop_armed == "":
+		return false
+	drop_armed = ""
+	message = ""
+	message_left = 0.0
+	return true
 
 
 static func is_elixir(item_id: String) -> bool:
@@ -303,6 +345,7 @@ func set_message(text: String, seconds: float, wasted := false) -> void:
 	message = text
 	message_left = seconds
 	message_wasted = wasted
+	drop_armed = ""  # another line replaces the drop question
 
 
 ## Counts the message down; it disappears at 0.
@@ -314,6 +357,7 @@ func tick(delta: float) -> void:
 		message = ""
 		message_left = 0.0
 		message_wasted = false
+		drop_armed = ""
 
 
 ## An amount of half-units as hearts text: "½ heart", "1 heart", "1½ hearts". `words`

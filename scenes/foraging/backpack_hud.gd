@@ -7,7 +7,8 @@ extends CanvasLayer
 ## the layer's root does not. Elixir rows can be selected (a click, or the
 ## players' movement keys and Space / Enter); selecting one asks who drinks it, and
 ## the answer drinks it (see Backpack). Most other rows can be highlighted too, with
-## nothing to do on them yet. A direction held in the list repeats its step after
+## nothing to do on them yet. E / triangle (spell_open) on a selected row other than the
+## notebook asks to drop it; again on that row drops one through `drop_handler`. A direction held in the list repeats its step after
 ## repeat_delay seconds, then every repeat_interval (the OS key echo is ignored there). A row whose item has an icon (items.json) draws it on the left, `icon_size` pixels square.
 ## Keys: while it is open, either backpack key, Esc and the Close button ask the
 ## map to close it; while it is closed, a backpack key asks the map to open it
@@ -28,6 +29,7 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 const ItemIcon := preload("res://scenes/foraging/item_icon.gd")
 const BackpackLogic := preload("res://scenes/foraging/backpack.gd")
 const BookLogic := preload("res://scenes/foraging/notebook.gd")
+const GroundItems := preload("res://scenes/foraging/ground_items.gd")
 
 ## Frames after a redraw during which the list is scrolled to the selected row: the new rows
 ## are laid out deferred, and wrapped text can take a second pass.
@@ -42,6 +44,9 @@ var open_handler := Callable()
 ## Called with the input action ("notebook_p1" or "notebook_p2") of a notebook quick
 ## key pressed while the panel is closed. Returns true if the map opened it.
 var notebook_open_handler := Callable()
+## Called with (item_id, uses) to put one dropped item on the ground (uses: a tool's uses
+## left, else -1). Returns true if it did; only then does it leave the bag. Set by the map.
+var drop_handler := Callable()
 
 var _backpack
 var _inventory
@@ -313,6 +318,12 @@ func _show_selected_row() -> void:
 ## One Esc does one thing: with the question up it cancels the question only.
 func _input(event: InputEvent) -> void:
 	_watch_release(event)
+	if _backpack.drop_armed != "" and _cancels_drop(event):
+		_backpack.cancel_drop()
+		_update_message()
+		if event.is_action_pressed("ui_cancel"):  # one Esc does one thing: here it takes the question back
+			get_viewport().set_input_as_handled()
+			return
 	if not (event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion) or not event.is_pressed():
 		return
 	if _backpack.is_open:
@@ -343,6 +354,10 @@ func _input(event: InputEvent) -> void:
 		elif is_backpack_key(event):
 			get_viewport().set_input_as_handled()
 			close_requested.emit()
+		elif event.is_action_pressed("spell_open"):
+			get_viewport().set_input_as_handled()
+			if InputPrompts.pressed(event, "spell_open"):
+				press_drop()
 		return
 	if event.is_echo():
 		return
@@ -352,6 +367,49 @@ func _input(event: InputEvent) -> void:
 	var quick := notebook_action(event)
 	if quick != "" and notebook_open_handler.is_valid() and notebook_open_handler.call(quick):
 		get_viewport().set_input_as_handled()
+
+
+## True for a press, other than the drop key, that takes the drop question back: any key,
+## button, click or fresh stick push. A held key's echo is not a new press.
+func _cancels_drop(event: InputEvent) -> bool:
+	if event is InputEventJoypadMotion:
+		return InputPrompts.stick_edge(event) and not event.is_action_pressed("spell_open")
+	if not (event is InputEventKey or event is InputEventJoypadButton or event is InputEventMouseButton):
+		return false
+	return event.is_pressed() and not event.is_echo() and not event.is_action_pressed("spell_open")
+
+
+## The drop key on the selected row: the first press asks, the second drops one. Returns
+## "ask", "drop" or "" (nothing to drop here).
+func press_drop() -> String:
+	if not drop_handler.is_valid() or not _backpack.can_drop():
+		return ""
+	stop_repeat()
+	if _backpack.confirms_drop():
+		return "drop" if _drop_selected() else ""
+	var item_id: String = _backpack.selected
+	if BackpackLogic.is_tool_row(item_id):
+		item_id = String(_tools.get_tool(BackpackLogic.tool_uid(item_id))["id"])
+	# {spell_open} stays in the text: the line is filled in each time it is drawn
+	var question := String(_config["drop_prompt"]).replace("{item}", GroundItems.name_of(item_id))
+	_backpack.ask_drop(question, float(_config["drop_confirm_seconds"]))
+	refresh()
+	return "ask"
+
+
+func _drop_selected() -> bool:
+	var row: String = _backpack.selected
+	_backpack.cancel_drop()
+	var dropped := false
+	if BackpackLogic.is_tool_row(row):
+		var uid := BackpackLogic.tool_uid(row)
+		var held: Dictionary = _tools.get_tool(uid)
+		if not held.is_empty() and drop_handler.call(String(held["id"]), int(held["uses"])):
+			dropped = _tools.remove(uid)  # (a removed equipped tool leaves Hands)
+	elif _inventory.count(row) > 0 and drop_handler.call(row, -1):
+		dropped = _inventory.remove(row)  # the last one takes the row; refresh() moves the selection
+	refresh()
+	return dropped
 
 
 ## Keys while the notebook shows. The movement keys of both players are the
@@ -421,6 +479,8 @@ func scroll_notebook(direction: int) -> bool:
 ## A movement or place key of either player while the panel is open. True if it
 ## did something (an empty or elixir-free backpack leaves the key alone).
 func _on_key_action(action: String) -> bool:
+	if _backpack.cancel_drop():  # a move (a repeated one too) or the place key
+		_update_message()
 	var result: String = _backpack.key(action, _list_items())
 	if result == "":
 		return false
@@ -509,7 +569,7 @@ func _update_choice() -> void:
 
 func _update_message() -> void:
 	_message.visible = _backpack.message != ""
-	_message.text = _backpack.message
+	_message.text = InputPrompts.fill(_backpack.message)
 	_message.add_theme_color_override("font_color", _color(_config["message_wasted_color" if _backpack.message_wasted else "message_color"]))
 
 

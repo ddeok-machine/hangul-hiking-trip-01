@@ -1,5 +1,5 @@
 {
-  "_note": "Rows of the pause menu's Settings and Controls screens (scripts/remap.gd, scenes/foraging/settings_menu.gd, controls_menu.gd). settings_rows: type volume (a 0-10 step, 0 mutes), toggle (labels = [off, on]) or back; hide_on_web drops a row in a web export. controls_rows: one remappable action each; slots are 'key' (keyboard) and/or 'pad' (gamepad button); device is the gamepad (0 = player 1, 1 = player 2) the pad slot belongs to. Not listed means not remappable: pause, ui_*, select_*, F9, backpack_p2, notebook_p2 and the gamepad sticks and D-pads. reserved_actions: an input that one of them holds, and that is no remappable action's default, cannot be bound (the menu can never be locked out). capture_timeout_s: how long 'Press a key...' waits. message_s: how long a notice stays up.",
+  "_note": "Rows of the pause menu's Settings and Controls screens (scripts/remap.gd, scenes/foraging/settings_menu.gd, controls_menu.gd). settings_rows: type volume (a 0-10 step, 0 mutes), toggle (labels = [off, on]) or back; hide_on_web drops a row in a web export. controls_rows: one remappable action each; slots are 'key' (keyboard) and/or 'pad' (gamepad button); device is the gamepad (0 = player 1, 1 = player 2, -1 = any pad) the pad slot belongs to. Not listed means not remappable: pause, ui_*, select_*, F9, backpack_p2, notebook_p2 and the gamepad sticks and D-pads. reserved_actions: an input that one of them holds, and that is no remappable action's default, cannot be bound (the menu can never be locked out). capture_timeout_s: how long 'Press a key...' waits. message_s: how long a notice stays up.",
   "settings_rows": [
     {
       "id": "master",
@@ -126,12 +126,12 @@
     },
     {
       "action": "spell_open",
-      "label": "Spell",
+      "label": "Spell / drop",
       "slots": [
         "key",
         "pad"
       ],
-      "device": 0
+      "device": -1
     },
     {
       "action": "give",

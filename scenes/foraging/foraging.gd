@@ -38,6 +38,7 @@ const DecoyGoreFx := preload("res://scenes/foraging/decoy_gore_fx.gd")
 const HitFx := preload("res://scenes/foraging/hit_fx.gd")
 const ReachRing := preload("res://scenes/foraging/reach_ring.gd")
 const FloatLabel := preload("res://scenes/foraging/float_label.gd")
+const GroundItems := preload("res://scenes/foraging/ground_items.gd")
 const Ending := preload("res://scenes/foraging/ending.gd")
 const ExitNote := preload("res://scenes/foraging/exit_note.gd")
 const DeadTree := preload("res://scenes/foraging/dead_tree.gd")
@@ -164,6 +165,8 @@ var harm_units := 1
 ## it or with the spelling view. `restarting` is not set while it is open.
 var backpack
 var backpack_hud: CanvasLayer
+## The items dropped on the ground; they last as long as the scene does.
+var ground_items
 ## What a finished word gives (data: foraging.word_rewards): `word_reward_count` of the
 ## plant item `word_items[word id]`, floated up from the traveler who spelled it.
 var word_rewards: Dictionary = {}
@@ -361,6 +364,10 @@ func _ready() -> void:
 	backpack_hud.open_handler = open_backpack
 	backpack_hud.notebook_open_handler = open_notebook
 	backpack_hud.close_requested.connect(close_backpack)
+	ground_items = GroundItems.new()
+	ground_items.setup(config["ground_items"], terrain.height_at)
+	add_child(ground_items)
+	backpack_hud.drop_handler = drop_item
 	ending_hud = EndingHud.new()
 	add_child(ending_hud)
 	ending_hud.setup(ending)
@@ -642,6 +649,8 @@ func _restart() -> void:
 	_abandon_stuck()
 	_clear_ending()  # the note is loot, and a bank waiting for the next scene is not wanted
 	GameState.restart_scene()
+	if ground_items != null:
+		ground_items.clear()
 	if backpack != null:  # no selection, question or message carries into the new scene
 		backpack.reset()
 		backpack_hud.refresh()
@@ -671,7 +680,11 @@ func pick_nearest() -> bool:
 		return false
 	if press_revive() != "none":  # a downed traveler in range comes first
 		return true
-	var target: Dictionary = picking.nearest_target(Vector2(player.global_position.x, player.global_position.z))
+	var spot := Vector2(player.global_position.x, player.global_position.z)
+	var dropped := _ground_target(spot)
+	if dropped >= 0:
+		return not pick_ground(dropped).is_empty()
+	var target: Dictionary = picking.nearest_target(spot)
 	if target["type"] == "":
 		return false
 	match target["type"]:
@@ -682,6 +695,48 @@ func pick_nearest() -> bool:
 		_:
 			pick_plant(plants[target["index"]])
 	return true
+
+
+## The dropped item Space would take from `spot`, or -1: the nearest one within pick_radius,
+## if no plant or pile is nearer (it wins a tie). The landed exit note in reach comes first.
+func _ground_target(spot: Vector2) -> int:
+	var index: int = ground_items.nearest(spot, picking.pick_radius)
+	if index < 0 or picking.is_note_in_reach(spot):
+		return -1
+	var distance: float = spot.distance_to(ground_items.spot_of(index))
+	var plant: int = picking.nearest_pickable(spot)
+	if plant >= 0 and spot.distance_to(picking.spot_of(plant)) < distance:
+		return -1
+	var pile: int = picking.nearest_pile(spot)
+	if pile >= 0 and spot.distance_to(picking.pile_spot(pile)) < distance:
+		return -1
+	return index
+
+
+## One item from the backpack lands by the controlled traveler's feet, inside the walk limits.
+## `uses` is a tool's uses left. False if the item is unknown.
+func drop_item(item_id: String, uses := -1) -> bool:
+	var spot: Vector2 = ground_items.landing_spot(Vector2(player.global_position.x, player.global_position.z))
+	var box := walk_bounds()
+	spot.x = clampf(spot.x, box.position.x, box.end.x)
+	spot.y = minf(clampf(spot.y, box.position.y, box.end.y), near_limit_at(spot.x))
+	return ground_items.drop(item_id, spot, uses) >= 0
+
+
+## A dropped item goes back to the bag (a tool onto the belt with the uses it had, not
+## equipped), with a floating "+1 쌍화탕". {} if picks are not allowed now; else {"item"}.
+func pick_ground(index: int) -> Dictionary:
+	if not picks_allowed() or index < 0 or index >= ground_items.count():
+		return {}
+	var at: Vector3 = ground_items.node_of(index).global_position
+	var entry: Dictionary = ground_items.take(index)
+	var item_id := String(entry["id"])
+	if String(Content.item(item_id).get("kind", "")) == "tool":
+		GameState.tools.add(item_id, int(entry["uses"]))
+	else:
+		GameState.inventory.add(item_id)
+	_float_label("+1 %s" % GroundItems.name_of(item_id), at + Vector3(0.0, float(word_rewards["label_height"]) - 1.0, 0.0))
+	return {"item": item_id}
 
 
 ## The player's reach: flashes the name of each plant it walks up to (the
@@ -697,10 +752,15 @@ func _update_reach(delta: float) -> void:
 		_start_tooltip(plants[entered[entered.size() - 1]], false)
 	_ring_time += delta
 	var target: Dictionary = picking.nearest_target(spot)
+	var dropped := _ground_target(spot)
+	if dropped >= 0:
+		target = {"type": "ground", "index": dropped}
 	_ring.visible = target["type"] != ""
 	if target["type"] != "":
 		var plant: Node3D
 		match target["type"]:
+			"ground":
+				plant = ground_items.node_of(dropped)
 			"pile":
 				plant = piles[target["index"]]
 			"note":

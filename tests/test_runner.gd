@@ -190,12 +190,16 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_backpack_rows",
 	"test_backpack_repeat",
 	"test_give_messages",
+	"test_drop_backpack",
+	"test_ground_pickup",
+	"test_ground_lifetime",
+	"test_ground_rng",
 ]
 
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 5480
+const MIN_CHECKS := 5798
 
 
 func check(condition: bool, label: String) -> void:
@@ -458,6 +462,11 @@ func _ready() -> void:
 	await test_backpack_rows()
 	await test_backpack_repeat()
 	await test_give_messages()
+	print("== Dropping items and picking them up (Prompt B1c-ii) ==")
+	await test_drop_backpack()
+	await test_ground_pickup()
+	await test_ground_lifetime()
+	await test_ground_rng()
 	Settings.path = Settings.DEFAULT_PATH  # the run's own settings file goes now
 	if FileAccess.file_exists(RUN_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
@@ -16664,7 +16673,7 @@ func test_gamepad_bindings() -> void:
 		if (event is InputEventJoypadButton or event is InputEventJoypadMotion) and event.device != 0:
 			only_device_0 = false
 	check(only_device_0, "player 1's actions answer to device 0 only")
-	check(_has_pad_button("spell_open", JOY_BUTTON_Y, 0) and _has_key("spell_open", KEY_E), "spell_open: Triangle (device 0) and E")
+	check(_has_pad_button("spell_open", JOY_BUTTON_Y, -1) and _has_key("spell_open", KEY_E), "spell_open: Triangle (any pad) and E")
 	check(_has_pad_button("tool_next", JOY_BUTTON_RIGHT_SHOULDER, 0) and _has_key("tool_next", KEY_R), "tool_next: R1 (device 0) and R")
 	check(_has_pad_button("tool_prev", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_key("tool_prev", KEY_F), "tool_prev: L1 (device 0) and F")
 	check(_has_pad_button("pause", JOY_BUTTON_START, -1) and _has_key("pause", KEY_ESCAPE) and _bound_keys("pause").size() == 1, "pause: Options (any device) and Esc")
@@ -17181,7 +17190,7 @@ func test_remap_c2() -> void:
 	check(InputMap.action_get_events("pause").map(func(e): return e.as_text()) == pause_before, "pause still has exactly Esc and Options")
 	# Gamepad slots.
 	var r2: Dictionary = remap.bind_pad("spell_open", JOY_BUTTON_LEFT_SHOULDER)
-	check(r2["result"] == "swap" and r2["other"] == "tool_prev" and _has_pad_button("spell_open", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_pad_button("tool_prev", JOY_BUTTON_Y, 0), "L1 swaps: spell_open L1, tool_prev Triangle")
+	check(r2["result"] == "swap" and r2["other"] == "tool_prev" and _has_pad_button("spell_open", JOY_BUTTON_LEFT_SHOULDER, -1) and _has_pad_button("tool_prev", JOY_BUTTON_Y, 0), "L1 swaps: spell_open L1, tool_prev Triangle")
 	InputPrompts.note_event(_pad_button(JOY_BUTTON_A))
 	check(InputPrompts.label_for("spell_open") == "L1" and InputPrompts.label_for("tool_prev") == "△", "label_for follows the pad remap")
 	r2 = remap.bind_pad("p2_pick", JOY_BUTTON_X)
@@ -17194,9 +17203,9 @@ func test_remap_c2() -> void:
 	Settings.save_settings()
 	remap.reset_all()
 	check(_bound_keys("p1_pick") == [[KEY_SPACE, 0]] and _bound_keys("p2_pick") == [[KEY_ENTER, 0], [KEY_KP_ENTER, 2]] and _bound_keys("p1_left") == [[KEY_A, 0]] and _bound_keys("p1_right") == [[KEY_D, 0]], "reset restores the keys of project.godot")
-	check(_has_pad_button("spell_open", JOY_BUTTON_Y, 0) and _has_pad_button("tool_prev", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_pad_button("p2_pick", JOY_BUTTON_A, 1) and _has_pad_button("notebook_p1", JOY_BUTTON_TOUCHPAD, 0) and remap.changes().is_empty(), "...and the buttons; nothing differs any more")
+	check(_has_pad_button("spell_open", JOY_BUTTON_Y, -1) and _has_pad_button("tool_prev", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_pad_button("p2_pick", JOY_BUTTON_A, 1) and _has_pad_button("notebook_p1", JOY_BUTTON_TOUCHPAD, 0) and remap.changes().is_empty(), "...and the buttons; nothing differs any more")
 	Settings.load_settings()
-	check(_bound_keys("p1_pick") == [[KEY_H, 0]] and _bound_keys("p2_pick") == [[KEY_J, 0], [KEY_KP_ENTER, 2]] and _has_pad_button("spell_open", JOY_BUTTON_LEFT_SHOULDER, 0) and _has_pad_button("tool_prev", JOY_BUTTON_Y, 0) and _has_pad_button("p2_pick", JOY_BUTTON_X, 1), "the remaps come back from the file")
+	check(_bound_keys("p1_pick") == [[KEY_H, 0]] and _bound_keys("p2_pick") == [[KEY_J, 0], [KEY_KP_ENTER, 2]] and _has_pad_button("spell_open", JOY_BUTTON_LEFT_SHOULDER, -1) and _has_pad_button("tool_prev", JOY_BUTTON_Y, 0) and _has_pad_button("p2_pick", JOY_BUTTON_X, 1), "the remaps come back from the file")
 	check(InputMap.action_get_deadzone("p1_left") == 0.5 and InputMap.action_has_event("p1_left", _pad_axis(JOY_AXIS_LEFT_X, -1.0, 0)), "a remapped movement action keeps its stick and dead zone")
 	remap.reset_all()
 	Settings.save_settings()
@@ -17344,7 +17353,7 @@ func test_pause_screens_c2() -> void:
 	check(_has_pad_button("p1_pick", JOY_BUTTON_X, 0) and _has_pad_button("backpack_p1", JOY_BUTTON_A, 0) and hud.notice_text().begins_with("Swapped with Backpack"), "Square, which the backpack has, swaps: the backpack gets Cross")
 	_tap_pad(viewport, JOY_BUTTON_A, 0)
 	_tap_pad(viewport, JOY_BUTTON_Y, 0)
-	check(_has_pad_button("p1_pick", JOY_BUTTON_Y, 0) and _has_pad_button("spell_open", JOY_BUTTON_X, 0), "(another swap, to see that a button binds by its own device)")
+	check(_has_pad_button("p1_pick", JOY_BUTTON_Y, 0) and _has_pad_button("spell_open", JOY_BUTTON_X, -1), "(another swap, to see that a button binds by its own device)")
 	# The timeout.
 	controls.activate()
 	check(controls.capturing == "pad", "(setup) a capture is running")
@@ -17365,7 +17374,7 @@ func test_pause_screens_c2() -> void:
 	check(not controls.reset_armed, "moving away disarms the question")
 	_tap_pad(viewport, JOY_BUTTON_A)
 	_tap_pad(viewport, JOY_BUTTON_A)
-	check(Settings.remap.changes().is_empty() and _bound_keys("p1_pick") == [[KEY_SPACE, 0]] and _has_pad_button("p1_pick", JOY_BUTTON_A, 0) and _has_pad_button("spell_open", JOY_BUTTON_Y, 0), "the second Cross resets every binding")
+	check(Settings.remap.changes().is_empty() and _bound_keys("p1_pick") == [[KEY_SPACE, 0]] and _has_pad_button("p1_pick", JOY_BUTTON_A, 0) and _has_pad_button("spell_open", JOY_BUTTON_Y, -1), "the second Cross resets every binding")
 	# Back by Circle, one level.
 	_tap_pad(viewport, JOY_BUTTON_B)
 	check(menu.is_open and menu.sub == "" and menu.focus == 3, "Circle leaves Controls for the menu, on Controls")
@@ -18077,7 +18086,8 @@ func test_give_action() -> void:
 	var map: Node3D = await _give_ready(here)
 	var viewport := map.get_viewport()
 	_tap_pad(viewport, JOY_BUTTON_Y, 1)
-	check(not map.discovery_hud.word_select.is_open(), "player 2's triangle never opened the selection (spell_open is player 1's pad)")
+	check(map.discovery_hud.word_select.is_open(), "player 2's triangle opens the selection too (spell_open is on any pad)")
+	_tap_pad(viewport, JOY_BUTTON_Y, 1)
 
 	# ---- E / Cross on an item entry: the hint, nothing given ----
 	for way in [[["key", KEY_E], ["key", KEY_SPACE], "G"], [["key", KEY_E], ["key", KEY_ENTER], "G"], [["pad", JOY_BUTTON_Y, 0], ["pad", JOY_BUTTON_A, 0], "R2"]]:
@@ -18366,11 +18376,10 @@ func test_backpack_rows() -> void:
 			await _step_to(map, id, ["key", KEY_S])
 			var bag: Dictionary = GameState.inventory.snapshot()
 			_tap(viewport, KEY_SPACE)
-			_tap(viewport, KEY_E)
 			_tap(viewport, KEY_ENTER)
 			_tap_pad(viewport, JOY_BUTTON_A)
 			await _settle_scroll()
-			check(pack.is_open and pack.selected == id and not pack.choosing and not pack.notebook_open and hud.message_text() == "" and GameState.inventory.snapshot() == bag, "%s: Space, E, Enter and Cross on %s do nothing" % [scene, id])
+			check(pack.is_open and pack.selected == id and not pack.choosing and not pack.notebook_open and hud.message_text() == "" and GameState.inventory.snapshot() == bag, "%s: Space, Enter and Cross on %s do nothing" % [scene, id])
 
 		# A click selects a plant and asks nothing; DDEOK and a trophy take no click.
 		var click := InputEventMouseButton.new()
@@ -18564,3 +18573,574 @@ func test_give_messages() -> void:
 	InputPrompts.reset()
 	GameState.new_hike()
 	_section_done("test_give_messages")
+
+
+# ---- Dropping items and picking them up again (Prompt B1c-ii) ----
+
+## A scene for the drop tests: "animals" or "foraging", with an empty bag but the 수첩.
+func _ground_map(scene: String) -> Node3D:
+	InputPrompts.reset()
+	if scene == "animals":
+		GameState.new_hike()
+		return await _animals_map(22)
+	var map: Node3D = await _drink_map({"sucheop": 1}, 4, 10)
+	return map
+
+
+## Puts the controlled traveler somewhere with no plant, letter, bottle or tool within 3 m.
+func _to_clear_spot(map: Node3D) -> Vector2:
+	for x in range(12, 56):
+		for z in [0.0, 1.0, -1.0, 2.0, -2.0]:
+			var spot := Vector2(float(x), z)
+			var clear := true
+			for i in map.picking.plant_count():
+				clear = clear and not (map.picking.has_letter(i) and spot.distance_to(map.picking.spot_of(i)) < 3.0)
+			for i in map.picking.pile_count():
+				clear = clear and not (map.picking.is_pile_pickable(i) and spot.distance_to(map.picking.pile_spot(i)) < 3.0)
+			if clear and (not map.has_method("in_lake") or spot.distance_to(map.lake_center) > map.lake_radius + 3.0):
+				_put(map, map.player, spot.x, spot.y)
+				return spot
+	check(false, "(setup) a clear spot on the map")
+	return Vector2.ZERO
+
+
+func _feet(map: Node3D) -> Vector2:
+	return Vector2(map.player.global_position.x, map.player.global_position.z)
+
+
+## Selects the row `id` of the open backpack.
+func _choose_row(map: Node3D, id: String) -> void:
+	map.backpack.select(id, map.backpack_hud._list_items())
+	map.backpack_hud.refresh()
+
+
+func _question(item_name: String, key := "E") -> String:
+	return "Drop %s? Press %s again" % [item_name, key]
+
+
+func _not_asked(map: Node3D) -> bool:
+	return map.backpack.drop_armed == "" and map.backpack.message == "" and map.backpack_hud.message_text() == ""
+
+
+func test_drop_backpack() -> void:
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+
+	# ---- What can be dropped ----
+	for id in Content.items:
+		var kind := String(Content.item(id).get("kind", ""))
+		check(BackpackScript.is_droppable(id) == not (kind in ["currency", "trophy", "note", "notebook"]), "'%s' (kind %s): droppable unless currency, trophy, note or the 수첩" % [id, kind])
+	check(BackpackScript.is_droppable("tool:2") and not BackpackScript.is_droppable(_dogam_page()) and not BackpackScript.is_droppable(""), "a tool row can be dropped; a 도감 page and no row can't")
+	check(Content.item("sucheop")["name_ko"] == "수첩", "(setup) the 수첩 is the notebook item")
+
+	# ---- The question's own rules, no nodes ----
+	var pack = BackpackScript.new()
+	var rows: Array = [{"id": "sucheop", "count": 1}, {"id": "plant_ma", "count": 2}]
+	check(not pack.can_drop() and not pack.ask_drop("q", 4.0), "closed: nothing to drop")
+	pack.open(true)
+	check(not pack.can_drop(), "open with no cursor: nothing to drop")
+	pack.select("sucheop", rows)
+	check(not pack.can_drop() and not pack.ask_drop("q", 4.0) and pack.message == "", "the 수첩 is not asked about")
+	pack.select("plant_ma", rows)
+	check(pack.ask_drop("q", 4.0) and pack.confirms_drop() and pack.message == "q", "a plant is asked about")
+	pack.tick(3.9)
+	check(pack.confirms_drop(), "3.9 s later a second press still counts")
+	pack.tick(0.2)
+	check(not pack.confirms_drop() and pack.drop_armed == "" and pack.message == "", "after 4 s the question is gone")
+	pack.ask_drop("q", 4.0)
+	pack.set_message("other", 4.0)
+	check(not pack.confirms_drop() and pack.message == "other" and not pack.cancel_drop() and pack.message == "other", "another line replaces the question")
+	pack.ask_drop("q", 4.0)
+	pack.close()
+	pack.open(true)
+	check(not pack.confirms_drop() and pack.selected == "plant_ma", "closing takes the question back and keeps the row")
+
+	for scene in ["animals", "foraging"]:
+		var map := await _ground_map(scene)
+		var viewport := map.get_viewport()
+		_to_clear_spot(map)
+		var hud = map.backpack_hud
+		pack = map.backpack
+		for entry in [["plant_ma", 3], ["plant_meoru", 1], ["ssanghwatang", 2], ["spelling_hint", 1], ["ddeok", 5], ["goranee_fang", 1]]:
+			GameState.inventory.add(entry[0], entry[1])
+		check(map.open_backpack(), "(setup) %s: the backpack opens" % scene)
+		_tap(viewport, KEY_E)
+		check(pack.selected == "" and _not_asked(map) and map.ground_items.count() == 0, "%s: E with no cursor does nothing" % scene)
+
+		# Two presses drop one.
+		_choose_row(map, "plant_ma")
+		InputPrompts.note_event(_key_event(KEY_E))
+		_tap(viewport, KEY_E)
+		check(hud.message_text() == _question("마") and GameState.inventory.count("plant_ma") == 3 and map.ground_items.count() == 0, "%s: E asks first (%s)" % [scene, hud.message_text()])
+		InputPrompts.note_event(_pad_button(JOY_BUTTON_A))
+		hud._update_message()
+		check(hud.message_text() == _question("마", "△"), "%s: the question's button label is live (%s)" % [scene, hud.message_text()])
+		InputPrompts.reset()
+		viewport.push_input(_key_event(KEY_E, true, true))
+		check(map.ground_items.count() == 0 and pack.confirms_drop(), "%s: a held (echoing) E does not confirm" % scene)
+		_tap(viewport, KEY_E)
+		check(GameState.inventory.count("plant_ma") == 2 and map.ground_items.count() == 1 and map.ground_items.id_of(0) == "plant_ma" and _not_asked(map) and pack.selected == "plant_ma", "%s: the second E drops one, and only one" % scene)
+		var node: Node3D = map.ground_items.node_of(0)
+		var name_label: Label3D = node.get_node("Name")
+		check(name_label.text == "마" and name_label.font.resource_path.ends_with(KO_FONT_FILE) and name_label.billboard == BaseMaterial3D.BILLBOARD_ENABLED and node.get_node("Disc") is MeshInstance3D, "%s: a disc and a billboard name in Noto Sans KR" % scene)
+		var spot: Vector2 = map.ground_items.spot_of(0)
+		check(spot.distance_to(_feet(map)) > 0.1 and spot.distance_to(_feet(map)) <= 0.5001 and is_equal_approx(node.global_position.y, map.terrain.height_at(spot.x)), "%s: it lies on the ground within 0.5 m of the feet (%.2f m)" % [scene, spot.distance_to(_feet(map))])
+		_tap(viewport, KEY_E)
+		check(map.ground_items.count() == 1 and pack.confirms_drop(), "%s: a third E asks again" % scene)
+		pack.tick(4.1)
+		_tap(viewport, KEY_E)
+		check(map.ground_items.count() == 1 and pack.confirms_drop(), "%s: after the 4 s, E only asks again" % scene)
+		pack.cancel_drop()
+
+		# Every way out of the question.
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = true
+		var ways := [["a move down", ["key", KEY_S]], ["a move up", ["key", KEY_W]], ["P2's D-pad", ["pad", JOY_BUTTON_DPAD_DOWN, 1]], ["the stick", ["axis", 1.0, 0]], ["Space", ["key", KEY_SPACE]], ["Cross", ["pad", JOY_BUTTON_A, 0]], ["another key", ["key", KEY_Q]], ["another button", ["pad", JOY_BUTTON_LEFT_STICK, 0]], ["Esc", ["key", KEY_ESCAPE]], ["Circle", ["pad", JOY_BUTTON_B, 0]], ["a click", ["click"]], ["Tab", ["key", KEY_TAB]], ["Square", ["pad", JOY_BUTTON_X, 0]]]
+		for way in ways:
+			if not pack.is_open:
+				map.open_backpack()
+			_choose_row(map, "plant_ma")
+			_tap(viewport, KEY_E)
+			check(pack.confirms_drop(), "(setup) %s, %s: asked" % [scene, way[0]])
+			if way[1][0] == "click":
+				viewport.push_input(click.duplicate())
+			else:
+				_send_press(viewport, way[1])
+			var closes: bool = way[0] in ["Tab", "Square"]
+			check(_not_asked(map) and pack.is_open == not closes and map.ground_items.count() == 1 and GameState.inventory.count("plant_ma") == 2, "%s: %s takes the question back and drops nothing" % [scene, way[0]])
+		map.open_backpack()
+		_choose_row(map, "plant_ma")
+		_tap(viewport, KEY_E)
+		hud._on_close_pressed()
+		check(not pack.is_open and _not_asked(map), "%s: the Close button takes it back too" % scene)
+		map.open_backpack()
+		_choose_row(map, "plant_ma")
+		_tap(viewport, KEY_E)
+		check(pack.confirms_drop() and map.ground_items.count() == 1, "%s: after all that, one E only asks" % scene)
+		_choose_row(map, "plant_meoru")
+		_tap(viewport, KEY_E)
+		check(pack.drop_armed == "plant_meoru" and map.ground_items.count() == 1, "%s: E on another row asks about that row, drops nothing" % scene)
+		pack.cancel_drop()
+
+		# The 수첩, DDEOK and a trophy.
+		var bag: Dictionary = GameState.inventory.snapshot()
+		_choose_row(map, "sucheop")
+		_tap(viewport, KEY_E)
+		_tap(viewport, KEY_E)
+		check(_not_asked(map) and not pack.notebook_open and GameState.inventory.snapshot() == bag and map.ground_items.count() == 1, "%s: E on the 수첩 does nothing" % scene)
+		for id in ["ddeok", "goranee_fang"]:
+			check(not pack.select(id, hud._list_items()) and pack.selected == "sucheop", "%s: %s cannot be selected, so never dropped" % [scene, id])
+
+		# An elixir: Space still drinks, E drops.
+		_choose_row(map, "ssanghwatang")
+		_tap(viewport, KEY_SPACE)
+		check(pack.choosing, "%s: Space on 쌍화탕 still asks who drinks" % scene)
+		_tap(viewport, KEY_E)
+		_tap(viewport, KEY_E)
+		check(pack.choosing and map.ground_items.count() == 1 and GameState.inventory.count("ssanghwatang") == 2, "%s: E in the drink question drops nothing" % scene)
+		_tap(viewport, KEY_ESCAPE)
+		_tap(viewport, KEY_E)
+		_tap(viewport, KEY_E)
+		check(GameState.inventory.count("ssanghwatang") == 1 and map.ground_items.count() == 2 and not pack.choosing, "%s: E, E on the row drops one 쌍화탕" % scene)
+
+		# P2's triangle, and the other ways of mixing devices.
+		_choose_row(map, "spelling_hint")
+		_tap_pad(viewport, JOY_BUTTON_Y, 1)
+		check(pack.confirms_drop() and String(pack.message).begins_with("Drop Spelling hint?"), "%s: P2's triangle asks (an item with no Korean name by its English one)" % scene)
+		_tap_pad(viewport, JOY_BUTTON_Y, 1)
+		check(GameState.inventory.count("spelling_hint") == 0 and map.ground_items.count() == 3, "%s: P2's triangle drops" % scene)
+		check(pack.selected != "" and pack.selected != "spelling_hint" and BackpackScript.is_selectable(pack.selected), "%s: the empty row went and a neighbour is selected (%s)" % [scene, pack.selected])
+		map.close_backpack()
+
+		# A stack to 0 moves the selection to the nearest row, in view.
+		GameState.inventory.clear()
+		_fill_big_bag()
+		map.open_backpack()
+		_choose_row(map, "plant_siromi")
+		_tap(viewport, KEY_E)
+		_tap(viewport, KEY_E)
+		await _settle_scroll()
+		check(GameState.inventory.count("plant_siromi") == 0 and pack.selected == "empty_bottle" and _selected_row_shown(hud), "%s: the last 시로미 gone, the next row is selected, in view (%s)" % [scene, pack.selected])
+		_choose_row(map, "gongjindan")
+		await _settle_scroll()
+		_tap_pad(viewport, JOY_BUTTON_Y, 0)
+		_tap_pad(viewport, JOY_BUTTON_Y, 0)
+		await _settle_scroll()
+		check(pack.selected == "ssanghwatang" and _selected_row_shown(hud), "%s: the last row gone, the one before it is selected, in view (%s)" % [scene, pack.selected])
+		map.close_backpack()
+		map.free()
+		get_tree().paused = false
+
+	# ---- A tool: it keeps its uses, unequips, and comes back with them ----
+	var map := await _ground_map("animals")
+	var viewport := map.get_viewport()
+	_to_clear_spot(map)
+	GameState.tools.clear()
+	var first := GameState.tools.add("jipge")
+	var second := GameState.tools.add("jipge")
+	GameState.tools.spend(first, 2)
+	GameState.tools.equip(first)
+	pack = map.backpack
+	map.open_backpack()
+	_choose_row(map, "tool:%d" % first)
+	_tap(viewport, KEY_E)
+	check(pack.message.begins_with("Drop 집게?") and GameState.tools.equipped_uid() == first, "a tool row is asked about by its name; nothing happens yet")
+	_tap(viewport, KEY_E)
+	check(GameState.tools.count("jipge") == 1 and GameState.tools.get_tool(first).is_empty() and not GameState.tools.get_tool(second).is_empty(), "that instance is dropped, the other stays")
+	check(GameState.tools.equipped_uid() == 0 and map.ground_items.count() == 1 and pack.selected == "tool:%d" % second, "it is unequipped, lies on the ground, and the other tool's row is selected")
+	map.close_backpack()
+	check(map.pick_nearest() and map.ground_items.count() == 0, "Space picks it up")
+	var held: Array = GameState.tools.tools()
+	check(held.size() == 2 and held[1]["id"] == "jipge" and held[1]["uses"] == 4 and GameState.tools.equipped_uid() == 0, "it is back with its 4 uses, not equipped (%s)" % str(held))
+	check(_float_texts(map).has("+1 집게"), "with a +1 float")
+	var belt = load("res://scripts/tool_belt.gd").new()
+	var full: int = belt.add("jipge")
+	var worn: int = belt.add("jipge", 2)
+	check(belt.get_tool(full)["uses"] == 6 and belt.get_tool(worn)["uses"] == 2 and belt.add("jipge", 0) == 0 and belt.add("plant_ma", 2) == 0, "ToolBelt.add: full uses by default, else the count given")
+	map.free()
+	get_tree().paused = false
+
+	# ---- Controls: the row, any pad, and the clash swap ----
+	var remap = Settings.remap
+	check(remap.row_of("spell_open")["label"] == "Spell / drop" and int(remap.row_of("spell_open")["device"]) == -1, "Controls: 'Spell / drop', on any pad")
+	check(_has_pad_button("spell_open", JOY_BUTTON_Y, -1) and InputMap.event_is_action(_pad_button(JOY_BUTTON_Y, true, 1), "spell_open") and InputMap.event_is_action(_pad_button(JOY_BUTTON_Y, true, 0), "spell_open"), "triangle on either pad is spell_open")
+	var swap: Dictionary = remap.bind_pad("p2_pick", JOY_BUTTON_Y)
+	check(swap["result"] == "swap" and swap["other"] == "spell_open" and _has_pad_button("p2_pick", JOY_BUTTON_Y, 1) and _has_pad_button("spell_open", JOY_BUTTON_A, -1) and _has_pad_button("p1_pick", JOY_BUTTON_Y, 0), "P2 takes triangle: the drop button moves to Cross on every pad, so P1's pick moves too")
+	remap.reset_all()
+	swap = remap.bind_pad("spell_open", JOY_BUTTON_A)
+	check(swap["result"] == "swap" and _has_pad_button("spell_open", JOY_BUTTON_A, -1) and _has_pad_button("p1_pick", JOY_BUTTON_Y, 0) and _has_pad_button("p2_pick", JOY_BUTTON_Y, 1), "the drop button takes Cross: both players' pick get triangle")
+	remap.reset_all()
+	swap = remap.bind_pad("tool_next", JOY_BUTTON_Y)
+	check(swap["result"] == "swap" and _has_pad_button("spell_open", JOY_BUTTON_RIGHT_SHOULDER, -1) and _has_pad_button("tool_next", JOY_BUTTON_Y, 0), "a swap leaves the drop button on any pad")
+	remap.reset_all()
+	check(_has_pad_button("spell_open", JOY_BUTTON_Y, -1) and remap.changes().is_empty(), "reset")
+	_bare_hike()
+	InputPrompts.reset()
+	get_window().size = window_before
+	_section_done("test_drop_backpack")
+
+
+## A hand-grabbable animal standing still at `at`, its letter's slot there too.
+func _letter_at(map: Node3D, at: Vector2):
+	for kind in _animals_config()["kinds"]:
+		var walker = _spawn_kind(map, kind["id"])
+		if walker == null:
+			continue
+		if not map.walker_slot.has(walker):
+			map._remove_animal(walker)
+			continue
+		walker.held = true
+		walker.held_pos = at
+		walker.altitude = 0.0
+		map.picking.set_spot(map.walker_slot[walker], at)
+		return walker
+	return null
+
+
+func test_ground_pickup() -> void:
+	for scene in ["animals", "foraging"]:
+		Foraging.legacy_layout = true
+		var map := await _ground_map(scene)
+		var viewport := map.get_viewport()
+		var here := _to_clear_spot(map)
+		var radius: float = map.picking.pick_radius
+		var ground = map.ground_items
+		check(is_equal_approx(radius, 1.2 if scene == "animals" else 1.3), "(setup) %s: the pick radius is %.1f" % [scene, radius])
+
+		# Each kind goes back to the bag.
+		var ids: Array[String] = []
+		for id in Content.items:
+			if BackpackScript.is_droppable(id) and Content.item(id)["kind"] != "tool":
+				ids.append(id)
+		for id in ids:
+			var had: int = GameState.inventory.count(id)
+			check(map.drop_item(id) and ground.count() == 1, "(setup) %s: %s on the ground" % [scene, id])
+			_tap(viewport, KEY_SPACE)
+			check(ground.count() == 0 and GameState.inventory.count(id) == had + 1, "%s: Space picks %s up" % [scene, id])
+			var item_name := String(Content.item(id)["name_ko"]) if String(Content.item(id)["name_ko"]) != "" else String(Content.item(id)["name_en"])
+			check(_float_texts(map).has("+1 " + item_name), "...with '+1 %s'" % item_name)
+
+		# Cross of either pad, and Enter (P2).
+		for way in [["pad", JOY_BUTTON_A, 0], ["pad", JOY_BUTTON_A, 1], ["key", KEY_ENTER]]:
+			var had: int = GameState.inventory.count("plant_ma")
+			map.drop_item("plant_ma")
+			_send_press(viewport, way)
+			check(ground.count() == 0 and GameState.inventory.count("plant_ma") == had + 1, "%s: %s picks up" % [scene, str(way)])
+
+		# Only on the pick key, only within the radius; the partner never picks; no mouse.
+		ground.drop("plant_ma", here + Vector2(0.0, radius + 0.05))
+		check(not map.pick_nearest() and ground.count() == 1, "%s: just outside the radius, nothing" % scene)
+		ground.clear()
+		ground.drop("plant_ma", here + Vector2(0.0, 0.5))
+		_put(map, map.partner, here.x, here.y + 0.5)
+		for i in 30:
+			map.step(Vector2.ZERO, 0.05)
+		check(ground.count() == 1, "%s: the partner standing on it never takes it" % scene)
+		check(not map.click(map.camera.unproject_position(ground.node_of(0).global_position)) and ground.count() == 1, "%s: a click does not pick it up" % scene)
+		_put(map, map.player, here.x, here.y)
+		map.step(Vector2.ZERO, 0.001)
+		check(map._ring.visible and Vector2(map._ring.global_position.x, map._ring.global_position.z).distance_to(ground.spot_of(0)) < 0.01, "%s: the reach ring sits on the item Space would take" % scene)
+		ground.clear()
+
+		# The nearest of two items.
+		ground.drop("plant_meoru", here + Vector2(0.0, 0.9))
+		ground.drop("plant_ma", here + Vector2(0.0, -0.4))
+		map.pick_nearest()
+		check(ground.count() == 1 and ground.id_of(0) == "plant_meoru", "%s: of two items the nearer one first" % scene)
+		ground.clear()
+
+		# Blocked picks.
+		ground.drop("plant_ma", here + Vector2(0.0, 0.5))
+		check(map.open_backpack() and map.pick_ground(0).is_empty() and ground.count() == 1, "%s: nothing is picked up with the backpack open" % scene)
+		map.close_backpack()
+		ground.clear()
+
+		if scene == "foraging":
+			var plant := 0
+			while not map.picking.is_pickable(plant):
+				plant += 1
+			map.picking.set_spot(plant, here + Vector2(0.0, -0.5))
+			var had_ma: int = GameState.inventory.count("plant_ma")
+			# A plant (target or decoy) against an item: the nearer wins, the item a tie.
+			ground.drop("plant_ma", here + Vector2(0.0, 0.8))
+			check(map._ground_target(here) == -1, "foraging: a nearer plant beats the item")
+			ground.clear()
+			ground.drop("plant_ma", here + Vector2(0.0, 0.5))
+			check(map._ground_target(here) == 0, "foraging: an exact tie goes to the item")
+			map.pick_nearest()
+			check(ground.count() == 0 and map.picking.has_letter(plant) and GameState.inventory.count("plant_ma") == had_ma + 1, "...and Space takes it, not the plant")
+			ground.drop("plant_ma", here + Vector2(0.0, 0.3))
+			map.pick_nearest()
+			check(ground.count() == 0 and map.picking.has_letter(plant), "foraging: a nearer item inside a plant's reach is taken first")
+			map.pick_nearest()
+			check(not map.picking.has_letter(plant), "...then the plant")
+			# A chaos pile.
+			var pile: int = map.picking.add_pile(here + Vector2(0.0, -0.5), 3)
+			ground.drop("plant_ma", here + Vector2(0.0, 0.8))
+			check(map._ground_target(here) == -1, "foraging: a nearer pile beats the item")
+			ground.clear()
+			ground.drop("plant_ma", here + Vector2(0.0, 0.5))
+			check(map._ground_target(here) == 0, "foraging: the item wins a tie with a pile")
+			ground.clear()
+			map.picking.pick_pile(pile)
+			# The exit note comes first.
+			map.picking.add_note(here + Vector2(0.0, 1.0))
+			ground.drop("plant_ma", here + Vector2(0.0, 0.2))
+			check(map._ground_target(here) == -1 and map.picking.nearest_target(here)["type"] == "note", "foraging: the exit note in reach comes before an item")
+			map.picking.clear_note()
+			ground.clear()
+		else:
+			# A letter on an animal against an item.
+			var walker = _letter_at(map, here + Vector2(0.0, -0.5))
+			check(walker != null, "(setup) a hand-grabbable animal")
+			ground.drop("plant_ma", here + Vector2(0.0, 0.8))
+			check(map._ground_target(here) == -1, "animals: a nearer letter beats the item")
+			ground.clear()
+			ground.drop("plant_ma", here + Vector2(0.0, 0.5))
+			check(map._ground_target(here) == 0, "animals: an exact tie goes to the item")
+			var letter: String = walker.letter
+			map.pick_nearest()
+			check(ground.count() == 0 and walker.letter == letter and map.picking.basket.is_empty(), "...and Space takes it, not the letter")
+			map._remove_animal(walker)
+			# A bottle.
+			var bottle := 0
+			while not map.picking.is_pile_pickable(bottle):
+				bottle += 1
+			var old_spot: Vector2 = map.picking.pile_spot(bottle)
+			map.picking._piles[bottle]["spot"] = here + Vector2(0.0, -0.5)
+			ground.drop("plant_ma", here + Vector2(0.0, 0.8))
+			check(map._ground_target(here) == -1, "animals: a nearer bottle beats the item")
+			ground.clear()
+			ground.drop("plant_ma", here + Vector2(0.0, 0.5))
+			check(map._ground_target(here) == 0, "animals: the item wins a tie with a bottle")
+			ground.clear()
+			# With a tool in hand.
+			var tool := GameState.tools.add("jipge")
+			GameState.tools.equip(tool)
+			ground.drop("plant_ma", here + Vector2(0.0, 0.8))
+			check(map._ground_target(here) == -1, "animals, tool in hand: a nearer bottle still comes first")
+			map.picking._piles[bottle]["spot"] = old_spot
+			var had: int = GameState.inventory.count("plant_ma")
+			walker = _letter_at(map, here + Vector2(0.0, -0.4))
+			map.pick_nearest()
+			check(ground.count() == 0 and GameState.inventory.count("plant_ma") == had + 1 and GameState.tools.get_tool(tool)["uses"] == 6 and walker.letter != "", "animals, tool in hand: Space picks the item up, spending no use")
+			map.pick_nearest()
+			check(GameState.tools.get_tool(tool)["uses"] == 5, "...then the tool grabs as before")
+			map._remove_animal(walker)
+			map.picking.basket.clear()
+
+		# A downed traveler in range comes first.
+		var other: String = GameState.partner_of(GameState.controlled)
+		_put(map, map.partner, here.x, here.y + 0.4)
+		GameState.heart_units[other] = 0
+		map._sync_downed()
+		GameState.inventory.add("ssanghwatang")
+		ground.drop("plant_ma", here + Vector2(0.0, 0.2))
+		check(map.pick_nearest() and map.revive.is_channeling() and ground.count() == 1, "%s: reviving comes before picking up" % scene)
+		map.free()
+		get_tree().paused = false
+
+		# Drops at the edges stay walkable.
+		map = await _ground_map(scene)
+		ground = map.ground_items
+		var box: Rect2 = map.walk_bounds() if scene == "foraging" else map.open_bounds()
+		var inside := true
+		for corner in [box.position, box.end, Vector2(box.position.x, box.end.y), Vector2(box.end.x, box.position.y)]:
+			var z: float = minf(corner.y, map.near_limit_at(corner.x)) if scene == "foraging" else corner.y
+			_put(map, map.player, corner.x, z)
+			for i in 6:
+				map.drop_item("plant_ma")
+				var at: Vector2 = ground.spot_of(ground.count() - 1)
+				inside = inside and box.grow(0.001).has_point(at)
+				if scene == "foraging":
+					inside = inside and at.y <= map.near_limit_at(at.x) + 0.001
+				else:
+					inside = inside and at.distance_to(map.lake_center) >= map.lake_radius - 0.001
+		check(inside and ground.count() == 24, "%s: drops at the corners stay inside the walk limits" % scene)
+		map.free()
+
+	# ---- The exit note comes first in the animal scene too ----
+	var map := await _ground_map("animals")
+	var here := _to_clear_spot(map)
+	map.picking.add_note(here + Vector2(0.0, 1.0))
+	map.ground_items.drop("plant_ma", here + Vector2(0.0, 0.2))
+	check(map._ground_target(here) == -1, "animals: the exit note in reach comes before an item")
+	map.free()
+	_bare_hike()
+	InputPrompts.reset()
+	_section_done("test_ground_pickup")
+
+
+func test_ground_lifetime() -> void:
+	var main_menu_before: Callable = GameState.main_menu_fn
+	GameState.main_menu_fn = func(_path: String) -> void: pass
+	for scene in ["animals", "foraging"]:
+		for ending in ["restart", "death", "new hike", "main menu", "exit"]:
+			var map := await _ground_map(scene)
+			GameState.inventory.add("plant_ma", 2)
+			GameState.tools.add("jipge", 3)
+			map.drop_item("plant_ma")
+			map.drop_item("jipge", 3)
+			var nodes := [map.ground_items.node_of(0), map.ground_items.node_of(1)]
+			var label := "%s, %s" % [scene, ending]
+			check(map.ground_items.count() == 2, "(setup) %s: two items on the ground" % label)
+			match ending:
+				"restart":
+					map._on_pause_chosen("restart")
+				"death":
+					map.begin_death_beat()
+					map.tick_beat(60.0)
+				"new hike":
+					GameState.new_hike()
+				"main menu":
+					GameState.exit_to_main_menu()
+				"exit":
+					# what is carried to the next scene is the bank: nothing of the ground is in it
+					GameState.inventory.remove("plant_ma", 2)
+					GameState.tools.clear()
+					GameState.store_pending_bank("next")
+					check(not GameState.pending_bank["inventory"].has("plant_ma") and GameState.pending_bank["tools"]["tools"].is_empty(), "%s: the bank holds nothing from the ground" % label)
+					map.free()
+					GameState.begin_scene("next")
+					check(GameState.inventory.count("plant_ma") == 0 and GameState.tools.is_empty(), "...and the next scene gets none of it")
+					map = load("res://scenes/%s/%s.tscn" % [scene, scene]).instantiate()
+					add_child(map)
+					map.set_physics_process(false)
+					map.set_process(false)
+			check(map.ground_items.count() == 0 and map.ground_items.get_child_count() == 0, "%s: nothing lies on the ground" % label)
+			await get_tree().process_frame
+			check(not is_instance_valid(nodes[0]) and not is_instance_valid(nodes[1]), "...and its markers are freed")
+			map.free()
+			get_tree().paused = false
+	GameState.main_menu_fn = main_menu_before
+	_bare_hike()
+	InputPrompts.reset()
+	_section_done("test_ground_lifetime")
+
+
+## Drops six items round the traveler and picks three back up.
+func _drop_and_pick(map: Node3D) -> void:
+	for id in ["plant_ma", "plant_meoru", "ssanghwatang", "jipge", "empty_bottle", "spelling_hint"]:
+		map.drop_item(id, 3 if id == "jipge" else -1)
+	for i in 3:
+		map.pick_ground(0)
+
+
+func _rng_states(map: Node3D, names: Array) -> Array:
+	var states: Array = []
+	for name_of_rng in names:
+		states.append(map.get(name_of_rng).state)
+	return states
+
+
+func _foraging_picture(map: Node3D) -> String:
+	return str([map.picking._slots, map.picking._piles, map.layout, _rng_states(map, ["placement_rng", "pile_rng", "ending_rng"])])
+
+
+func _animals_picture(map: Node3D) -> String:
+	var walkers: Array = []
+	for walker in map.crossing.alive:
+		walkers.append([walker.kind["id"], walker.position(), walker.letter])
+	return str([walkers, map.picking._slots, map.picking._piles, map.pickup_items, _rng_states(map, ["reward_rng", "tool_rng", "grab_rng"])])
+
+
+func test_ground_rng() -> void:
+	# ---- The manager draws nothing ----
+	var map := await _ground_map("animals")
+	seed(99)
+	var expected := [randi(), randi()]
+	seed(99)
+	_drop_and_pick(map)
+	check([randi(), randi()] == expected, "drops and pickups leave the global generator where it was")
+	var code := FileAccess.get_file_as_string("res://scenes/foraging/ground_items.gd")
+	check(not code.contains("randf") and not code.contains("randi") and not code.contains("RandomNumberGenerator"), "the ground items script has no random call")
+	var first: Vector2 = map.ground_items.landing_spot(Vector2.ZERO)
+	map.ground_items.clear()
+	var again: Array = []
+	for i in 4:
+		again.append(map.ground_items.landing_spot(Vector2.ZERO))
+		map.ground_items.drop("plant_ma", Vector2.ZERO)
+	map.ground_items.clear()
+	var same := true
+	for i in 4:
+		same = same and map.ground_items.landing_spot(Vector2.ZERO) == again[i] and again[i].length() <= 0.5001
+		map.ground_items.drop("plant_ma", Vector2.ZERO)
+	check(same and again[0] != again[1] and first != Vector2.ZERO, "the offsets follow the drop count alone, within 0.5 m")
+	map.free()
+
+	# ---- Foraging: a seeded map is the same with drops ----
+	var legacy: bool = Foraging.legacy_layout
+	Foraging.legacy_layout = false
+	var pictures: Array[String] = []
+	for dropping in [false, true]:
+		Foraging.seed_override = 2024
+		map = await _ground_map("foraging")
+		Foraging.seed_override = -1
+		var reward_before: int = map.reward_rng.state
+		if dropping:
+			_drop_and_pick(map)
+		for i in 60:
+			map.step(Vector2.ZERO, 0.05)
+		check(map.reward_rng.state == reward_before, "foraging: the loot generator is untouched (dropping %s)" % str(dropping))
+		pictures.append(_foraging_picture(map))
+		map.free()
+	check(pictures[0] == pictures[1], "foraging: layout, piles, letters and generators are identical with drops")
+	Foraging.legacy_layout = legacy
+
+	# ---- Animals: the same spawns, letters and loot generators ----
+	pictures.clear()
+	for dropping in [false, true]:
+		map = await _ground_map("animals")
+		for i in 400:
+			if dropping and i % 100 == 0:
+				_drop_and_pick(map)
+			map.step(Vector2.ZERO, 0.1)
+		check(map.crossing.alive.size() > 0 and (map.ground_items.count() > 0) == dropping, "(setup) animals on the map (dropping %s)" % str(dropping))
+		pictures.append(_animals_picture(map))
+		map.free()
+	check(pictures[0] == pictures[1], "animals: spawns, letters, pickups and generators are identical with drops")
+	_bare_hike()
+	InputPrompts.reset()
+	_section_done("test_ground_rng")
