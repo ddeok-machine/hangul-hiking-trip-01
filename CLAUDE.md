@@ -23,7 +23,7 @@ Four autoloads (see `project.godot`) hold all cross-scene logic; scenes stay thi
 
 - `Hangul` (`scripts/hangul.gd`) — compose/decompose syllables, letter tokens, review-vs-bonus word checks. Letter tokens in data: `"ㄱ"` = initial consonant or any vowel, `"-ㄱ"` = 받침 (final).
 - `Content` (`scripts/content.gd`) — loads JSON data and answers "which letters are known at game N".
-- `GameState` (`scripts/game_state.gd`) — hearts (5 each, no refills), the both-die rule (one traveler at 0 hearts kills both), scene restart restoring hearts/DDEOK from scene start, DDEOK carry-over between games.
+- `GameState` (`scripts/game_state.gd`) — hearts (5 each, no refills), the both-die rule (one traveler at 0 hearts kills both), scene restart restoring hearts from scene start.
 - `Settings` (`scripts/settings.gd`) — romanization and English-subtitle toggles, persisted via `setting_changed` signal. Custom user dir is `NHMH/HangulHikingTrip`.
 
 **Data-driven mountains:** every game is data, not code. `data/series/curriculum.json` (letters taught per game), `data/series/rules.json` (hearts, difficulty time scales), and `data/mountains/<id>.json` (per-mountain words and per-scene config, e.g. the `foraging` stage size, apron, props, start positions). A new mountain = a new JSON file plus art/audio.

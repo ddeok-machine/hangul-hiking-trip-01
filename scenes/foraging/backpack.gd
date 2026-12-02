@@ -15,7 +15,7 @@ extends RefCounted
 ##
 ##   select(id, items) / key(action, items)     the selection (mouse and keyboard)
 ##   open_choice() / cancel_choice()            the "who drinks" question
-##   drink(inventory, traveler) -> Dictionary   one elixir gone, the traveler healed
+##   drink(inventory, traveler) -> Dictionary   one elixir gone, the traveler healed, its leaves_item added; emits `drank`
 ##   escape() -> String                         "cancel_choice", "close_notebook", "close" or ""
 ##   can_drop() / ask_drop(question, seconds)   the drop question for the selected row
 ##   confirms_drop() / cancel_drop()            whether it is up for that row / takes it back
@@ -23,6 +23,9 @@ extends RefCounted
 ##   reset()                                    selection, choice and message forgotten
 
 const NotebookLogic := preload("res://scenes/foraging/notebook.gd")
+
+## An elixir was drunk (the drink() result): a scene reacts to an item's `effect` (items.json).
+signal drank(result: Dictionary)
 
 ## The travelers the choice offers, in button order.
 const CHOICES: Array[String] = ["nestor", "fernanda"]
@@ -332,12 +335,18 @@ func drink(inventory, traveler: String) -> Dictionary:
 	if inventory.count(selected) < 1 or not GameState.is_alive(traveler):
 		return {"ok": false}
 	var item_id := selected
-	var nominal := int(Content.item(item_id).get("heal_units", 0))
+	var def: Dictionary = Content.item(item_id)
+	var nominal := int(def.get("heal_units", 0))
 	var before := int(GameState.heart_units[traveler])
 	inventory.remove(item_id)  # may drop the row and move the selection (the HUD syncs)
+	var leaves := String(def.get("leaves_item", ""))
+	if leaves != "":  # a drunk bottle leaves its empty one behind (items.json leaves_item)
+		inventory.add(leaves)
 	GameState.heal(traveler, nominal)
 	var healed := int(GameState.heart_units[traveler]) - before
-	return {"ok": true, "item": item_id, "who": traveler, "nominal": nominal, "healed": healed, "wasted": nominal - healed}
+	var result := {"ok": true, "item": item_id, "who": traveler, "nominal": nominal, "healed": healed, "wasted": nominal - healed}
+	drank.emit(result)
+	return result
 
 
 ## Shows `text` for `seconds`.

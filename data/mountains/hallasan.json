@@ -630,9 +630,54 @@
       "page_text": "+1 도감"
     },
     "debug_kit": {
-      "_note": "Prompt 9f: the dev test kit, only with the --debug-kit user argument (off in normal play): these items go into the backpack and these tools onto the belt at scene start (once per hike), and F9 finishes the oldest discovered need that is not done, discovering one first if there is none.",
-      "items": [{"item": "ssanghwatang", "count": 3}],
+      "_note": "Prompt 9f: the dev test kit, only with the --debug-kit user argument (off in normal play): these items go into the backpack and these tools onto the belt at scene start (once per hike), and F9 finishes the oldest discovered need that is not done, discovering one first if there is none. Prompt 9g-i: 30 DDEOK for the 막걸리 아저씨's shop (which --debug-kit also forces present).",
+      "items": [{"item": "ssanghwatang", "count": 3}, {"item": "ddeok", "count": 30}],
       "tools": ["jamjarichae", "tteulchae", "deungsan_stick"]
+    },
+    "seller": {
+      "_note": "Prompt 9g-i: the 막걸리 아저씨 and his shop (scenes/animals/seller.gd, shop.gd, shop_hud.gd, seller_view.gd). In 'chance' of the hikes (seeded: a draw of the scene's seed, own salt) he walks in at 'walk_mps' from the nearest of the map 'edges' (entering 'entry_margin_m' outside it), pulling his 수레, and parks it at a seeded spot on land: at least edge_m inside the walk limits, clear_lake_m from the lake, clear_start_m from the travelers' starts and clear_item_m from every bottle and tool lying about (tries = random draws). He stands at 'man_offset' (x, z) from the cart's spot and stays. Nothing hurts him and the bear ignores him; travelers cannot walk through the cart (a box of cart.size, solid once he has parked). Space (or cross) within interact_m of him opens the shop, which pauses the map as the backpack does. 'stock' rows: item, price in DDEOK (the Inventory item ddeok), count in stock; Space buys one (a tool goes on the belt with full uses); no selling back. The panel is drawn in the backpack's look (foraging.backpack_hud); the rows show name_ko, the price and what is left. 'dizzy' (the 막걸리's effect, items.json effect dizzy): the drinker is dizzy for seconds, a sideways drift of drift_mps m/s at drift_hz added to its walking and, for the controlled traveler, a camera sway of sway_m at sway_hz; drinking again refreshes it. 'bark': while a traveler is within range_m he shows a speech bubble every min_s..max_s seconds (seeded) with a line of 'barks', for show_s then faded over fade_s, hanging lift_m above his name. All numbers are placeholders.",
+      "_todo": "The barks are placeholder English lines. The Korean barks come later from a WRITE pass; replace them then.",
+      "chance": 0.5,
+      "name_ko": "막걸리 아저씨",
+      "edges": ["west", "east", "far"],
+      "walk_mps": 3.0,
+      "entry_margin_m": 2.0,
+      "interact_m": 2.0,
+      "park": {"edge_m": 14.0, "clear_lake_m": 8.0, "clear_start_m": 10.0, "clear_item_m": 3.0, "tries": 400},
+      "man_offset": [1.7, 0.6],
+      "look": {"man_color": [1.0, 0.45, 0.1], "man_height": 1.7, "man_radius": 0.35, "cart_color": [0.55, 0.38, 0.2], "wheel_color": [0.2, 0.15, 0.1], "cart_size": [1.8, 0.7, 1.1], "cart_lift": 0.35, "wheel_radius": 0.35, "wheel_width": 0.1, "name_lift": 0.5, "name_font_size": 48, "name_pixel_size": 0.008, "name_outline_size": 12},
+      "stock": [
+        {"item": "makgeolli", "price": 3, "count": 2},
+        {"item": "jipge", "price": 8, "count": 2},
+        {"item": "gomu_janggap", "price": 10, "count": 2},
+        {"item": "usan", "price": 12, "count": 2}
+      ],
+      "shop": {
+        "title": "막걸리 아저씨",
+        "close_text": "Close",
+        "ddeok_text": "DDEOK: {ddeok}",
+        "price_text": "{price} DDEOK",
+        "left_text": "{left} left",
+        "sold_out_row_text": "sold out",
+        "hint_text": "{p1_pick}: buy one   {ui_cancel}: close",
+        "bought_text": "Bought {item}.",
+        "not_enough_text": "Not enough DDEOK.",
+        "sold_out_text": "Sold out.",
+        "message_seconds": 2.5,
+        "hint_font_size": 18,
+        "price_color": [0.95, 0.85, 0.4],
+        "sold_out_color": [0.6, 0.6, 0.64]
+      },
+      "dizzy": {"seconds": 20.0, "drift_mps": 1.3, "drift_hz": 0.35, "sway_m": 0.35, "sway_hz": 0.3},
+      "bark": {"range_m": 6.0, "min_s": 5.0, "max_s": 12.0, "show_s": 3.0, "fade_s": 0.5, "lift_m": 0.6, "font_size": 22, "text_color": [0.1, 0.1, 0.1], "color": [1.0, 1.0, 1.0], "border": [0.25, 0.25, 0.25], "border_px": 2, "corner": 12, "padding": 8, "max_width_px": 260},
+      "barks": [
+        "(placeholder) Makgeolli! Fresh makgeolli!",
+        "(placeholder) Tongs, gloves, umbrellas. All good.",
+        "(placeholder) Hiking is thirsty work.",
+        "(placeholder) DDEOK in, makgeolli out.",
+        "(placeholder) No refunds. Only wobbling.",
+        "(placeholder) Two of each. Come quick."
+      ]
     },
     "hint_letters": {
       "_note": "Prompt 9c-iii (docs/production/hallasan-hint-letters-v0.1.md). A scrap of found writing in full Korean whose target word repeats, for each WORD need (item needs have none). 'idle_s' seconds of play (the clock stops in menus, the backpack, the spelling view, the death beat and a monster run) without progress (a grab of a letter an unfinished word need still lacks, or a finished syllable) float the letter of the OLDEST discovered unfinished word need that has not had its letter yet; the clock then restarts. A need gets its letter at most once per run. It floats in like the exit note (foraging.ending: same flutter, 'float_s' seconds instead of flight_s), then sits as a paper panel in the middle of the screen while the scene is paused; Space, Enter, Esc, E or a click closes it for good. It waits while the spelling view, a menu or a guide prompt is up. 'letters' is keyed by the need word: 'format' names an entry of 'formats', 'lines' are the lines shown exactly as written (\"\" is a blank line); a line that is a [label, price] pair is a receipt row, drawn in two columns with the price right-aligned. '_en' is a note for the team and is never shown. 'formats' style the paper (placeholders): width of the panel in px, font_size, margin px, bg / ink / border rgb, border_px, and the first header_lines lines as a header (header_size, header_align, header_bold, header_color, header_bg for a strip behind it). 'dim' is the alpha of the black behind the paper.",

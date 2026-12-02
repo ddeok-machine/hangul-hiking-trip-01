@@ -72,7 +72,7 @@ static func healing_items() -> Array[String]:
 	var list: Array[String] = []
 	for id in Content.items:
 		var entry: Dictionary = Content.items[id]
-		if String(entry.get("kind", "")) == "elixir" and int(entry.get("heal_units", 0)) > 0:
+		if String(entry.get("kind", "")) == "elixir" and int(entry.get("heal_units", 0)) > 0 and not entry.has("effect"):  # (an elixir with an effect, the 막걸리, is not medicine)
 			list.append(String(id))
 	return list
 

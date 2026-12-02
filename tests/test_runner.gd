@@ -204,6 +204,8 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_ground_lifetime",
 	"test_ground_rng",
 	"test_runner_helpers",
+	"test_seller9gi_data",
+	"test_seller9gi_scene",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -259,6 +261,7 @@ const HEADINGS := {
 	"test_backpack_rows": "Every row selectable, repeat on hold, the give notes (Prompt B1c-i)",
 	"test_drop_backpack": "Dropping items and picking them up (Prompt B1c-ii)",
 	"test_runner_helpers": "The runner's own helpers (Prompt T1)",
+	"test_seller9gi_data": "The 막걸리 아저씨, his shop and the 막걸리 (Prompt 9g-i)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -273,7 +276,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 5799
+const MIN_CHECKS := 5910
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -5440,8 +5443,8 @@ const KO_FONT_FILE := "NotoSansKR-VariableFont_wght.ttf"
 
 func test_items_data() -> void:
 	var file: Array = Content.load_json(Content.ITEMS_PATH).get("items", [])
-	check(file.size() == 26 and Content.items.size() == 33, "items.json lists twenty-six items (the nine tools of Prompt 9c and the five of Prompt 9f among them) and all of them loaded, plus the seven notes registered from data/notes")
-	check(Content.items.keys() == ["ssanghwatang", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "sucheop", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
+	check(file.size() == 27 and Content.items.size() == 34, "items.json lists twenty-seven items (the nine tools of Prompt 9c, the five of Prompt 9f and the 막걸리 of Prompt 9g-i among them) and all of them loaded, plus the seven notes registered from data/notes")
+	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "sucheop", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
 	for id in Content.items:
 		var item: Dictionary = Content.item(id)
 		check(item["id"] == id and Content.ITEM_KINDS.has(item["kind"]), "%s has its id and a valid kind" % id)
@@ -12777,7 +12780,7 @@ func test_revive_logic() -> void:
 	var cfg: Dictionary = Content.rules["revive"]
 	check(is_equal_approx(float(cfg["radius_m"]), 1.2) and is_equal_approx(float(cfg["channel_s"]), 1.5) and float(cfg["bleed_out_s"]) == 0.0, "rules.json revive: radius 1.2 m, channel 1.5 s, bleed-out off (0)")
 	var order: Array = ReviveScript.healing_items()
-	check(order == ["ssanghwatang", "gongjindan"], "the healing items are used in data order: 쌍화탕, then 공진단 (%s)" % str(order))
+	check(order == ["ssanghwatang", "gongjindan"], "the healing items are used in data order: 쌍화탕, then 공진단; the 막걸리 (an effect) never revives (%s)" % str(order))
 	check(ReviveScript.no_item_text() == "No 쌍화탕 or 공진단 to revive.", "the no-item note reads 'No 쌍화탕 or 공진단 to revive.'")
 
 	# The down rule.
@@ -16015,7 +16018,7 @@ func test_gifts9f_data() -> void:
 				trophy_ok = trophy_ok and kind["tier"] == "extinct"
 	check(trophy_ok, "only the two extinct kinds give a trophy: the fang and the antler")
 	var kit: Dictionary = cfg["debug_kit"]
-	check(kit["items"].size() == 1 and kit["items"][0]["item"] == "ssanghwatang" and int(kit["items"][0]["count"]) == 3 and kit["tools"] == ["jamjarichae", "tteulchae", "deungsan_stick"], "the dev kit: 3 쌍화탕, a 잠자리채, a 뜰채, a 등산스틱")
+	check(kit["items"].size() == 2 and kit["items"][0]["item"] == "ssanghwatang" and int(kit["items"][0]["count"]) == 3 and kit["items"][1]["item"] == "ddeok" and int(kit["items"][1]["count"]) == 30 and kit["tools"] == ["jamjarichae", "tteulchae", "deungsan_stick"], "the dev kit: 3 쌍화탕, 30 DDEOK (Prompt 9g-i), a 잠자리채, a 뜰채, a 등산스틱")
 	_section_done("test_gifts9f_data")
 
 
@@ -19175,3 +19178,491 @@ func test_runner_helpers() -> void:
 	check(unlisted.is_empty(), "every test_ function is in EXPECTED_SECTIONS (%s)" % str(unlisted))
 	_section_done("test_runner_helpers")
 	check(not AnimalsScript.features.values().has(true), "_section_done turns every feature off again")
+
+
+# ---- Prompt 9g-i: the 막걸리 아저씨 and his shop ----
+
+const SellerScript := preload("res://scenes/animals/seller.gd")
+const ShopScript := preload("res://scenes/animals/shop.gd")
+const DizzyScript := preload("res://scenes/animals/dizzy.gd")
+const SpeechBubbleScript := preload("res://scenes/animals/speech_bubble.gd")
+
+
+func _seller_config() -> Dictionary:
+	return _animals_config()["seller"]
+
+
+func _seller_seed(crossing_seed: int) -> int:
+	return DecoyPlacementScript.derive_seed(crossing_seed, AnimalsScript.SALT_SELLER)
+
+
+## A Seller over the whole stage with no nodes; `forced` = the dev kit's "always present".
+func _seller_logic(derived_seed: int, forced := true):
+	var cfg := _animals_config()
+	var lake: Dictionary = cfg["lake"]
+	var starts: Array = []
+	for id in cfg["start"]:
+		starts.append(Vector2(float(cfg["start"][id][0]), float(cfg["start"][id][1])))
+	return SellerScript.new(_seller_config(), derived_seed, Rect2(0.0, -36.0, 144.0, 72.0), Rect2(0.35, -35.65, 143.3, 71.3),
+			Vector2(float(lake["center"][0]), float(lake["center"][1])), float(lake["radius"]), float(lake["clearance_m"]), starts, [], forced)
+
+
+func test_seller9gi_data() -> void:
+	var cfg := _seller_config()
+	var look: Dictionary = _config()["backpack_hud"]
+
+	# ---- The data ----
+	var expected := [["makgeolli", 3], ["jipge", 8], ["gomu_janggap", 10], ["usan", 12]]
+	var stock: Array = cfg["stock"]
+	var stock_ok: bool = stock.size() == expected.size()
+	if stock_ok:
+		for i in expected.size():
+			stock_ok = stock_ok and stock[i]["item"] == expected[i][0] and int(stock[i]["price"]) == expected[i][1] and int(stock[i]["count"]) == 2 and Content.has_item(String(stock[i]["item"]))
+	check(stock_ok, "the stock: 막걸리 3, 집게 8, 고무장갑 10, 우산 12 DDEOK, two of each")
+	check(is_equal_approx(float(cfg["chance"]), 0.5) and is_equal_approx(float(cfg["interact_m"]), 2.0) and is_equal_approx(float(cfg["bark"]["range_m"]), 6.0), "he comes in half of the hikes; his shop opens within 2 m; his barks start within 6 m")
+	var barks: Array = cfg["barks"]
+	var placeholder: bool = barks.size() == 6 and cfg.has("_todo") and String(cfg["_todo"]).contains("WRITE")
+	for line in barks:
+		placeholder = placeholder and String(line).begins_with("(placeholder)")
+	check(placeholder, "six clearly marked placeholder barks in English, and a _todo note for the WRITE pass")
+	var drink: Dictionary = Content.item("makgeolli")
+	check(drink["kind"] == "elixir" and drink["name_ko"] == "막걸리" and int(drink["heal_units"]) == 1 and drink["effect"] == "dizzy" and drink["leaves_item"] == "empty_bottle" and Content.item("empty_bottle")["kind"] == "junk", "막걸리: an elixir that heals 1 unit, makes dizzy and leaves the existing empty bottle")
+	check(is_equal_approx(float(cfg["dizzy"]["seconds"]), 20.0), "dizzy lasts 20 s")
+	var kit: Dictionary = _animals_config()["debug_kit"]
+	check(kit["items"].any(func(e: Dictionary) -> bool: return e["item"] == "ddeok" and int(e["count"]) == 30), "the dev kit adds 30 DDEOK")
+	check(look.has("repeat_delay") and look.has("message_wasted_color") and look.has("selected_row_color"), "(setup) the backpack's look and repeat timing, which the shop reuses, exist")
+
+	# ---- Whether he comes: seeded, about half ----
+	var present := 0
+	var same := true
+	var forced_ok := true
+	for crossing_seed in 60:
+		var derived := _seller_seed(crossing_seed)
+		var rolled: bool = SellerScript.rolls_present(cfg, derived)
+		present += 1 if rolled else 0
+		same = same and rolled == SellerScript.rolls_present(cfg, derived) and _seller_logic(derived, false).present == rolled
+		forced_ok = forced_ok and _seller_logic(derived, true).present
+	check(present >= 18 and present <= 42, "in about half of 60 seeds he comes (%d)" % present)
+	check(same, "the same seed always gives the same answer, and the Seller agrees with the roll")
+	check(forced_ok, "forced (--debug-kit), he is present in every seed")
+
+	# ---- Where he parks, and the walk in ----
+	var lake: Dictionary = _animals_config()["lake"]
+	var lake_center := Vector2(float(lake["center"][0]), float(lake["center"][1]))
+	var parks_ok := true
+	var walk_ok := true
+	var edges_seen := {}
+	var offset := Vector2(float(cfg["man_offset"][0]), float(cfg["man_offset"][1]))
+	for crossing_seed in 60:
+		var made = _seller_logic(_seller_seed(crossing_seed))
+		var at: Vector2 = made.spot
+		parks_ok = parks_ok and Rect2(0.35, -35.65, 143.3, 71.3).grow(-float(cfg["park"]["edge_m"]) + 0.001).has_point(at)
+		parks_ok = parks_ok and at.distance_to(lake_center) >= float(lake["radius"]) + float(cfg["park"]["clear_lake_m"])
+		for id in _animals_config()["start"]:
+			parks_ok = parks_ok and at.distance_to(Vector2(float(_animals_config()["start"][id][0]), float(_animals_config()["start"][id][1]))) >= float(cfg["park"]["clear_start_m"])
+		edges_seen[made.edge] = true
+		var outside: bool = not Rect2(0.0, -36.0, 144.0, 72.0).has_point(made.entry)
+		var last: float = made.cart.distance_to(made.spot)
+		var closer := true
+		var ticks := 0
+		while not made.parked and ticks < 1000:
+			made.tick(0.5)
+			ticks += 1
+			closer = closer and made.cart.distance_to(made.spot) <= last + 0.0001
+			last = made.cart.distance_to(made.spot)
+		walk_ok = walk_ok and outside and closer and made.parked and made.cart == made.spot and made.man.is_equal_approx(made.spot + offset)
+	check(parks_ok, "in 60 seeds he parks on land: inside the walk limits, out of the lake's reach, clear of both starts")
+	check(walk_ok, "he enters from outside the stage, walks steadily to his spot and parks there with the man beside the cart")
+	check(edges_seen.size() >= 2 and edges_seen.keys().all(func(e: String) -> bool: return cfg["edges"].has(e)), "he comes in by one of the data's edges, not always the same (%s)" % str(edges_seen.keys()))
+
+	# ---- The shop, no nodes ----
+	var inv = InventoryScript.new()
+	inv.add("ddeok", 30)
+	var belt = ToolBeltScript.new()
+	var shop = ShopScript.new(cfg)
+	check(not shop.buy(0, inv, belt)["ok"] and inv.count("ddeok") == 30, "a closed shop sells nothing")
+	check(not shop.open(false) and not shop.is_open and shop.open(true) and shop.is_open and not shop.open(true), "it opens when allowed, once")
+	var first: Dictionary = shop.buy(0, inv, belt)
+	check(first["ok"] and inv.count("ddeok") == 27 and inv.count("makgeolli") == 1 and shop.left_of(0) == 1, "buying a 막걸리 takes 3 DDEOK from the stack and gives one (one left)")
+	check(shop.message == cfg["shop"]["bought_text"].replace("{item}", "막걸리") and not shop.message_bad, "...and says so")
+	check(shop.buy(0, inv, belt)["ok"] and inv.count("ddeok") == 24 and shop.left_of(0) == 0, "the second one too: none left")
+	var sold: Dictionary = shop.buy(0, inv, belt)
+	check(not sold["ok"] and sold["reason"] == "sold_out" and inv.count("ddeok") == 24 and inv.count("makgeolli") == 2 and shop.message == cfg["shop"]["sold_out_text"] and shop.message_bad, "a third is sold out: nothing taken, the sold-out line shows")
+	var jipge: Dictionary = shop.buy(1, inv, belt)
+	var uid := int(belt.tools()[0]["uid"]) if belt.tools().size() == 1 else 0
+	check(jipge["ok"] and inv.count("ddeok") == 16 and belt.count("jipge") == 1 and uid > 0 and int(belt.get_tool(uid)["uses"]) == int(Content.item("jipge")["uses"]), "a 집게 (8) goes on the belt with its full uses")
+	check(shop.buy(2, inv, belt)["ok"] and inv.count("ddeok") == 6 and belt.count("gomu_janggap") == 1, "the 고무장갑 costs 10")
+	var poor: Dictionary = shop.buy(3, inv, belt)
+	check(not poor["ok"] and poor["reason"] == "not_enough" and inv.count("ddeok") == 6 and belt.count("usan") == 0 and shop.left_of(3) == 2 and shop.message == cfg["shop"]["not_enough_text"], "an 우산 (12) with 6 DDEOK is refused: nothing taken, nothing given, the line says so")
+	inv.add("ddeok", 6)
+	check(shop.buy(3, inv, belt)["ok"] and inv.count("ddeok") == 0 and belt.count("usan") == 1 and shop.left_of(3) == 1, "with exactly 12 it works, and the stack is gone")
+	check(not shop.has_method("sell"), "there is no selling back")
+	shop.tick(float(cfg["shop"]["message_seconds"]) + 0.1)
+	check(shop.message == "", "the line goes after message_seconds")
+	shop.selected = 0
+	check(shop.key("down") == "moved" and shop.selected == 1 and shop.key("up") == "moved" and shop.key("up") == "moved" and shop.selected == 3 and shop.key("right") == "moved" and shop.selected == 0 and shop.key("place") == "buy" and shop.key("") == "", "up/left and down/right step between the rows with wrap; place buys")
+
+	# ---- The dizziness, no nodes ----
+	var dizzy = DizzyScript.new(cfg["dizzy"])
+	dizzy.start("fernanda")
+	check(dizzy.is_dizzy("fernanda") and not dizzy.is_dizzy("nestor") and is_equal_approx(dizzy.left_of("fernanda"), 20.0), "a drinker is dizzy for 20 s")
+	dizzy.tick(5.0, false)
+	check(is_equal_approx(dizzy.left_of("fernanda"), 20.0), "the clock stands still when the scene is not playing")
+	dizzy.tick(5.0, true)
+	check(is_equal_approx(dizzy.left_of("fernanda"), 15.0), "...and runs when it is")
+	dizzy.start("fernanda")
+	check(is_equal_approx(dizzy.left_of("fernanda"), 20.0), "drinking again refreshes it to 20 s")
+	dizzy.start("fernanda")
+	var quarter: float = 0.25 / float(cfg["dizzy"]["drift_hz"])
+	dizzy.clock = 0.0
+	check(dizzy.drift(Vector2(1.0, 0.0)) == Vector2.ZERO and dizzy.drift(Vector2.ZERO) == Vector2.ZERO, "no drift at the start of the wave, and none without a heading")
+	dizzy.tick(quarter, true)
+	var push: Vector2 = dizzy.drift(Vector2(1.0, 0.0))
+	check(absf(push.x) < 0.0001 and is_equal_approx(absf(push.y), float(cfg["dizzy"]["drift_mps"])), "at the top of the wave it pushes straight sideways by drift_mps (%s)" % str(push))
+	check(dizzy.sway().length() <= float(cfg["dizzy"]["sway_m"]) * 1.2, "the camera sway stays within sway_m")
+	dizzy.tick(30.0, true)
+	check(not dizzy.is_dizzy("fernanda") and dizzy.left.is_empty(), "after 20 s it is over")
+
+	# ---- The barks, no nodes ----
+	var barker = _seller_logic(_seller_seed(3))
+	var untouched: float = barker.bark_left
+	var silent := true
+	for i in 200:
+		silent = silent and barker.tick_bark(1.0, false) == ""
+	check(silent and is_equal_approx(barker.bark_left, untouched) and untouched >= float(cfg["bark"]["min_s"]) and untouched <= float(cfg["bark"]["max_s"]), "nobody near: no bark and the clock stands still (first wait %.1f s)" % untouched)
+	var mirror = _seller_logic(_seller_seed(3))
+	var lines: Array[String] = []
+	var mirror_lines: Array[String] = []
+	for i in 400:
+		var a: String = barker.tick_bark(0.5, true)
+		var b: String = mirror.tick_bark(0.5, true)
+		if a != "":
+			lines.append(a)
+		if b != "":
+			mirror_lines.append(b)
+	var lines_ok := lines.size() >= 8
+	for i in lines.size():
+		lines_ok = lines_ok and barks.has(lines[i]) and (i == 0 or lines[i] != lines[i - 1])
+	check(lines_ok, "with a traveler near he barks every 5-12 s, always a line of the data, never the same one twice in a row (%d lines in 200 s)" % lines.size())
+	check(lines == mirror_lines, "the same seed barks the same lines at the same times")
+
+	# ---- Drinking a 막걸리 (Backpack, no nodes) ----
+	GameState.new_hike()
+	GameState.heart_units["fernanda"] = 6
+	var bag = InventoryScript.new()
+	bag.add("makgeolli")
+	var pack = BackpackScript.new()
+	var drunk: Array[Dictionary] = []
+	pack.drank.connect(func(result: Dictionary) -> void: drunk.append(result))
+	pack.open(true)
+	pack.select("makgeolli", bag.items())
+	pack.open_choice(10, 6)
+	var drink_result: Dictionary = pack.drink(bag, "fernanda")
+	check(drink_result["ok"] and drink_result["healed"] == 1 and GameState.heart_units["fernanda"] == 7, "a 막걸리 heals 1 unit (half a heart)")
+	check(bag.count("makgeolli") == 0 and bag.count("empty_bottle") == 1, "...and leaves an empty bottle in the bag")
+	check(drunk.size() == 1 and drunk[0]["item"] == "makgeolli" and drunk[0]["who"] == "fernanda", "...and tells whoever listens who drank it")
+	_bare_hike()
+	_section_done("test_seller9gi_data")
+
+
+## Presses a key on the shop panel, as a player's finger would (a press, then the release).
+func _shop_key(map: Node3D, keycode: Key) -> void:
+	map.shop_hud._input(_key_event(keycode))
+	map.shop_hud._input(_key_event(keycode, false))
+
+
+## The first key bound to an action (a player's movement key).
+func _move_key(action: String) -> Key:
+	return _bound_keys(action)[0][0] as Key
+
+
+## Teleports the controlled traveler `dx`, `dz` from the man, the partner 3 m beyond it.
+func _stand_by_seller(map: Node3D, dx: float, dz := 0.0) -> void:
+	var at: Vector2 = map.seller.man + Vector2(dx, dz)
+	await _place_pair(map, at, at + Vector2(0.0, 3.0))
+
+
+func test_seller9gi_scene() -> void:
+	_coarse_ground()
+	_animals_with(["seller", "timer"])
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	InputPrompts.reset()
+	var cfg := _seller_config()
+	var present_seed := -1
+	var absent_seed := -1
+	for crossing_seed in 200:
+		var rolled: bool = SellerScript.rolls_present(cfg, _seller_seed(crossing_seed))
+		if rolled and present_seed < 0:
+			present_seed = crossing_seed
+		if not rolled and absent_seed < 0:
+			absent_seed = crossing_seed
+	check(present_seed >= 0 and absent_seed >= 0, "(setup) a seed where he comes and one where he does not")
+
+	# ---- Whether he is there ----
+	GameState.new_hike()
+	AnimalsScript.debug_kit_override = false
+	var map: Node3D = await _animals_map(absent_seed)
+	check(map.seller == null and map.shop == null and map.seller_view == null and map.dizzy != null and _inv("ddeok") == 0, "a seed that rolls no seller: nobody, no shop, no kit")
+	check(not map.open_shop() and not map.near_seller(), "...and Space finds no shop")
+	map.free()
+	get_tree().paused = false
+	GameState.new_hike()
+	AnimalsScript.debug_kit_override = true
+	map = await _animals_map(absent_seed)
+	check(map.debug_kit and map.seller != null and map.shop != null and map.seller_view != null and _inv("ddeok") == 30, "--debug-kit: he comes even in a seed that rolls none, and 30 DDEOK are in the backpack")
+	map.free()
+	get_tree().paused = false
+	AnimalsScript.debug_kit_override = false
+	GameState.new_hike()
+	map = await _animals_map(present_seed)
+	_hint_quiet_guide()
+	map.crossing._until_spawn = 1.0e9
+	check(map.seller != null and map.shop != null and not map.seller.parked and not map.seller_view.is_solid(), "a seed that rolls a seller: he is there, on his way in, his cart not solid yet")
+	check(not Rect2(0.0, -36.0, 144.0, 72.0).has_point(map.seller.entry), "(setup) he starts outside the stage (by the %s edge)" % map.seller.edge)
+	var before: Vector2 = map.seller.cart
+	map.step(Vector2.ZERO, 1.0)
+	check(is_equal_approx(map.seller.cart.distance_to(before), float(cfg["walk_mps"])) and is_equal_approx(map.seller_view.cart_node.global_position.x, map.seller.cart.x), "the map moves him at walk_mps and the cart node follows")
+	check(not map.near_seller() and not map.open_shop(), "he cannot be shopped at while he is still walking in")
+	for i in 200:
+		if map.seller.parked:
+			break
+		map._tick_seller(1.0)
+	var spot: Vector2 = map.seller.spot
+	check(map.seller.parked and map.seller_view.is_solid() and Vector2(map.seller_view.cart_node.global_position.x, map.seller_view.cart_node.global_position.z).is_equal_approx(spot), "he parks: the cart stands on its spot and is solid")
+	var lake_gap: float = spot.distance_to(map.lake_center)
+	var starts_ok := true
+	for id in map.config["start"]:
+		starts_ok = starts_ok and spot.distance_to(Vector2(float(map.config["start"][id][0]), float(map.config["start"][id][1]))) >= float(cfg["park"]["clear_start_m"])
+	var items_ok := true
+	for index in map.pickup_nodes:
+		items_ok = items_ok and spot.distance_to(map.picking.pile_spot(index)) >= float(cfg["park"]["clear_item_m"])
+	check(not map.in_lake(spot) and lake_gap >= map.lake_radius + float(cfg["park"]["clear_lake_m"]) and map.open_bounds().has_point(spot) and starts_ok and items_ok, "the spot is on land, away from the lake, the starts and the bottles and tools")
+	check(map.seller_view.name_label.text == "막걸리 아저씨" and map.seller_view.name_label.font != null, "his name hangs above him in Noto Sans KR")
+
+	# ---- The cart cannot be walked through ----
+	var lead := Vector2(spot.x - 4.0, spot.y)
+	await _place_pair(map, lead, lead + Vector2(0.0, 2.5))
+	_walk(map, Vector2(1.0, 0.0), 3.0)
+	var stopped_at: float = _xz(map.player).x
+	check(stopped_at <= spot.x - 1.2 and stopped_at >= spot.x - 1.6, "walking straight at the cart stops at its side (x %.2f, cart at %.2f)" % [stopped_at, spot.x])
+	map.seller_view.set_solid(false)
+	await get_tree().physics_frame
+	await _place_pair(map, lead, lead + Vector2(0.0, 2.5))
+	_walk(map, Vector2(1.0, 0.0), 3.0)
+	check(_xz(map.player).x > spot.x + 1.0, "(control) with the cart not solid the same walk goes through (x %.2f)" % _xz(map.player).x)
+	map.seller_view.set_solid(true)
+	await get_tree().physics_frame
+
+	# ---- Opening and closing the shop, both players ----
+	GameState.inventory.add("ddeok", 40)
+	await _stand_by_seller(map, float(cfg["interact_m"]) + 0.1)
+	check(not map.near_seller() and not map.open_shop() and not map.pick_nearest() and not map.shop.is_open, "2.1 m from him Space does nothing")
+	await _stand_by_seller(map, float(cfg["interact_m"]) - 0.1)
+	check(map.near_seller(), "1.9 m from him he is within reach")
+	map._unhandled_input(_key_event(KEY_SPACE))
+	check(map.shop.is_open and get_tree().paused and not map.picks_allowed() and map.shop_hud.panel_visible(), "player 1's Space opens the shop, which pauses the map and shows its panel")
+	check(not map.open_backpack() and not map.open_pause_menu(), "...and the backpack and the pause menu stay shut")
+	map.shop_hud._input(_key_event(KEY_ESCAPE))
+	check(not map.shop.is_open and not get_tree().paused and map.picks_allowed() and not map.shop_hud.panel_visible(), "Esc closes it and the map goes on")
+	map._unhandled_input(_key_event(KEY_ENTER))
+	check(map.shop.is_open and get_tree().paused, "player 2's Enter opens it too")
+	map.shop_hud._input(_pad_button(1))
+	check(not map.shop.is_open and not get_tree().paused, "the circle button closes it")
+	map._unhandled_input(_pad_button(0))
+	check(map.shop.is_open, "the cross button opens it")
+	map.shop_hud._input(_key_event(KEY_ESCAPE))
+	map.shop_hud.close_requested.emit()
+	check(not map.shop.is_open and not get_tree().paused and not map.close_shop(), "(a second close does nothing)")
+
+	# ---- The panel and its keys ----
+	map.open_shop()
+	var hud = map.shop_hud
+	check(hud.row_count() == 4 and hud.title_text() == "막걸리 아저씨" and hud.ddeok_text() == "DDEOK: 40", "the panel lists four rows and the DDEOK held")
+	check(hud.row_label(0, "NameKo").text == "막걸리" and hud.row_label(0, "Price").text == "3 DDEOK" and hud.row_label(0, "Left").text == "2 left" and hud.row_label(2, "NameKo").text == "고무장갑" and hud.row_label(3, "Price").text == "12 DDEOK", "each row: the Korean name, the price and what is left")
+	check(hud.hint_text().contains("Space") and hud.hint_text().contains("Esc"), "the hint line names the keys (%s)" % hud.hint_text())
+	check(map.shop.selected == 0 and hud.row_selected(0), "the first row is selected")
+	_shop_key(map, _move_key("p1_down"))
+	_shop_key(map, _move_key("p2_down"))
+	check(map.shop.selected == 2 and hud.row_selected(2), "either player's Down steps the selection")
+	_shop_key(map, _move_key("p1_up"))
+	_shop_key(map, _move_key("p2_up"))
+	_shop_key(map, _move_key("p2_up"))
+	check(map.shop.selected == 3, "Up steps back, with wrap")
+	map.shop_hud._input(_pad_button(JOY_BUTTON_DPAD_DOWN))
+	check(map.shop.selected == 0, "the D-pad steps too")
+	map.shop_hud._input(_pad_button(JOY_BUTTON_DPAD_DOWN, false))
+	map.shop_hud._input(_key_event(_move_key("p1_down")))
+	check(map.shop.selected == 1 and hud.repeating(), "a held direction starts repeating")
+	hud.advance_repeat(float(_config()["backpack_hud"]["repeat_delay"]) + 0.01)
+	check(map.shop.selected == 2, "...and steps again after repeat_delay")
+	hud.advance_repeat(float(_config()["backpack_hud"]["repeat_interval"]) + 0.01)
+	check(map.shop.selected == 3, "...then every repeat_interval")
+	map.shop_hud._input(_key_event(_move_key("p1_down"), false))
+	check(not hud.repeating(), "letting go stops it")
+	map.shop_hud._input(_key_event(_move_key("p1_down"), true, true))
+	check(map.shop.selected == 3, "the OS key echo is ignored")
+	var scroll: ScrollContainer = hud._scroll
+	check(scroll != null and scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "the list sits in a scroll container that follows the selection")
+
+	# ---- Buying ----
+	map.shop.selected = 0
+	hud.refresh()
+	var kit_uses := GameState.tools.count("jipge")
+	_shop_key(map, KEY_SPACE)
+	check(_inv("ddeok") == 37 and _inv("makgeolli") == 1 and map.shop.left_of(0) == 1 and hud.row_label(0, "Left").text == "1 left", "player 1 buys a 막걸리: 37 DDEOK, one left")
+	check(hud.message_text() == "Bought 막걸리." and hud.ddeok_text() == "DDEOK: 37", "the line and the DDEOK count follow")
+	_shop_key(map, KEY_ENTER)
+	check(_inv("ddeok") == 34 and _inv("makgeolli") == 2 and hud.row_label(0, "Left").text == "sold out", "player 2 buys the second: the row says sold out")
+	_shop_key(map, KEY_SPACE)
+	check(_inv("ddeok") == 34 and _inv("makgeolli") == 2 and hud.message_text() == cfg["shop"]["sold_out_text"], "a third is refused: nothing changes, the sold-out line shows")
+	map.shop.selected = 1
+	_shop_key(map, KEY_SPACE)
+	var jipge_uid := 0
+	for entry in GameState.tools.tools():
+		if entry["id"] == "jipge":
+			jipge_uid = int(entry["uid"])
+	check(_inv("ddeok") == 26 and GameState.tools.count("jipge") == kit_uses + 1 and jipge_uid > 0 and int(GameState.tools.get_tool(jipge_uid)["uses"]) == int(Content.item("jipge")["uses"]), "a 집게: 8 DDEOK, on the belt with full uses")
+	map.shop.selected = 2
+	_shop_key(map, KEY_SPACE)
+	check(_inv("ddeok") == 16 and GameState.tools.count("gomu_janggap") == 1, "고무장갑: 10 DDEOK")
+	map.shop.selected = 3
+	_shop_key(map, KEY_SPACE)
+	check(_inv("ddeok") == 4 and GameState.tools.count("usan") == 1 and map.shop.left_of(3) == 1, "우산: 12 DDEOK")
+	_shop_key(map, KEY_SPACE)
+	check(_inv("ddeok") == 4 and GameState.tools.count("usan") == 1 and hud.message_text() == cfg["shop"]["not_enough_text"] and map.shop.left_of(3) == 1, "a second 우산 with 4 DDEOK is refused: the line says not enough")
+	check(map.shop.rows[0]["left"] == 0 and map.shop.rows[1]["left"] == 1, "the shop's own stock went down with each sale")
+	map.close_shop()
+
+	# ---- The shop pauses everything ----
+	var timer_left: float = map.scene_timer.left
+	var bark_before: float = map.seller.bark_left
+	map.open_shop()
+	var at_before := _xz(map.player)
+	var steps := 0
+	for i in 20:
+		map.step(Vector2(1.0, 0.0), 0.5)
+		steps += 1
+	check(is_equal_approx(map.scene_timer.left, timer_left) and _xz(map.player) == at_before and is_equal_approx(map.seller.bark_left, bark_before), "with the shop open ten seconds pass for nobody: the hidden timer, the walkers and his barks stand still")
+	check(not map.picks_allowed() and not map._timer_playing() and not map._hint_playing() and map.exit_frozen(), "...and picking, the timer, the hints and the exit clock are all held")
+	map.close_shop()
+	map.step(Vector2.ZERO, 1.0)
+	check(is_equal_approx(map.scene_timer.left, timer_left - 1.0), "closed again, the timer runs")
+	map.free()
+	get_tree().paused = false
+
+	# ---- His barks, as bubbles ----
+	GameState.new_hike()
+	map = await _animals_map(present_seed)
+	_hint_quiet_guide()
+	map.crossing._until_spawn = 1.0e9
+	map.seller.park_now()
+	map._tick_seller(0.0)
+	var first_wait: float = map.seller.bark_left
+	var twin: Node3D = await _animals_map(present_seed)
+	check(is_equal_approx(twin.seller.bark_left, first_wait) and first_wait >= float(cfg["bark"]["min_s"]) and first_wait <= float(cfg["bark"]["max_s"]), "the first wait is seeded (%.2f s, the same in a second map of the seed)" % first_wait)
+	twin.free()
+	get_tree().paused = false
+	await _stand_by_seller(map, 10.0)
+	var far_wait: float = map.seller.bark_left
+	for i in 80:
+		map.step(Vector2.ZERO, 0.25)
+	check(map.seller_bubble == null and is_equal_approx(map.seller.bark_left, far_wait), "with both travelers beyond 6 m he stays quiet (20 s)")
+	await _stand_by_seller(map, 4.0)
+	var bubble_seen := false
+	var text_ok := false
+	for i in 80:
+		map.step(Vector2.ZERO, 0.25)
+		if map.seller_bubble != null and not bubble_seen:
+			bubble_seen = true
+			text_ok = cfg["barks"].has(map.seller_bubble.text) and map.seller_bubble.get_parent() == map._bubble_layer and map.seller_bubble.label.text == map.seller_bubble.text
+			break
+	check(bubble_seen and text_ok, "within 6 m a speech bubble with one of his lines appears, on the bubble layer")
+	for i in 40:
+		map.step(Vector2.ZERO, 0.25)
+		if map.seller_bubble == null:
+			break
+	check(map.seller_bubble == null, "...and goes after show_s and fade_s")
+	map.free()
+	get_tree().paused = false
+
+	# ---- Nothing hurts him; the bear ignores him ----
+	GameState.new_hike()
+	map = await _animals_map(present_seed)
+	_hint_quiet_guide()
+	map.crossing._until_spawn = 1.0e9
+	map.seller.park_now()
+	map._tick_seller(0.0)
+	await _stand_by_seller(map, 3.0)
+	var who := String(GameState.controlled)
+	check(map.send_bear(), "(setup) the bear is sent")
+	check(map.travelers.values().has(map.bear.target) and map.bear.target != map.seller_view.man_node and map.bear.target != map.seller_view.cart_node, "its target is a traveler, not him or his cart")
+	for i in 100:
+		map.step(Vector2.ZERO, 0.1)
+		if GameState.is_downed(who) or map.is_death_beat_playing():
+			break
+	check(GameState.heart_units[who] == 0 or map.is_death_beat_playing(), "(setup) the bear reached the traveler")
+	check(map.seller != null and map.seller.parked and is_instance_valid(map.seller_view) and map.seller_view.man_node.visible and not map.animal_nodes.values().has(map.seller_view), "he stands where he was: unhurt, and not one of the animals anything hunts")
+	map.free()
+	get_tree().paused = false
+	_bare_hike()
+
+	# ---- Drinking in the scene: drift, sway, pauses, refresh ----
+	GameState.new_hike()
+	map = await _animals_map(absent_seed)
+	_hint_quiet_guide()
+	map.crossing._until_spawn = 1.0e9
+	GameState.inventory.add("makgeolli", 2)
+	GameState.heart_units["fernanda"] = 6
+	await _place_pair(map, Vector2(36.0, 0.0), Vector2(32.0, 0.0))
+	var start := _xz(map.player)
+	var side_free := 0.0
+	var sway_free := 0.0
+	for i in 180:
+		map.step(Vector2(1.0, 0.0), DT)
+		side_free = maxf(side_free, absf(_xz(map.player).y - start.y))
+		sway_free = maxf(sway_free, absf(map.camera.h_offset))
+	check(side_free < 0.01 and sway_free == 0.0 and not map.dizzy.is_dizzy("fernanda"), "(control) walking straight, not dizzy: no drift, no sway")
+	check(map.open_backpack(), "(setup) the backpack opens")
+	map.backpack.select("makgeolli", GameState.inventory.items())
+	map.backpack.open_choice(10, 6)
+	map.backpack.choice = 1
+	var drank: Dictionary = map.backpack_hud.drink_chosen()
+	check(drank["ok"] and GameState.heart_units["fernanda"] == 7 and map.dizzy.is_dizzy("fernanda") and is_equal_approx(map.dizzy.left_of("fernanda"), 20.0) and not map.dizzy.is_dizzy("nestor"), "drinking a 막걸리 through the normal question: half a heart, dizzy for 20 s")
+	check(_inv("empty_bottle") == 1 and _inv("makgeolli") == 1, "...an empty bottle in the backpack")
+	var left_open: float = map.dizzy.left_of("fernanda")
+	for i in 20:
+		map.step(Vector2.ZERO, 0.5)
+	check(is_equal_approx(map.dizzy.left_of("fernanda"), left_open), "with the backpack open the dizziness does not run down")
+	map.close_backpack()
+	await _place_pair(map, Vector2(36.0, 0.0), Vector2(40.0, 0.0))
+	start = _xz(map.player)
+	var side := 0.0
+	var sway := 0.0
+	for i in 180:
+		map.step(Vector2(-1.0, 0.0), DT)
+		side = maxf(side, absf(_xz(map.player).y - start.y))
+		sway = maxf(sway, absf(map.camera.h_offset))
+	check(side >= 0.4 and side <= 2.5, "dizzy, a straight walk drifts sideways by up to %.2f m" % side)
+	check(sway > 0.05 and sway <= float(cfg["dizzy"]["sway_m"]) + 0.01, "...and the camera sways (%.2f m)" % sway)
+	check(_xz(map.player).x < start.x - 12.0, "...but the controls are not inverted: it still walked west %.1f m in 3 s" % (start.x - _xz(map.player).x))
+	check(map.picks_allowed() and not map.restarting, "grabs and spelling stay available while dizzy")
+	check(absf(map.dizzy.left_of("fernanda") - 17.0) < 0.1, "three seconds of walking ran it down to about 17 s (%.2f)" % map.dizzy.left_of("fernanda"))
+	map.open_backpack()
+	map.backpack.select("makgeolli", GameState.inventory.items())
+	map.backpack.open_choice(10, 7)
+	map.backpack.choice = 1
+	map.backpack_hud.drink_chosen()
+	map.close_backpack()
+	check(is_equal_approx(map.dizzy.left_of("fernanda"), 20.0) and _inv("empty_bottle") == 2 and GameState.heart_units["fernanda"] == 8, "a second 막걸리 refreshes the 20 s and leaves a second bottle")
+	for i in 90:
+		map.step(Vector2.ZERO, 0.25)
+	check(not map.dizzy.is_dizzy("fernanda") and map.player.drift == Vector2.ZERO and map.camera.h_offset == 0.0, "20 s later it is over: no drift, no sway")
+	map.free()
+	get_tree().paused = false
+	_bare_hike()
+	AnimalsScript.debug_kit_override = false
+	get_window().size = window_before
+	await get_tree().process_frame
+	_section_done("test_seller9gi_scene")

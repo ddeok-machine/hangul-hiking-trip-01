@@ -61,6 +61,12 @@ const ExitFlow := preload("res://scenes/animals/exit_flow.gd")
 const EndingHud := preload("res://scenes/foraging/ending_hud.gd")
 const Gifts := preload("res://scenes/animals/gifts.gd")
 const GiftFx := preload("res://scenes/animals/gift_fx.gd")
+const Seller := preload("res://scenes/animals/seller.gd")
+const SellerView := preload("res://scenes/animals/seller_view.gd")
+const Shop := preload("res://scenes/animals/shop.gd")
+const ShopHud := preload("res://scenes/animals/shop_hud.gd")
+const Dizzy := preload("res://scenes/animals/dizzy.gd")
+const SpeechBubble := preload("res://scenes/animals/speech_bubble.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 ## A bare-hand grab hurts (and is made by) the traveler being controlled: Fernanda until she is
@@ -77,6 +83,7 @@ const SALT_PREDATORS := 8      # hunts, attacks and their damage rolls (Prompt 9
 const SALT_TIMER := 9          # the hidden scene timer's duration and shadow edge (Prompt 9e)
 const SALT_EXIT := 10          # the exit note's landing spot and turn (Prompt 9e)
 const SALT_GIFTS := 11         # the roe deer's sex and the weasel's pick (Prompt 9f)
+const SALT_SELLER := 12        # whether the 막걸리 아저씨 comes, where he parks, his barks (Prompt 9g-i)
 
 const GROUND_STEP := 1.0   # metres between ground mesh vertices along x
 
@@ -91,7 +98,8 @@ static var seed_override := -1
 ##   timer      no hidden scene timer, so no bear (as before 9e)
 ##   exit       no cairn, no wall before it and no exit
 ##   gifts      no animal gifts, no 도감 pages or trophies (as before 9f)
-static var features: Dictionary = {"tools": true, "hints": true, "predators": true, "timer": true, "exit": true, "gifts": true}
+##   seller     no 막걸리 아저씨 and no shop (as before 9g-i)
+static var features: Dictionary = {"tools": true, "hints": true, "predators": true, "timer": true, "exit": true, "gifts": true, "seller": true}
 ## Set by tests: acts as the --debug-kit user argument (the dev test kit and F9).
 static var debug_kit_override := false
 
@@ -179,6 +187,17 @@ var needs_finished := false
 ## whether the dev kit (--debug-kit) is on.
 var gifts
 var pickup_gift: Dictionary = {}
+## Prompt 9g-i. The 막걸리 아저씨 (a Seller; null when he did not come), how he looks (a SellerView),
+## his shop and its panel (a Shop, a ShopHud), his speech bubble (a SpeechBubble or null) and the
+## dizziness of the 막걸리's drinkers (a Dizzy, always there).
+var seller
+var seller_view: Node3D
+var shop
+var shop_hud: CanvasLayer
+var seller_bubble: Control
+var dizzy
+var _seller_placed_cart := Vector2(INF, INF)
+var _seller_placed_parked := false
 var debug_kit := false
 var _gift_says := 0
 ## Who the bear still has to hunt after the one it is on (the scene timer's two bears).
@@ -273,6 +292,7 @@ func _ready() -> void:
 	backpack_hud.open_handler = open_backpack
 	backpack_hud.notebook_open_handler = open_notebook
 	backpack_hud.close_requested.connect(close_backpack)
+	backpack.drank.connect(_on_drank)
 	ground_items = GroundItems.new()
 	ground_items.setup(ui["ground_items"], terrain.height_at)
 	add_child(ground_items)
@@ -280,6 +300,7 @@ func _ready() -> void:
 	crossing = Crossing.new(config, crossing_seed)
 	predators = Predators.new(config, crossing, DecoyPlacement.derive_seed(crossing_seed, SALT_PREDATORS))
 	_build_needs(ui)
+	_build_seller(ui)
 	tool_hud = ToolHud.new()
 	add_child(tool_hud)
 	tool_hud.setup(GameState.tools, config["tools"])
@@ -308,7 +329,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if GameState.traveler_downed.is_connected(_on_traveler_downed):
 		GameState.traveler_downed.disconnect(_on_traveler_downed)
-	if (pause_menu != null and pause_menu.is_open) or (backpack != null and backpack.is_open) or (spelling_hud != null and spelling_hud.is_open()) or (hint_hud != null and hint_hud.is_open()):  # never leave the tree paused behind
+	if (pause_menu != null and pause_menu.is_open) or (backpack != null and backpack.is_open) or _shop_open() or (spelling_hud != null and spelling_hud.is_open()) or (hint_hud != null and hint_hud.is_open()):  # never leave the tree paused behind
 		get_tree().paused = false
 
 
@@ -357,9 +378,11 @@ func step(input: Vector2, delta: float) -> void:
 		picking.cancel_walk()  # the keys take over
 	elif picking.is_walking():
 		walk = _walk_step(delta)
-	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open and not hint_hud.is_open()
+	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open and not hint_hud.is_open() and not _shop_open()
 	var running: bool = not restarting and menus_closed and not exit_blocked()
+	dizzy.tick(delta, _timer_playing())
 	if running:
+		_apply_dizzy()
 		if not discovery_hud.word_select.is_open():
 			if not GameState.is_downed(GameState.controlled):
 				player.drive(walk, delta)
@@ -372,12 +395,14 @@ func step(input: Vector2, delta: float) -> void:
 	if menus_closed and (not restarting or hunt_lock):  # the animals go on while the bear runs
 		_tick_animals(delta)
 		_watch_animals(delta)
+		_tick_seller(delta)
 	_tick_downed(delta)
 	_tick_timer(delta)
 	_sync_downed()
 	_clear_shake()
 	update_camera(delta)
 	_apply_shake()
+	_apply_sway()
 	props.set_travelers(player.global_position, partner.global_position, float(config["camera"]["pitch_deg"]))
 	_update_reach(delta)
 	revive_view.refresh(revive, GameState.controlled, _world_positions(), terrain.height_at)
@@ -633,7 +658,7 @@ func _build_needs(ui: Dictionary) -> void:
 ## False while restarting, while a menu or the backpack is open, or when the traveler being
 ## controlled is downed (a downed one cannot pick, grab, spell or open the backpack).
 func picks_allowed() -> bool:
-	if restarting or pause_menu.is_open or backpack.is_open or hint_hud.is_open() or exit_blocked():
+	if restarting or pause_menu.is_open or backpack.is_open or _shop_open() or hint_hud.is_open() or exit_blocked():
 		return false
 	return not GameState.is_downed(GameState.controlled)
 
@@ -999,6 +1024,8 @@ func pick_nearest() -> bool:
 		return true
 	if gifts != null and gifts.press_space(_flat_of(player)):  # a duck waiting for its "thank you" (Prompt 9f)
 		return true
+	if open_shop():  # the 막걸리 아저씨 is within reach (Prompt 9g-i)
+		return true
 	if exit_flow != null and picking.nearest_target(_flat_of(player))["type"] == "note":
 		return exit_flow.pick_note()  # the exit note (Prompt 9e), as in foraging
 	var dropped := _ground_target(_flat_of(player))
@@ -1267,7 +1294,7 @@ func _update_reach(delta: float) -> void:
 ## letter open, not in the death beat or a monster run. The hint clock only runs then.
 func _hint_playing() -> bool:
 	return not get_tree().paused and not restarting and _dim == null and not pause_menu.is_open \
-			and not backpack.is_open and not spelling_hud.is_open() and not discovery_hud.word_select.is_open() \
+			and not backpack.is_open and not _shop_open() and not spelling_hud.is_open() and not discovery_hud.word_select.is_open() \
 			and not hint_hud.is_open()
 
 
@@ -1543,7 +1570,7 @@ func try_leave() -> bool:
 
 ## One tick of the downed countdown, its music and HUD, and the bear.
 func _tick_downed(delta: float) -> void:
-	downed_countdown.clock.paused = pause_menu.is_open or backpack.is_open or spelling_hud.is_open() or hint_hud.is_open()
+	downed_countdown.clock.paused = pause_menu.is_open or backpack.is_open or _shop_open() or spelling_hud.is_open() or hint_hud.is_open()
 	match downed_countdown.update(not restarting and _dim == null and not bear.is_active()):
 		"started":
 			_music.start()
@@ -1614,7 +1641,7 @@ func _abandon_downed() -> void:
 ## view or hint letter up (each pauses the scene), not in the death beat or a bear run, and the
 ## exit not entered.
 func _timer_playing() -> bool:
-	return not restarting and _dim == null and not pause_menu.is_open and not backpack.is_open \
+	return not restarting and _dim == null and not pause_menu.is_open and not backpack.is_open and not _shop_open() \
 			and not spelling_hud.is_open() and not hint_hud.is_open() and not bear.is_active() and not exit_blocked()
 
 
@@ -1704,7 +1731,7 @@ func exit_blocked() -> bool:
 
 ## True while the exit's clocks stand still: a panel or view is open, or the scene is dying.
 func exit_frozen() -> bool:
-	return spelling_hud.is_open() or pause_menu.is_open or backpack.is_open or hint_hud.is_open() or _dim != null or restarting
+	return spelling_hud.is_open() or pause_menu.is_open or backpack.is_open or _shop_open() or hint_hud.is_open() or _dim != null or restarting
 
 
 ## The cairn (with its collider) on the far edge, when the exit is on.
@@ -1738,6 +1765,140 @@ func _build_timer_and_exit() -> void:
 	needs_complete.connect(_on_needs_complete)
 	for t in travelers.values():
 		t.bounds = open_bounds()
+
+
+# ---- The 막걸리 아저씨, his shop and the 막걸리's dizziness (Prompt 9g-i) ----
+
+func _shop_open() -> bool:
+	return shop != null and shop.is_open
+
+
+## The dizziness is always there (a drunk 막걸리 acts in any scene); the man, his cart and his shop
+## only when the seller feature is on and the scene's seed (or the dev kit) brings him.
+func _build_seller(ui: Dictionary) -> void:
+	var cfg: Dictionary = config["seller"]
+	dizzy = Dizzy.new(cfg["dizzy"])
+	if not feature_on("seller"):
+		return
+	var starts: Array = []
+	for id in config["start"]:
+		starts.append(Vector2(float(config["start"][id][0]), float(config["start"][id][1])))
+	var avoid: Array = []
+	for index in pickup_nodes:
+		avoid.append(picking.pile_spot(index))
+	var stage := Rect2(Vector2(0.0, -stage_depth / 2.0), Vector2(stage_width, stage_depth))
+	var made := Seller.new(cfg, DecoyPlacement.derive_seed(crossing_seed, SALT_SELLER), stage, open_bounds(), lake_center, lake_radius, float(config["lake"]["clearance_m"]), starts, avoid, debug_kit)
+	if not made.present:
+		return
+	seller = made
+	seller_view = SellerView.new()
+	add_child(seller_view)
+	seller_view.setup(cfg["look"], String(cfg["name_ko"]))
+	_place_seller()
+	shop = Shop.new(cfg)
+	shop_hud = ShopHud.new()
+	add_child(shop_hud)
+	shop_hud.setup(shop, GameState.inventory, GameState.tools, ui["backpack_hud"], cfg)
+	shop_hud.close_requested.connect(close_shop)
+
+
+func _place_seller() -> void:
+	if seller.cart == _seller_placed_cart and seller.parked == _seller_placed_parked:
+		return  # nothing moved (a parked cart's solid box is not touched again)
+	_seller_placed_cart = seller.cart
+	_seller_placed_parked = seller.parked
+	var cart := Vector3(seller.cart.x, terrain.height_at(seller.cart.x), seller.cart.y)
+	var man := Vector3(seller.man.x, terrain.height_at(seller.man.x), seller.man.y)
+	seller_view.place(cart, man, seller.heading)
+	seller_view.set_solid(seller.parked)
+
+
+## One tick of the map for him: he walks in, parks, and barks while a traveler is near.
+func _tick_seller(delta: float) -> void:
+	if seller == null:
+		return
+	seller.tick(delta)
+	_place_seller()
+	var range_m := float(config["seller"]["bark"]["range_m"])
+	var near := false
+	for id in travelers:
+		near = near or (not GameState.is_downed(id) and _flat_of(travelers[id]).distance_to(seller.man) <= range_m)
+	var line: String = seller.tick_bark(delta, near)
+	if line != "":
+		_start_seller_bubble(line)
+	if seller_bubble != null:
+		seller_bubble.advance(delta)
+		if seller_bubble.expired():
+			seller_bubble.queue_free()
+			seller_bubble = null
+		else:
+			_place_seller_bubble()
+
+
+## A speech bubble with a bark replaces the one up.
+func _start_seller_bubble(line: String) -> void:
+	if seller_bubble != null:
+		seller_bubble.queue_free()
+	seller_bubble = SpeechBubble.new()
+	seller_bubble.setup(config["seller"]["bark"], line)
+	_bubble_layer.add_child(seller_bubble)
+	_place_seller_bubble()
+
+
+func _place_seller_bubble() -> void:
+	var look: Dictionary = config["seller"]["look"]
+	var up := float(look["man_height"]) + float(look["name_lift"]) + float(config["seller"]["bark"]["lift_m"])
+	seller_bubble.hang_from(camera.unproject_position(seller_view.man_node.global_position + Vector3(0.0, up, 0.0)))
+
+
+## True if the controlled traveler is close enough to the parked man to open his shop.
+func near_seller() -> bool:
+	return seller != null and seller.parked and _flat_of(player).distance_to(seller.man) <= float(config["seller"]["interact_m"])
+
+
+## Space / cross within interact_m of him: opens the shop and pauses the map as the backpack does.
+## False if he is not there, not parked, too far, or picks are not allowed now.
+func open_shop() -> bool:
+	if shop == null or shop.is_open or not near_seller() or not picks_allowed():
+		return false
+	picking.cancel_walk()
+	if not shop.open(true):
+		return false
+	shop_hud.refresh()
+	get_tree().paused = true
+	return true
+
+
+## Closes the shop and lets the map go on. False if it was not open.
+func close_shop() -> bool:
+	if shop == null or not shop.close():
+		return false
+	get_tree().paused = false
+	shop_hud.refresh()
+	return true
+
+
+## An elixir was drunk: an item whose `effect` is dizzy makes the drinker dizzy (or dizzy again).
+func _on_drank(result: Dictionary) -> void:
+	if String(Content.item(String(result["item"])).get("effect", "")) == "dizzy":
+		dizzy.start(String(result["who"]))
+
+
+## The sideways drift of every dizzy traveler's walking (the walk's direction is where it faces).
+func _apply_dizzy() -> void:
+	for id in travelers:
+		var body: CharacterBody3D = travelers[id]
+		var facing := Vector2(-sin(body.rotation.y), -cos(body.rotation.y))
+		body.drift = dizzy.drift(facing) if dizzy.is_dizzy(id) else Vector2.ZERO
+
+
+## A small sway of the camera while the controlled traveler is dizzy.
+func _apply_sway() -> void:
+	if not dizzy.is_dizzy(GameState.controlled):
+		return
+	var sway: Vector2 = dizzy.sway()
+	camera.h_offset += sway.x
+	camera.v_offset += sway.y
 
 
 # ---- Gifts, 도감 pages and trophies (Prompt 9f) ----
@@ -1984,7 +2145,7 @@ func debug_complete_need() -> String:
 ## The `pause` action (Esc, Options): opens the pause menu and pauses the map. False while the backpack is open or the
 ## menu is open already.
 func open_pause_menu() -> bool:
-	if backpack.is_open or restarting or spelling_hud.is_open() or hint_hud.is_open() or discovery_hud.word_select.is_open() or not pause_menu.open(true):
+	if backpack.is_open or _shop_open() or restarting or spelling_hud.is_open() or hint_hud.is_open() or discovery_hud.word_select.is_open() or not pause_menu.open(true):
 		return false
 	pause_hud.refresh()
 	get_tree().paused = true
@@ -2010,7 +2171,7 @@ func open_notebook(action: String) -> bool:
 
 
 func _panel_allowed() -> bool:
-	return not GameState.is_downed(GameState.controlled) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting and not exit_blocked() and not spelling_hud.is_open() and not hint_hud.is_open() and not discovery_hud.word_select.is_open()
+	return not GameState.is_downed(GameState.controlled) and not pause_menu.is_open and not _shop_open() and pause_menu.restart_requests == 0 and not restarting and not exit_blocked() and not spelling_hud.is_open() and not hint_hud.is_open() and not discovery_hud.word_select.is_open()
 
 
 func _pause_for_panel() -> void:

@@ -18,6 +18,9 @@ var near_limit := Callable()
 ## finished. While its size is not zero, a traveler may walk through it, from the edge to
 ## its end.x, and is held inside its z range there. Empty (the default) = the edge is a wall.
 var gap := Rect2()
+## Optional sideways push in m/s over (x, z), added to the walking step (the animal scene's dizziness).
+## It only acts while the traveler walks. Zero (the default) = none.
+var drift := Vector2.ZERO
 var on_floor := false
 var _floor_normal := Vector3.UP
 var _fall_speed := 0.0
@@ -178,9 +181,9 @@ func follow(target: Vector3, stop_distance: float, delta: float) -> void:
 ## `motion` is the horizontal step. On a slope it is tilted along the ground,
 ## so uphill and downhill cover the same distance along x and z.
 func _move(motion: Vector3, delta: float) -> void:
-	var step := motion
+	var step := motion + Vector3(drift.x, 0.0, drift.y) * delta
 	if on_floor:
-		step.y = -(_floor_normal.x * motion.x + _floor_normal.z * motion.z) / _floor_normal.y
+		step.y = -(_floor_normal.x * step.x + _floor_normal.z * step.z) / _floor_normal.y
 	var before_x := global_position.x
 	var hit := move_and_collide(step)
 	if hit:
