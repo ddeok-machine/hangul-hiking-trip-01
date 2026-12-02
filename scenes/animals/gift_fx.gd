@@ -108,6 +108,29 @@ static func mound_at(host: Node3D, at: Vector3, radius: float, color: Color) -> 
 	return node
 
 
+## Prompt 9g-ii: a puff of dust at `at` (animals.seller.wreck.dust): `count` small grey balls that
+## rise `rise_m` and shrink away over `seconds`, spread round the spot. Returns the puffs.
+static func dust(host: Node3D, at: Vector3, cfg: Dictionary) -> Array[Node3D]:
+	var puffs: Array[Node3D] = []
+	var count := int(cfg["count"])
+	for i in count:
+		var sphere := SphereMesh.new()
+		sphere.radius = float(cfg["radius_m"])
+		sphere.height = sphere.radius * 2.0
+		var puff := Traveler.gray_mesh(sphere, color_of(cfg["color"]))
+		puff.name = "Dust"
+		host.add_child(puff)
+		var angle := TAU * float(i) / float(maxi(count, 1))
+		puff.global_position = at + Vector3(cos(angle), 0.2, sin(angle)) * float(cfg["spread_m"])
+		var tween := puff.create_tween()
+		tween.set_parallel(true)
+		tween.tween_property(puff, "global_position:y", puff.global_position.y + float(cfg["rise_m"]), float(cfg["seconds"]))
+		tween.tween_property(puff, "scale", Vector3(0.1, 0.1, 0.1), float(cfg["seconds"]))
+		tween.chain().tween_callback(puff.queue_free)
+		puffs.append(puff)
+	return puffs
+
+
 ## The animal's body tips forward and back over `seconds` (a bow). Needs the animal in the tree.
 static func bow(animal: Node3D, seconds: float) -> void:
 	var tween := animal.create_tween()

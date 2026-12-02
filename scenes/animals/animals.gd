@@ -827,12 +827,53 @@ func press_give() -> String:
 	picking.cancel_walk()
 	if best != "" and give_item(best):
 		return "given"
+	if best == "":  # Prompt 9g-ii: a 멧돼지 in reach and a 막걸리 held, with the cart there to wreck
+		var trader = _trade_candidate(me)
+		if trader != null and _start_trade(trader):
+			return "given"
 	var texts: Dictionary = config["give"]
 	if in_reach:
 		tool_hud.show_note(String(texts["nothing_wanted_text"]))
 		return "nothing_wanted"
 	tool_hud.show_note(String(texts["no_animal_text"]))
 	return "no_animal"
+
+
+## Prompt 9g-ii: true while a trade (the 멧돼지's) may start: his cart is parked and not wrecked, and no
+## trade is under way. Without him there is no trade at all.
+func trade_open() -> bool:
+	return gifts != null and seller != null and seller.parked and seller.state == Seller.OPEN and not shop.closed_for_good and not gifts.trade_busy()
+
+
+## The animal in give reach with a trade whose wanted item is in the backpack (the nearest), or null.
+func _trade_candidate(me: Vector2):
+	if not trade_open():
+		return null
+	var best = null
+	var best_distance := INF
+	for walker in animal_nodes:
+		var wants: String = gifts.trade_wants(String(walker.kind["id"]))
+		if wants == "" or walker.held or walker.fled or gifts.is_bound(walker) or not _in_give_reach(walker, me):
+			continue
+		if GameState.inventory.count(wants) < 1:
+			continue
+		var distance: float = walker.position().distance_to(me)
+		if distance < best_distance:
+			best = walker
+			best_distance = distance
+	return best
+
+
+## The wanted item leaves the backpack and the animal begins its trade (it runs at the cart).
+func _start_trade(walker) -> bool:
+	var wants: String = gifts.trade_wants(String(walker.kind["id"]))
+	if not GameState.inventory.remove(wants):
+		return false
+	if gifts.start_trade(walker, seller.cart).is_empty():
+		GameState.inventory.add(wants)
+		return false
+	_say("-1 %s" % String(Content.item(wants)["name_ko"]))
+	return true
 
 
 ## In reach of the give action from `me`: within the grab radius, or, for an animal on the water,
@@ -1024,7 +1065,7 @@ func pick_nearest() -> bool:
 		return true
 	if gifts != null and gifts.press_space(_flat_of(player)):  # a duck waiting for its "thank you" (Prompt 9f)
 		return true
-	if open_shop():  # the 막걸리 아저씨 is within reach (Prompt 9g-i)
+	if open_shop() or _wrecked_line():  # the 막걸리 아저씨 is within reach (Prompt 9g-i; wrecked: 9g-ii)
 		return true
 	if exit_flow != null and picking.nearest_target(_flat_of(player))["type"] == "note":
 		return exit_flow.pick_note()  # the exit note (Prompt 9e), as in foraging
@@ -1819,6 +1860,7 @@ func _tick_seller(delta: float) -> void:
 		return
 	seller.tick(delta)
 	_place_seller()
+	seller_view.advance(delta)
 	var range_m := float(config["seller"]["bark"]["range_m"])
 	var near := false
 	for id in travelers:
@@ -1836,11 +1878,13 @@ func _tick_seller(delta: float) -> void:
 
 
 ## A speech bubble with a bark replaces the one up.
-func _start_seller_bubble(line: String) -> void:
+func _start_seller_bubble(line: String, show_s := -1.0) -> void:
 	if seller_bubble != null:
 		seller_bubble.queue_free()
 	seller_bubble = SpeechBubble.new()
 	seller_bubble.setup(config["seller"]["bark"], line)
+	if show_s > 0.0:
+		seller_bubble.show_s = show_s  # (the laugh stays longer than a bark)
 	_bubble_layer.add_child(seller_bubble)
 	_place_seller_bubble()
 
@@ -1859,13 +1903,50 @@ func near_seller() -> bool:
 ## Space / cross within interact_m of him: opens the shop and pauses the map as the backpack does.
 ## False if he is not there, not parked, too far, or picks are not allowed now.
 func open_shop() -> bool:
-	if shop == null or shop.is_open or not near_seller() or not picks_allowed():
+	if shop == null or shop.is_open or shop.closed_for_good or not near_seller() or not picks_allowed():
 		return false
 	picking.cancel_walk()
 	if not shop.open(true):
 		return false
 	shop_hud.refresh()
 	get_tree().paused = true
+	return true
+
+
+## Prompt 9g-ii: the 멧돼지 rammed the cart. It tips (placeholder), bumps and puffs dust; the loot rains
+## (every unit left in stock plus seller.loot.extra, one ground item each); he laughs (a speech bubble
+## and a shake); the shop is closed for good (seller.state "wrecked"). False if there was no cart to wreck.
+func _wreck_cart() -> bool:
+	if seller == null or not seller.wreck():
+		return false
+	var cfg: Dictionary = config["seller"]
+	var wreck: Dictionary = cfg["wreck"]
+	var base := Vector3(seller.cart.x, terrain.height_at(seller.cart.x), seller.cart.y)
+	seller_view.start_wreck(wreck)
+	GiftFx.dust(self, base, wreck["dust"])
+	FloatLabel.make(self, String(wreck["bump_text"]), base + Vector3(0.0, float(wreck["bump_lift_m"]), 0.0), float_label_config)
+	var loot: Array[String] = shop.close_for_good()
+	var extra: Dictionary = cfg["loot"]["extra"]
+	for n in int(extra["count"]):
+		loot.append(String(extra["item"]))
+	var spots: Array[Vector2] = seller.loot_spots(loot.size(), float(cfg["loot"]["scatter_min_m"]), float(cfg["loot"]["scatter_max_m"]))
+	var box := open_bounds().grow(-0.3)
+	for i in loot.size():
+		var spot := Vector2(clampf(spots[i].x, box.position.x, box.end.x), clampf(spots[i].y, box.position.y, box.end.y))
+		ground_items.drop(loot[i], crossing.keep_out_lake(spot))
+	_start_seller_bubble(String(cfg["laugh"]["text"]), float(cfg["laugh"]["show_s"]))
+	return true
+
+
+## Space within reach of the wrecked man (and nothing to pick up there): his one line, nothing else.
+## False when he is not wrecked, too far, or something lies there to pick up (that is taken as usual).
+func _wrecked_line() -> bool:
+	if seller == null or seller.state != Seller.WRECKED or not near_seller():
+		return false
+	var me := _flat_of(player)
+	if _ground_target(me) >= 0 or picking.nearest_pile(me) >= 0:
+		return false
+	_start_seller_bubble(String(config["seller"]["wrecked_line"]))
 	return true
 
 
@@ -1983,6 +2064,8 @@ func _play_gift_effects(job: Dictionary, effects: Array) -> void:
 				_gift_give(String(effect["item"]), int(effect["count"]))
 			"pickup":
 				_gift_pickup(job, effect)
+			"ram":
+				_wreck_cart()
 			"take":
 				GameState.inventory.remove(String(effect["item"]))
 				_say("-1 %s" % String(Content.item(String(effect["item"]))["name_ko"]))

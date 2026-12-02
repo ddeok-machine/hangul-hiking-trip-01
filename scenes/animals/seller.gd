@@ -29,8 +29,15 @@ var edge := ""
 var bark_left := 0.0
 var last_bark := -1
 
+## Prompt 9g-ii: "open" until the 멧돼지 rams his cart, then "wrecked" for the rest of the hike
+## (the shop is closed for good, his barks stop).
+const OPEN := "open"
+const WRECKED := "wrecked"
+var state := OPEN
+
 var _offset := Vector2.ZERO
 var _rng := RandomNumberGenerator.new()
+var _loot_rng := RandomNumberGenerator.new()  # (its own: the barks' sequence is not touched)
 
 
 ## The first draw of the seed: true in `chance` of the seeds.
@@ -48,6 +55,7 @@ static func rolls_present(seller_config: Dictionary, seed_value: int) -> bool:
 func _init(seller_config: Dictionary, seed_value: int, stage: Rect2, bounds: Rect2, lake_center: Vector2, lake_radius: float, clearance: float, starts: Array, avoid: Array, forced := false) -> void:
 	config = seller_config
 	_rng.seed = seed_value
+	_loot_rng.seed = hash([seed_value, "loot"])
 	var rolled := _rng.randf() < float(config["chance"])  # (the same first draw as rolls_present)
 	_offset = Vector2(float(config["man_offset"][0]), float(config["man_offset"][1]))
 	var park: Dictionary = config["park"]
@@ -131,10 +139,30 @@ func _bark_reset() -> void:
 	bark_left = _rng.randf_range(float(bark["min_s"]), float(bark["max_s"]))
 
 
+## The 멧돼지 rammed the cart: the shop is closed for good and the barks stop. False if he is not
+## there or is wrecked already.
+func wreck() -> bool:
+	if not present or state != OPEN:
+		return false
+	state = WRECKED
+	return true
+
+
+## `count` places round the cart for what spills out of it, seeded: evenly spread round it, each with
+## a little jitter, `min_m` to `max_m` from the cart's spot.
+func loot_spots(count: int, min_m: float, max_m: float) -> Array[Vector2]:
+	var spots: Array[Vector2] = []
+	var base := _loot_rng.randf() * TAU
+	for i in count:
+		var angle := base + TAU * float(i) / float(maxi(count, 1)) + _loot_rng.randf_range(-0.25, 0.25)
+		spots.append(cart + Vector2.from_angle(angle) * _loot_rng.randf_range(min_m, max_m))
+	return spots
+
+
 ## Counts the bark clock down while a traveler is near; at 0 returns a line of `barks` (never the
-## same as the last one) and starts the clock again. "" otherwise.
+## same as the last one) and starts the clock again. "" otherwise (and always once he is wrecked).
 func tick_bark(delta: float, near: bool) -> String:
-	if not present or not near:
+	if not present or not near or state != OPEN:
 		return ""
 	bark_left -= delta
 	if bark_left > 0.0:

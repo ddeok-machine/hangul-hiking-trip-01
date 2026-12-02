@@ -16,6 +16,7 @@ extends RefCounted
 const CURRENCY := "ddeok"
 
 var is_open := false
+var closed_for_good := false
 var selected := 0
 var message := ""
 var message_left := 0.0
@@ -34,10 +35,32 @@ func _init(seller_config: Dictionary) -> void:
 
 
 func open(allowed: bool) -> bool:
-	if not allowed or is_open:
+	if not allowed or is_open or closed_for_good:
 		return false
 	is_open = true
 	return true
+
+
+## Prompt 9g-ii: the cart was wrecked: it never opens again this hike, and what was left in
+## stock spilled out (the rows read 0 left). Returns the item ids left, one per unit, in row order.
+func close_for_good() -> Array[String]:
+	close()
+	closed_for_good = true
+	var spilled: Array[String] = []
+	for row in rows:
+		for n in int(row["left"]):
+			spilled.append(String(row["item"]))
+		row["left"] = 0
+	return spilled
+
+
+## One item id per unit still in stock, in row order.
+func stock_left() -> Array[String]:
+	var left: Array[String] = []
+	for row in rows:
+		for n in int(row["left"]):
+			left.append(String(row["item"]))
+	return left
 
 
 ## Closes it and forgets the line; the selected row is kept for the next visit.

@@ -578,7 +578,7 @@
       "common": 0.25, "endangered": 0.4, "extinct": 0.6
     },
     "gifts": {
-      "_note": "Prompt 9f: what an animal gives when its kind's need is met (scenes/animals/gifts.gd). If an animal of the kind is on screen it delivers now, else the next one of the kind to spawn walks (walk_mult x its speed) to the controlled traveler and delivers. 'times' per tier is how often the gift items come (endangered and extinct deliver twice). A kind's plan: 'arrive_m' (how near it stops), 'act_s' (how long the act lasts after it arrives), 'steps' [{at (seconds into the act), then fx (a placeholder effect, 'to' = who it hits: nestor, fernanda or controlled), give (items to the backpack; a tool goes on the belt with full uses), pickup (items that appear on the map: place behind | beside_fernanda | scatter | drop; 'attack' = taking it starts a telegraphed attack by that animal), take / return (the weasel's item)}]. 'wait_space' = it holds the gift until Space is pressed within 'near_m'. 'hold_s' = it stays that long for its pickup to be taken. 'lap' = it runs a circle round the traveler. Noru has 'male_chance' and one plan per sex, rolled for every noru that spawns; the 멧돼지 has no plan (9g).",
+      "_note": "Prompt 9f: what an animal gives when its kind's need is met (scenes/animals/gifts.gd). If an animal of the kind is on screen it delivers now, else the next one of the kind to spawn walks (walk_mult x its speed) to the controlled traveler and delivers. 'times' per tier is how often the gift items come (endangered and extinct deliver twice). A kind's plan: 'arrive_m' (how near it stops), 'act_s' (how long the act lasts after it arrives), 'steps' [{at (seconds into the act), then fx (a placeholder effect, 'to' = who it hits: nestor, fernanda or controlled), give (items to the backpack; a tool goes on the belt with full uses), pickup (items that appear on the map: place behind | beside_fernanda | scatter | drop; 'attack' = taking it starts a telegraphed attack by that animal), take / return (the weasel's item)}]. 'wait_space' = it holds the gift until Space is pressed within 'near_m'. 'hold_s' = it stays that long for its pickup to be taken. 'lap' = it runs a circle round the traveler. Noru has 'male_chance' and one plan per sex, rolled for every noru that spawns; the 멧돼지 has no plan here; its wreck-the-cart trade is under 'trades' (9g-ii).",
       "times": {"common": 1, "endangered": 2, "extinct": 2},
       "walk_mult": 1.8,
       "arrive_m": 1.6,
@@ -620,7 +620,19 @@
           {"at": 0.4, "pickup": ["hyojason"], "place": "drop", "attack": true}]}
       },
       "takeable_kinds": ["elixir", "charm", "hint", "plant", "trophy", "souvenir", "junk"],
-      "pickup_spread_m": 1.1
+      "pickup_spread_m": 1.1,
+      "trades": {
+        "_note": "Prompt 9g-ii: what an animal does when it is GIVEN the item it wants (G / R2 within the give reach), not when a need is met (so the kind has no entry in 'kinds'). The 멧돼지 wants one 막걸리 and exists as a trade ONLY in a hike where the 막걸리 아저씨's parked cart is there and not wrecked (animals.seller.state 'open'); otherwise the give shows the normal 'nothing wanted' note. Once per hike (the cart is wrecked after). The plan: 'steps' as in 'kinds' (it drinks: a bow), 'charge' (it runs at the cart at speed_mps after start_s and stops stop_m short of the cart's spot), the step with 'ram' (its 'at' = seconds after the impact) wrecks the cart (animals.seller.wreck), 'after_s' = seconds it stays after the impact, then it goes on as before.",
+        "_todo": "confirm the boar's wanted item (the 막걸리 is a placeholder).",
+        "meotdwaeji": {
+          "wants": "makgeolli",
+          "charge": {"start_s": 1.2, "speed_mps": 8.0, "stop_m": 1.5},
+          "after_s": 0.8,
+          "steps": [
+            {"at": 0.0, "fx": "bow"},
+            {"at": 0.0, "ram": true}]
+        }
+      }
     },
     "dogam": {
       "_note": "Prompt 9f: the 도감 pages and trophies. Meeting a need shown by a kind whose tier is in 'tiers' adds that kind's page (a note of data/notes/dogam.json, shown in the 수첩 in the field_guide style) to the backpack, once: never again while it is held. A kind in 'trophies' also gives that trophy item the same way (unique per hike).",
@@ -630,8 +642,8 @@
       "page_text": "+1 도감"
     },
     "debug_kit": {
-      "_note": "Prompt 9f: the dev test kit, only with the --debug-kit user argument (off in normal play): these items go into the backpack and these tools onto the belt at scene start (once per hike), and F9 finishes the oldest discovered need that is not done, discovering one first if there is none. Prompt 9g-i: 30 DDEOK for the 막걸리 아저씨's shop (which --debug-kit also forces present).",
-      "items": [{"item": "ssanghwatang", "count": 3}, {"item": "ddeok", "count": 30}],
+      "_note": "Prompt 9f: the dev test kit, only with the --debug-kit user argument (off in normal play): these items go into the backpack and these tools onto the belt at scene start (once per hike), and F9 finishes the oldest discovered need that is not done, discovering one first if there is none. Prompt 9g-i: 30 DDEOK for the 막걸리 아저씨's shop (which --debug-kit also forces present). Prompt 9g-ii: 1 막걸리 to give the 멧돼지.",
+      "items": [{"item": "ssanghwatang", "count": 3}, {"item": "ddeok", "count": 30}, {"item": "makgeolli", "count": 1}],
       "tools": ["jamjarichae", "tteulchae", "deungsan_stick"]
     },
     "seller": {
@@ -668,6 +680,24 @@
         "price_color": [0.95, 0.85, 0.4],
         "sold_out_color": [0.6, 0.6, 0.64]
       },
+      "loot": {
+        "_note": "Prompt 9g-ii: when the 멧돼지 wrecks the cart, every unit left in 'stock' plus 'extra' (item, count: one ground item each) rains as ground items (foraging.ground_items), seeded, scatter_min_m..scatter_max_m round the cart's spot (outside the tipped cart), kept on walkable land. Placeholder numbers.",
+        "extra": {"item": "ddeok", "count": 4},
+        "scatter_min_m": 2.6, "scatter_max_m": 3.8
+      },
+      "wreck": {
+        "_note": "Prompt 9g-ii: the wreck's look. The cart tips tip_deg about its far edge over tip_s; 'bump_text' floats over it and 'dust' puffs; the man shakes sideways shake_m at shake_hz for shake_s (fading). Placeholders.",
+        "tip_deg": 90.0, "tip_s": 0.35, "bump_text": "BONK!", "bump_lift_m": 1.2,
+        "shake_m": 0.12, "shake_hz": 7.0, "shake_s": 2.0,
+        "dust": {"count": 7, "radius_m": 0.22, "spread_m": 0.9, "rise_m": 1.0, "seconds": 0.9, "color": [0.72, 0.66, 0.55]}
+      },
+      "laugh": {
+        "_todo": "Placeholder English line; the real (Korean) laugh comes from a WRITE pass.",
+        "text": "(placeholder) Ha ha ha! My cart! My lovely cart!",
+        "show_s": 4.0
+      },
+      "wrecked_line": "(placeholder) The shop is closed. Forever.",
+      "_todo_wrecked_line": "Placeholder English line, replaced by the WRITE pass.",
       "dizzy": {"seconds": 20.0, "drift_mps": 1.3, "drift_hz": 0.35, "sway_m": 0.35, "sway_hz": 0.3},
       "bark": {"range_m": 6.0, "min_s": 5.0, "max_s": 12.0, "show_s": 3.0, "fade_s": 0.5, "lift_m": 0.6, "font_size": 22, "text_color": [0.1, 0.1, 0.1], "color": [1.0, 1.0, 1.0], "border": [0.25, 0.25, 0.25], "border_px": 2, "corner": 12, "padding": 8, "max_width_px": 260},
       "barks": [

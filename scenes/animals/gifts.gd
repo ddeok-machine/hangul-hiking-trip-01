@@ -16,7 +16,7 @@ extends RefCounted
 ## or killed before it has arrived gives the job back to the next one of the kind; once it has
 ## begun its act, the rest of the plan is played at once, so a gift is never lost half way.
 ## Endangered and extinct needs deliver twice (`times_for`): the gift items come twice, the one
-## act is played once. The 멧돼지 has no plan, so no job.
+## act is played once. The 멧돼지 has no gift, so no job; it has a trade (9g-ii, `start_trade`).
 
 const WAITING := "waiting"
 const WALKING := "walking"
@@ -65,6 +65,54 @@ func plan_of(kind_id: String, sex := "") -> Dictionary:
 
 func sex_of(walker) -> String:
 	return String(sexes.get(walker.id, ""))
+
+
+## Prompt 9g-ii: a trade is what an animal does when it is GIVEN something it wants (animals.gifts.trades),
+## not when a need is met, so it is not a kind with a gift (`has_gift` stays false for it). The
+## 멧돼지's: the 막걸리 it is given, then it charges the 막걸리 아저씨's cart and rams it.
+func trade_of(kind_id: String) -> Dictionary:
+	return (config.get("trades", {}) as Dictionary).get(kind_id, {})
+
+
+## The item the kind's trade wants ("" if it has none).
+func trade_wants(kind_id: String) -> String:
+	return String(trade_of(kind_id).get("wants", ""))
+
+
+## True while an animal is on its way to, or at, the target of a trade (one trade at a time).
+func trade_busy() -> bool:
+	for job in jobs:
+		if bool(job.get("trade", false)) and job["state"] != DONE:
+			return true
+	return false
+
+
+## Starts the trade of `walker` (a free animal of a kind with a trade) toward `target` (over x, z).
+## It is held where it stands, drinks (the plan's steps), runs at `target` at charge.speed_mps until
+## charge.stop_m short of it and then plays the "ram" step; after_s later it is released and goes on
+## as before. The plan's step times after the charge are laid on top of how long the run took.
+func start_trade(walker, target: Vector2) -> Dictionary:
+	var kind_id := String(walker.kind["id"])
+	var plan := trade_of(kind_id).duplicate(true)
+	if plan.is_empty():
+		return {}
+	var here: Vector2 = walker.position()
+	var charge: Dictionary = plan["charge"]
+	var run := maxf(here.distance_to(target) - float(charge["stop_m"]), 0.0) / float(charge["speed_mps"])
+	var impact := float(charge["start_s"]) + run
+	for step in plan["steps"]:
+		if bool(step.get("ram", false)):
+			step["at"] = impact + float(step["at"])
+	plan["act_s"] = impact + float(plan["after_s"])
+	plan["run_s"] = run
+	var job := {"id": _next_id, "kind": kind_id, "tier": "", "times": 1, "state": ACTING, "trade": true,
+			"walker": walker, "plan": plan, "t": 0.0, "step": 0, "center": target, "taken": "", "start": here, "angle": 0.0}
+	_next_id += 1
+	jobs.append(job)
+	walker.held_pos = here
+	walker.held_heading = (target - here).normalized() if here.distance_to(target) > 0.0001 else walker.held_heading
+	walker.held = true
+	return job
 
 
 ## A need of a `kind_id` animal was met: a new job, or {} if the kind gives nothing.
@@ -246,6 +294,7 @@ func _act(job: Dictionary, delta: float, ctx: Dictionary, events: Array[Dictiona
 	job["t"] = float(job["t"]) + delta
 	_play_due(job, float(job["t"]), ctx, events)
 	_lap(job)
+	_charge(job)
 	if int(job["step"]) >= (plan["steps"] as Array).size() and float(job["t"]) >= float(plan["act_s"]):
 		if plan.has("hold_s"):
 			job["state"] = BAIT
@@ -300,9 +349,33 @@ func _lap(job: Dictionary) -> void:
 	walker.held_pos = at
 
 
+## The 멧돼지's charge (a trade's plan): after charge.start_s it runs in a straight line from where it
+## stood toward the job's centre (the cart), at charge.speed_mps, and stops charge.stop_m short.
+func _charge(job: Dictionary) -> void:
+	var charge: Dictionary = job["plan"].get("charge", {})
+	if charge.is_empty():
+		return
+	var walker = job["walker"]
+	var start: Vector2 = job["start"]
+	var target: Vector2 = job["center"]
+	var gap := start.distance_to(target)
+	if gap < 0.0001:
+		return
+	var heading := (target - start) / gap
+	var run := maxf(gap - float(charge["stop_m"]), 0.0)
+	var travelled := clampf((float(job["t"]) - float(charge["start_s"])) * float(charge["speed_mps"]), 0.0, run)
+	var at := start + heading * travelled
+	if not bool(walker.kind["flies"]):
+		at = crossing.keep_out_lake(at)
+	walker.held_heading = heading
+	walker.held_pos = at
+
+
 func _effects_of(job: Dictionary, step: Dictionary, ctx: Dictionary) -> Array[Dictionary]:
 	var effects: Array[Dictionary] = []
 	var times := int(job["times"])
+	if step.has("ram"):
+		effects.append({"type": "ram"})
 	if step.has("fx"):
 		effects.append({"type": "fx", "name": String(step["fx"]), "to": String(step.get("to", ""))})
 	if step.has("take"):
