@@ -195,6 +195,8 @@ var seller_view: Node3D
 var shop
 var shop_hud: CanvasLayer
 var seller_bubble: Control
+## Lines waiting for the bubble up to finish: [{"line": {ko, en}, "show_s"}] (Prompt 9g-iii).
+var _seller_queue: Array[Dictionary] = []
 var dizzy
 var _seller_placed_cart := Vector2(INF, INF)
 var _seller_placed_parked := false
@@ -827,7 +829,7 @@ func press_give() -> String:
 	picking.cancel_walk()
 	if best != "" and give_item(best):
 		return "given"
-	if best == "":  # Prompt 9g-ii: a 멧돼지 in reach and a 막걸리 held, with the cart there to wreck
+	if best == "":  # Prompt 9g-ii: a 멧돼지 in reach and a 도토리 or 고구마 held (9g-iii), with the cart there to wreck
 		var trader = _trade_candidate(me)
 		if trader != null and _start_trade(trader):
 			return "given"
@@ -845,17 +847,16 @@ func trade_open() -> bool:
 	return gifts != null and seller != null and seller.parked and seller.state == Seller.OPEN and not shop.closed_for_good and not gifts.trade_busy()
 
 
-## The animal in give reach with a trade whose wanted item is in the backpack (the nearest), or null.
+## The animal in give reach with a trade one of whose wanted items is in the backpack (the nearest), or null.
 func _trade_candidate(me: Vector2):
 	if not trade_open():
 		return null
 	var best = null
 	var best_distance := INF
 	for walker in animal_nodes:
-		var wants: String = gifts.trade_wants(String(walker.kind["id"]))
-		if wants == "" or walker.held or walker.fled or gifts.is_bound(walker) or not _in_give_reach(walker, me):
+		if walker.held or walker.fled or gifts.is_bound(walker) or not _in_give_reach(walker, me):
 			continue
-		if GameState.inventory.count(wants) < 1:
+		if _trade_item_held(String(walker.kind["id"])) == "":
 			continue
 		var distance: float = walker.position().distance_to(me)
 		if distance < best_distance:
@@ -864,10 +865,15 @@ func _trade_candidate(me: Vector2):
 	return best
 
 
+## The first item of the kind's trade the backpack holds ("" if none, or the kind has no trade).
+func _trade_item_held(kind_id: String) -> String:
+	return gifts.trade_item(kind_id, func(item_id: String) -> bool: return GameState.inventory.count(item_id) >= 1)
+
+
 ## The wanted item leaves the backpack and the animal begins its trade (it runs at the cart).
 func _start_trade(walker) -> bool:
-	var wants: String = gifts.trade_wants(String(walker.kind["id"]))
-	if not GameState.inventory.remove(wants):
+	var wants := _trade_item_held(String(walker.kind["id"]))
+	if wants == "" or not GameState.inventory.remove(wants):
 		return false
 	if gifts.start_trade(walker, seller.cart).is_empty():
 		GameState.inventory.add(wants)
@@ -1865,8 +1871,8 @@ func _tick_seller(delta: float) -> void:
 	var near := false
 	for id in travelers:
 		near = near or (not GameState.is_downed(id) and _flat_of(travelers[id]).distance_to(seller.man) <= range_m)
-	var line: String = seller.tick_bark(delta, near)
-	if line != "":
+	var line: Dictionary = seller.tick_bark(delta, near)
+	if not line.is_empty():
 		_start_seller_bubble(line)
 	if seller_bubble != null:
 		seller_bubble.advance(delta)
@@ -1875,16 +1881,20 @@ func _tick_seller(delta: float) -> void:
 			seller_bubble = null
 		else:
 			_place_seller_bubble()
+	if seller_bubble == null and not _seller_queue.is_empty():  # the next of his queued lines (the wreck reaction)
+		var next: Dictionary = _seller_queue.pop_front()
+		_start_seller_bubble(next["line"], float(next["show_s"]))
 
 
-## A speech bubble with a bark replaces the one up.
-func _start_seller_bubble(line: String, show_s := -1.0) -> void:
+## A speech bubble with a line (a {ko, en} pair) replaces the one up; it shows the Korean and, if
+## seller.subtitle_lang is "en", the English beneath. A queued line waits for the one up to finish.
+func _start_seller_bubble(line: Dictionary, show_s := -1.0) -> void:
 	if seller_bubble != null:
 		seller_bubble.queue_free()
 	seller_bubble = SpeechBubble.new()
-	seller_bubble.setup(config["seller"]["bark"], line)
+	seller_bubble.setup(config["seller"]["bark"], line, String(config["seller"].get("subtitle_lang", "en")))
 	if show_s > 0.0:
-		seller_bubble.show_s = show_s  # (the laugh stays longer than a bark)
+		seller_bubble.show_s = show_s  # (the reaction stays longer than a bark)
 	_bubble_layer.add_child(seller_bubble)
 	_place_seller_bubble()
 
@@ -1914,8 +1924,9 @@ func open_shop() -> bool:
 
 
 ## Prompt 9g-ii: the 멧돼지 rammed the cart. It tips (placeholder), bumps and puffs dust; the loot rains
-## (every unit left in stock plus seller.loot.extra, one ground item each); he laughs (a speech bubble
-## and a shake); the shop is closed for good (seller.state "wrecked"). False if there was no cart to wreck.
+## (every unit left in stock plus seller.loot.extra, one ground item each); he swears and laments (two
+## speech bubbles, one after the other: seller.wreck_reaction) and slumps; the shop is closed for good
+## (seller.state "wrecked"). False if there was no cart to wreck.
 func _wreck_cart() -> bool:
 	if seller == null or not seller.wreck():
 		return false
@@ -1934,7 +1945,12 @@ func _wreck_cart() -> bool:
 	for i in loot.size():
 		var spot := Vector2(clampf(spots[i].x, box.position.x, box.end.x), clampf(spots[i].y, box.position.y, box.end.y))
 		ground_items.drop(loot[i], crossing.keep_out_lake(spot))
-	_start_seller_bubble(String(cfg["laugh"]["text"]), float(cfg["laugh"]["show_s"]))
+	var reaction: Dictionary = cfg["wreck_reaction"]
+	_seller_queue.clear()
+	for entry in reaction["lines"]:
+		_seller_queue.append({"line": entry, "show_s": float(reaction["show_s"])})
+	var first: Dictionary = _seller_queue.pop_front()
+	_start_seller_bubble(first["line"], float(first["show_s"]))
 	return true
 
 
@@ -1946,7 +1962,8 @@ func _wrecked_line() -> bool:
 	var me := _flat_of(player)
 	if _ground_target(me) >= 0 or picking.nearest_pile(me) >= 0:
 		return false
-	_start_seller_bubble(String(config["seller"]["wrecked_line"]))
+	_seller_queue.clear()
+	_start_seller_bubble(config["seller"]["wrecked_line"])
 	return true
 
 
@@ -2117,6 +2134,9 @@ func _gift_fx(name_fx: String, job: Dictionary, to: String) -> void:
 		"bow":
 			if animal_nodes.has(walker):
 				GiftFx.bow(animal_nodes[walker], float(fx["bow_s"]))
+		"eat":  # Prompt 9g-iii: the 멧돼지's trade: the head dips twice, as long as a bow
+			if animal_nodes.has(walker):
+				GiftFx.eat(animal_nodes[walker], float(fx["bow_s"]))
 		"wrap":
 			GiftFx.wrap_arm(target, float(fx["wrap_s"]), GiftFx.color_of(fx["wrap_color"]))
 		"stare":

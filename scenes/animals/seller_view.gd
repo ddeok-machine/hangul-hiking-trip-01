@@ -17,15 +17,17 @@ var name_lift := 0.5
 var _shape: CollisionShape3D
 
 ## Prompt 9g-ii (data: animals.seller.wreck): the cart tips over about its -x bottom edge (away from
-## the man) by tip_deg over tip_s, and the capsule man shakes sideways (laughing) for shake_s.
+## the man) by tip_deg over tip_s, and the man slumps (Prompt 9g-iii; replaces the laugh shake): over
+## slump_s he tilts forward tilt_deg about his feet and sinks sink_m, then holds the pose.
 var man_mesh: MeshInstance3D
+var man_pivot: Node3D  # the capsule hangs from it; it sits at his feet, so a tilt swings him about them
+var slump := 0.0  # 0 upright .. 1 slumped
 var tip := 0.0  # 0 upright .. 1 tipped
 var _wreck: Dictionary = {}
 var _tipping := false
 var _cart_ground := Vector3.ZERO
 var _wheel_width := 0.1
-var _shake_age := INF
-var _shake_t := 0.0
+var _slumping := false
 
 
 ## `look` is animals.seller.look.
@@ -41,7 +43,10 @@ func setup(look: Dictionary, name_ko: String) -> void:
 	capsule.height = man_height
 	var man_body := Traveler.gray_mesh(capsule, _color(look["man_color"]))
 	man_body.position.y = man_height / 2.0
-	man_node.add_child(man_body)
+	man_pivot = Node3D.new()
+	man_pivot.name = "Body"
+	man_node.add_child(man_pivot)
+	man_pivot.add_child(man_body)
 	man_mesh = man_body
 	_wheel_width = float(look["wheel_width"])
 	name_label = Label3D.new()
@@ -100,12 +105,11 @@ func place(cart_at: Vector3, man_at: Vector3, heading: Vector2) -> void:
 	_apply_tip()
 
 
-## Starts the wreck (animals.seller.wreck): the cart tips over and the man shakes. Needs a parked cart.
+## Starts the wreck (animals.seller.wreck): the cart tips over and the man slumps. Needs a parked cart.
 func start_wreck(wreck: Dictionary) -> void:
 	_wreck = wreck
 	_tipping = true
-	_shake_age = 0.0
-	_shake_t = 0.0
+	_slumping = true
 
 
 ## (Tests) the cart is tipped at once.
@@ -119,25 +123,24 @@ func is_tipped() -> bool:
 	return tip >= 1.0
 
 
-## True while the man still shakes.
-func is_shaking() -> bool:
-	return not _wreck.is_empty() and _shake_age < float(_wreck["shake_s"])
+## True once the man has slumped all the way (he stays so).
+func is_slumped() -> bool:
+	return slump >= 1.0
 
 
-## Runs the tip and the shake (the map's clock, so it stops where the map stops).
+## Runs the tip and the slump (the map's clock, so it stops where the map stops).
 func advance(delta: float) -> void:
 	if _wreck.is_empty():
 		return
 	if _tipping and tip < 1.0:
 		tip = minf(tip + delta / maxf(float(_wreck["tip_s"]), 0.001), 1.0)
 		_apply_tip()
-	if _shake_age < float(_wreck["shake_s"]):
-		_shake_age += delta
-		_shake_t += delta
-		var fade := clampf(1.0 - _shake_age / float(_wreck["shake_s"]), 0.0, 1.0)
-		man_mesh.position.x = sin(TAU * float(_wreck["shake_hz"]) * _shake_t) * float(_wreck["shake_m"]) * fade
-	elif man_mesh.position.x != 0.0:
-		man_mesh.position.x = 0.0
+	if _slumping and slump < 1.0:
+		var cfg: Dictionary = _wreck["slump"]
+		slump = minf(slump + delta / maxf(float(cfg["slump_s"]), 0.001), 1.0)
+		var eased := smoothstep(0.0, 1.0, slump)
+		man_pivot.rotation.x = -deg_to_rad(float(cfg["tilt_deg"])) * eased  # (forward is -z, the way he faces)
+		man_pivot.position.y = -float(cfg["sink_m"]) * eased
 
 
 ## The cart's pose for the tip so far: about its -x bottom edge (wheels included), so it lies on its side.

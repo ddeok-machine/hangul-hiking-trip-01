@@ -208,6 +208,8 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_seller9gi_scene",
 	"test_wreck9gii_data",
 	"test_wreck9gii_scene",
+	"test_seller9giii_data",
+	"test_seller9giii_scene",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -265,6 +267,7 @@ const HEADINGS := {
 	"test_runner_helpers": "The runner's own helpers (Prompt T1)",
 	"test_seller9gi_data": "The 막걸리 아저씨, his shop and the 막걸리 (Prompt 9g-i)",
 	"test_wreck9gii_data": "The 멧돼지 wrecks the cart (Prompt 9g-ii)",
+	"test_seller9giii_data": "The 아저씨's real lines, the 도토리 and the 고구마 (Prompt 9g-iii)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -279,7 +282,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 5984
+const MIN_CHECKS := 6057
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -5446,8 +5449,8 @@ const KO_FONT_FILE := "NotoSansKR-VariableFont_wght.ttf"
 
 func test_items_data() -> void:
 	var file: Array = Content.load_json(Content.ITEMS_PATH).get("items", [])
-	check(file.size() == 27 and Content.items.size() == 34, "items.json lists twenty-seven items (the nine tools of Prompt 9c, the five of Prompt 9f and the 막걸리 of Prompt 9g-i among them) and all of them loaded, plus the seven notes registered from data/notes")
-	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "sucheop", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
+	check(file.size() == 29 and Content.items.size() == 36, "items.json lists twenty-nine items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i and the 도토리 and 고구마 of Prompt 9g-iii among them) and all of them loaded, plus the seven notes registered from data/notes")
+	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
 	for id in Content.items:
 		var item: Dictionary = Content.item(id)
 		check(item["id"] == id and Content.ITEM_KINDS.has(item["kind"]), "%s has its id and a valid kind" % id)
@@ -16021,7 +16024,7 @@ func test_gifts9f_data() -> void:
 				trophy_ok = trophy_ok and kind["tier"] == "extinct"
 	check(trophy_ok, "only the two extinct kinds give a trophy: the fang and the antler")
 	var kit: Dictionary = cfg["debug_kit"]
-	check(kit["items"].size() == 3 and kit["items"][0]["item"] == "ssanghwatang" and int(kit["items"][0]["count"]) == 3 and kit["items"][1]["item"] == "ddeok" and int(kit["items"][1]["count"]) == 30 and kit["items"][2]["item"] == "makgeolli" and int(kit["items"][2]["count"]) == 1 and kit["tools"] == ["jamjarichae", "tteulchae", "deungsan_stick"], "the dev kit: 3 쌍화탕, 30 DDEOK (Prompt 9g-i), 1 막걸리 (Prompt 9g-ii), a 잠자리채, a 뜰채, a 등산스틱")
+	check(kit["items"].size() == 3 and kit["items"][0]["item"] == "ssanghwatang" and int(kit["items"][0]["count"]) == 3 and kit["items"][1]["item"] == "ddeok" and int(kit["items"][1]["count"]) == 30 and kit["items"][2]["item"] == "dotori" and int(kit["items"][2]["count"]) == 1 and kit["tools"] == ["jamjarichae", "tteulchae", "deungsan_stick"], "the dev kit: 3 쌍화탕, 30 DDEOK (Prompt 9g-i), 1 도토리 (Prompt 9g-iii), a 잠자리채, a 뜰채, a 등산스틱")
 	_section_done("test_gifts9f_data")
 
 
@@ -19215,19 +19218,19 @@ func test_seller9gi_data() -> void:
 	var look: Dictionary = _config()["backpack_hud"]
 
 	# ---- The data ----
-	var expected := [["makgeolli", 3], ["jipge", 8], ["gomu_janggap", 10], ["usan", 12]]
+	var expected := [["makgeolli", 3], ["jipge", 8], ["gomu_janggap", 10], ["usan", 12], ["dotori", 5], ["goguma", 5]]
 	var stock: Array = cfg["stock"]
 	var stock_ok: bool = stock.size() == expected.size()
 	if stock_ok:
 		for i in expected.size():
 			stock_ok = stock_ok and stock[i]["item"] == expected[i][0] and int(stock[i]["price"]) == expected[i][1] and int(stock[i]["count"]) == 2 and Content.has_item(String(stock[i]["item"]))
-	check(stock_ok, "the stock: 막걸리 3, 집게 8, 고무장갑 10, 우산 12 DDEOK, two of each")
+	check(stock_ok, "the stock: 막걸리 3, 집게 8, 고무장갑 10, 우산 12, 도토리 5, 고구마 5 DDEOK, two of each")
 	check(is_equal_approx(float(cfg["chance"]), 0.5) and is_equal_approx(float(cfg["interact_m"]), 2.0) and is_equal_approx(float(cfg["bark"]["range_m"]), 6.0), "he comes in half of the hikes; his shop opens within 2 m; his barks start within 6 m")
 	var barks: Array = cfg["barks"]
-	var placeholder: bool = barks.size() == 6 and cfg.has("_todo") and String(cfg["_todo"]).contains("WRITE")
+	var pairs_ok: bool = barks.size() == 6 and not cfg.has("_todo")
 	for line in barks:
-		placeholder = placeholder and String(line).begins_with("(placeholder)")
-	check(placeholder, "six clearly marked placeholder barks in English, and a _todo note for the WRITE pass")
+		pairs_ok = pairs_ok and line is Dictionary and String(line["ko"]) != "" and String(line["en"]) != ""
+	check(pairs_ok, "six barks, each a {ko, en} pair (Prompt 9g-iii), and no _todo note")
 	var drink: Dictionary = Content.item("makgeolli")
 	check(drink["kind"] == "elixir" and drink["name_ko"] == "막걸리" and int(drink["heal_units"]) == 1 and drink["effect"] == "dizzy" and drink["leaves_item"] == "empty_bottle" and Content.item("empty_bottle")["kind"] == "junk", "막걸리: an elixir that heals 1 unit, makes dizzy and leaves the existing empty bottle")
 	check(is_equal_approx(float(cfg["dizzy"]["seconds"]), 20.0), "dizzy lasts 20 s")
@@ -19303,7 +19306,7 @@ func test_seller9gi_data() -> void:
 	shop.tick(float(cfg["shop"]["message_seconds"]) + 0.1)
 	check(shop.message == "", "the line goes after message_seconds")
 	shop.selected = 0
-	check(shop.key("down") == "moved" and shop.selected == 1 and shop.key("up") == "moved" and shop.key("up") == "moved" and shop.selected == 3 and shop.key("right") == "moved" and shop.selected == 0 and shop.key("place") == "buy" and shop.key("") == "", "up/left and down/right step between the rows with wrap; place buys")
+	check(shop.key("down") == "moved" and shop.selected == 1 and shop.key("up") == "moved" and shop.key("up") == "moved" and shop.selected == 5 and shop.key("right") == "moved" and shop.selected == 0 and shop.key("place") == "buy" and shop.key("") == "", "up/left and down/right step between the rows with wrap; place buys")
 
 	# ---- The dizziness, no nodes ----
 	var dizzy = DizzyScript.new(cfg["dizzy"])
@@ -19331,17 +19334,17 @@ func test_seller9gi_data() -> void:
 	var untouched: float = barker.bark_left
 	var silent := true
 	for i in 200:
-		silent = silent and barker.tick_bark(1.0, false) == ""
+		silent = silent and barker.tick_bark(1.0, false).is_empty()
 	check(silent and is_equal_approx(barker.bark_left, untouched) and untouched >= float(cfg["bark"]["min_s"]) and untouched <= float(cfg["bark"]["max_s"]), "nobody near: no bark and the clock stands still (first wait %.1f s)" % untouched)
 	var mirror = _seller_logic(_seller_seed(3))
-	var lines: Array[String] = []
-	var mirror_lines: Array[String] = []
+	var lines: Array[Dictionary] = []
+	var mirror_lines: Array[Dictionary] = []
 	for i in 400:
-		var a: String = barker.tick_bark(0.5, true)
-		var b: String = mirror.tick_bark(0.5, true)
-		if a != "":
+		var a: Dictionary = barker.tick_bark(0.5, true)
+		var b: Dictionary = mirror.tick_bark(0.5, true)
+		if not a.is_empty():
 			lines.append(a)
-		if b != "":
+		if not b.is_empty():
 			mirror_lines.append(b)
 	var lines_ok := lines.size() >= 8
 	for i in lines.size():
@@ -19482,7 +19485,7 @@ func test_seller9gi_scene() -> void:
 	# ---- The panel and its keys ----
 	map.open_shop()
 	var hud = map.shop_hud
-	check(hud.row_count() == 4 and hud.title_text() == "막걸리 아저씨" and hud.ddeok_text() == "DDEOK: 40", "the panel lists four rows and the DDEOK held")
+	check(hud.row_count() == 6 and hud.title_text() == "막걸리 아저씨" and hud.ddeok_text() == "DDEOK: 40", "the panel lists six rows and the DDEOK held")
 	check(hud.row_label(0, "NameKo").text == "막걸리" and hud.row_label(0, "Price").text == "3 DDEOK" and hud.row_label(0, "Left").text == "2 left" and hud.row_label(2, "NameKo").text == "고무장갑" and hud.row_label(3, "Price").text == "12 DDEOK", "each row: the Korean name, the price and what is left")
 	check(hud.hint_text().contains("Space") and hud.hint_text().contains("Esc"), "the hint line names the keys (%s)" % hud.hint_text())
 	check(map.shop.selected == 0 and hud.row_selected(0), "the first row is selected")
@@ -19492,7 +19495,7 @@ func test_seller9gi_scene() -> void:
 	_shop_key(map, _move_key("p1_up"))
 	_shop_key(map, _move_key("p2_up"))
 	_shop_key(map, _move_key("p2_up"))
-	check(map.shop.selected == 3, "Up steps back, with wrap")
+	check(map.shop.selected == 5, "Up steps back, with wrap")
 	map.shop_hud._input(_pad_button(JOY_BUTTON_DPAD_DOWN))
 	check(map.shop.selected == 0, "the D-pad steps too")
 	map.shop_hud._input(_pad_button(JOY_BUTTON_DPAD_DOWN, false))
@@ -19579,7 +19582,7 @@ func test_seller9gi_scene() -> void:
 		map.step(Vector2.ZERO, 0.25)
 		if map.seller_bubble != null and not bubble_seen:
 			bubble_seen = true
-			text_ok = cfg["barks"].has(map.seller_bubble.text) and map.seller_bubble.get_parent() == map._bubble_layer and map.seller_bubble.label.text == map.seller_bubble.text
+			text_ok = cfg["barks"].any(func(b: Dictionary) -> bool: return b["ko"] == map.seller_bubble.text and b["en"] == map.seller_bubble.subtitle) and map.seller_bubble.get_parent() == map._bubble_layer and map.seller_bubble.label.text == map.seller_bubble.text
 			break
 	check(bubble_seen and text_ok, "within 6 m a speech bubble with one of his lines appears, on the bubble layer")
 	for i in 40:
@@ -19680,23 +19683,23 @@ func test_wreck9gii_data() -> void:
 
 	# ---- The data ----
 	var plan: Dictionary = gifts["trades"]["meotdwaeji"]
-	check(plan["wants"] == "makgeolli" and Content.has_item("makgeolli") and String(gifts["trades"]["_todo"]).contains("confirm the boar's wanted item"), "the 멧돼지 trade wants one 막걸리, a placeholder with a _todo note")
+	check(plan["wants"] == ["dotori", "goguma"] and Content.has_item("dotori") and Content.has_item("goguma"), "the 멧돼지 trade wants one 도토리 or one 고구마 (Prompt 9g-iii)")
 	check(not (gifts["kinds"] as Dictionary).has("meotdwaeji") and not _gift_setup()[1].has_gift("meotdwaeji") and _gift_setup()[1].request("meotdwaeji", "common").is_empty(), "...and it is not a kind with a gift: a met need still gives nothing")
-	check(plan["steps"].any(func(s: Dictionary) -> bool: return bool(s.get("ram", false))) and plan["steps"].any(func(s: Dictionary) -> bool: return s.get("fx", "") == "bow") and plan.has("charge") and plan.has("after_s"), "the plan: it drinks (a bow), charges and rams")
+	check(plan["steps"].any(func(s: Dictionary) -> bool: return bool(s.get("ram", false))) and plan["steps"].any(func(s: Dictionary) -> bool: return s.get("fx", "") == "eat") and plan.has("charge") and plan.has("after_s"), "the plan: it eats (the head dips twice), charges and rams")
 	var extra: Dictionary = seller_cfg["loot"]["extra"]
 	check(extra["item"] == "ddeok" and int(extra["count"]) == 4 and Content.has_item("ddeok"), "the extra loot is 4 DDEOK, one ground item each")
-	check(String(seller_cfg["laugh"]["text"]).begins_with("(placeholder)") and seller_cfg["laugh"].has("_todo") and is_equal_approx(float(seller_cfg["laugh"]["show_s"]), 4.0), "the laugh: one placeholder English line with a _todo note, shown 4 s")
-	check(String(seller_cfg["wrecked_line"]).begins_with("(placeholder)") and seller_cfg.has("_todo_wrecked_line"), "the wrecked line: a placeholder English line with a _todo note")
+	check(not seller_cfg.has("laugh") and seller_cfg["wreck_reaction"]["lines"].size() == 2 and is_equal_approx(float(seller_cfg["wreck_reaction"]["show_s"]), 4.0), "the laugh is now the wreck reaction: two lines, each shown 4 s")
+	check(seller_cfg["wrecked_line"] is Dictionary and String(seller_cfg["wrecked_line"]["ko"]) != "" and not seller_cfg.has("_todo_wrecked_line"), "the wrecked line is a {ko, en} pair with no _todo")
 	check(is_equal_approx(float(seller_cfg["wreck"]["tip_deg"]), 90.0), "the cart tips about 90 degrees")
-	check(cfg["debug_kit"]["items"].any(func(e: Dictionary) -> bool: return e["item"] == "makgeolli" and int(e["count"]) == 1), "the dev kit adds 1 막걸리")
+	check(cfg["debug_kit"]["items"].any(func(e: Dictionary) -> bool: return e["item"] == "dotori" and int(e["count"]) == 1) and not cfg["debug_kit"]["items"].any(func(e: Dictionary) -> bool: return e["item"] == "makgeolli"), "the dev kit adds 1 도토리 and no 막걸리")
 
 	# ---- The seller's state ----
 	var derived := _seller_seed(3)
 	var man = _seller_logic(derived)
 	check(man.state == "open" and man.wreck() and man.state == "wrecked" and not man.wreck(), "he is open until wrecked, and wrecking happens once")
 	var barker = _seller_logic(derived)
-	check(barker.tick_bark(100.0, true) != "", "(control) an open seller barks")
-	check(man.tick_bark(100.0, true) == "", "a wrecked seller never barks")
+	check(not barker.tick_bark(100.0, true).is_empty(), "(control) an open seller barks")
+	check(man.tick_bark(100.0, true).is_empty(), "a wrecked seller never barks")
 	var twin = _seller_logic(derived)
 	var first_spots: Array[Vector2] = twin.loot_spots(12, 2.6, 3.8)
 	var again: Array[Vector2] = _seller_logic(derived).loot_spots(12, 2.6, 3.8)
@@ -19712,14 +19715,14 @@ func test_wreck9gii_data() -> void:
 
 	# ---- The shop ----
 	var shop = ShopScript.new(seller_cfg)
-	check(shop.stock_left().size() == 8, "(setup) 8 units in stock")
+	check(shop.stock_left().size() == 12, "(setup) 12 units in stock")
 	shop.rows[0]["left"] = 0
 	shop.rows[2]["left"] = 1
-	var left_ids: Array[String] = ["jipge", "jipge", "gomu_janggap", "usan", "usan"]
+	var left_ids: Array[String] = ["jipge", "jipge", "gomu_janggap", "usan", "usan", "dotori", "dotori", "goguma", "goguma"]
 	check(shop.stock_left() == left_ids, "stock_left lists one id per unit left")
 	shop.open(true)
 	var spilled: Array[String] = shop.close_for_good()
-	check(spilled.size() == 5 and shop.stock_left().is_empty() and not shop.is_open and shop.closed_for_good and not shop.open(true), "closing for good: the units spill, the rows read 0, and it never opens again")
+	check(spilled.size() == 9 and shop.stock_left().is_empty() and not shop.is_open and shop.closed_for_good and not shop.open(true), "closing for good: the units spill, the rows read 0, and it never opens again")
 	var empty_shop = ShopScript.new(seller_cfg)
 	for row in empty_shop.rows:
 		row["left"] = 0
@@ -19731,7 +19734,8 @@ func test_wreck9gii_data() -> void:
 	var g = made[1]
 	var boar = _walker_of(crossing, "meotdwaeji")
 	_gift_place(boar, Vector2(44.0, 14.0))
-	check(g.trade_wants("meotdwaeji") == "makgeolli" and g.trade_wants("noru") == "" and g.trade_of("noru").is_empty(), "only the 멧돼지 has a trade")
+	check(g.trade_wants("meotdwaeji") == ["dotori", "goguma"] and g.trade_wants("noru").is_empty() and g.trade_of("noru").is_empty(), "only the 멧돼지 has a trade")
+	check(g.trade_item("meotdwaeji", func(id: String) -> bool: return id != "x") == "dotori" and g.trade_item("meotdwaeji", func(id: String) -> bool: return id == "goguma") == "goguma" and g.trade_item("meotdwaeji", func(_id: String) -> bool: return false) == "" and g.trade_item("noru", func(_id: String) -> bool: return true) == "", "a trade takes the first wanted item held (도토리 first), or none")
 	var cart := Vector2(60.0, 14.0)
 	var job: Dictionary = g.start_trade(boar, cart)
 	var run := (16.0 - float(plan["charge"]["stop_m"])) / float(plan["charge"]["speed_mps"])
@@ -19755,7 +19759,7 @@ func test_wreck9gii_data() -> void:
 			before_charge = boar.held_pos
 	check(before_charge == Vector2(44.0, 14.0), "it stands still until the charge starts (%s)" % str(before_charge))
 	check(rams == 1 and absf(ram_at - impact) <= 0.06, "the ram comes once, at the impact (%.2f s, expected %.2f)" % [ram_at, impact])
-	check(_effects_of_type(effects_all, "fx").size() == 1 and _effects_of_type(effects_all, "fx")[0]["name"] == "bow" and _effects_of_type(effects_all, "give").is_empty(), "the boar drinks (a bow) and gives nothing")
+	check(_effects_of_type(effects_all, "fx").size() == 1 and _effects_of_type(effects_all, "fx")[0]["name"] == "eat" and _effects_of_type(effects_all, "give").is_empty(), "the boar eats (the head dips twice) and gives nothing")
 	check(job["state"] == GiftsScript.DONE and not boar.held and not g.trade_busy(), "after after_s it is released and goes on as before")
 	var grabbed := _gift_setup()
 	var boar2 = _walker_of(grabbed[0], "meotdwaeji")
@@ -19814,14 +19818,14 @@ func test_wreck9gii_scene() -> void:
 	var map: Node3D = await _wreck_map(present_seed)
 	await _stand_by_seller(map, 4.0)
 	var boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
-	GameState.inventory.add("makgeolli")
+	GameState.inventory.add("dotori")
 	var ddeok_before := _inv("ddeok")
 	var stock_units: int = map.shop.stock_left().size()
-	check(map.trade_open() and map.seller.state == "open" and stock_units == 8, "(setup) the cart is parked and open, the boar beside the traveler, a 막걸리 held")
-	check(map.press_give() == "given" and _inv("makgeolli") == 0 and boar.held and map.gifts.trade_busy(), "G within reach: the 막걸리 is taken, the boar is on its trade")
+	check(map.trade_open() and map.seller.state == "open" and stock_units == 12, "(setup) the cart is parked and open, the boar beside the traveler, a 도토리 held")
+	check(map.press_give() == "given" and _inv("dotori") == 0 and boar.held and map.gifts.trade_busy(), "G within reach: the 도토리 is taken, the boar is on its trade")
 	check(map.ground_items.count() == 0 and map.seller.state == "open", "nothing has happened to the cart yet")
 	_run(map, 1.0, 0.05)
-	check(map.seller.state == "open" and boar.held_pos.distance_to(_xz(map.player) + Vector2(0.8, 0.0)) < 0.5, "for the first second it drinks where it stands")
+	check(map.seller.state == "open" and boar.held_pos.distance_to(_xz(map.player) + Vector2(0.8, 0.0)) < 0.5, "for the first second it eats where it stands")
 	var elapsed := 1.0
 	var max_shake := 0.0
 	for i in 100:
@@ -19830,30 +19834,37 @@ func test_wreck9gii_scene() -> void:
 		max_shake = maxf(max_shake, absf(map.seller_view.man_mesh.position.x))
 		if map.seller.state == "wrecked":
 			break
+	var slump_at_impact: float = map.seller_view.slump
 	check(map.seller.state == "wrecked" and elapsed > 1.2 and elapsed < 2.6, "it charged and rammed: the cart is wrecked (%.2f s after the give)" % elapsed)
 	check(absf(boar.held_pos.distance_to(map.seller.cart) - float(gift_cfg["trades"]["meotdwaeji"]["charge"]["stop_m"])) < 0.05, "...the boar stopped 1.5 m short of the cart")
-	var want: Array[String] = ["makgeolli", "makgeolli", "jipge", "jipge", "gomu_janggap", "gomu_janggap", "usan", "usan", "ddeok", "ddeok", "ddeok", "ddeok"]
+	var want: Array[String] = ["makgeolli", "makgeolli", "jipge", "jipge", "gomu_janggap", "gomu_janggap", "usan", "usan", "dotori", "dotori", "goguma", "goguma", "ddeok", "ddeok", "ddeok", "ddeok"]
 	want.sort()
 	check(map.ground_items.count() == stock_units + 4 and _loot_ids(map) == want, "the loot rained: every unit left in stock plus 4 DDEOK, one ground item each (%d)" % map.ground_items.count())
 	var ring_ok := true
 	for i in map.ground_items.count():
 		ring_ok = ring_ok and map.ground_items.spot_of(i).distance_to(map.seller.cart) >= 2.0
 	check(ring_ok and map.shop.stock_left().is_empty() and map.shop.closed_for_good, "...scattered round the cart, outside it, and the shop's stock is spent")
-	check(map.seller_bubble != null and map.seller_bubble.text == cfg["laugh"]["text"] and is_equal_approx(map.seller_bubble.show_s, 4.0), "he laughs: a speech bubble with the laugh line, shown 4 s")
+	var reaction: Array = cfg["wreck_reaction"]["lines"]
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[0]["ko"] and is_equal_approx(map.seller_bubble.show_s, 4.0), "he swears: the first reaction bubble, shown 4 s")
 	_run(map, 0.6, 0.05)
 	check(map.seller_view.is_tipped() and absf(map.seller_view.cart_node.rotation.z - PI / 2.0) < 0.02 and map.seller_view.cart_node.global_position.y > 0.5, "the cart tipped over (about 90 degrees)")
 	check(map.seller_view.is_solid(), "...and is still solid")
-	check(max_shake > 0.01 and map.seller_view.is_shaking(), "the man shook (%.2f m)" % max_shake)
+	check(max_shake == 0.0 and slump_at_impact < 1.0 and map.seller_view.is_slumped(), "no shake: the man slumped instead (%.2f of the way at the impact)" % slump_at_impact)
+	check(is_equal_approx(map.seller_view.man_pivot.rotation.x, -deg_to_rad(20.0)) and is_equal_approx(map.seller_view.man_pivot.position.y, -0.15), "...tilted 20 degrees forward and sunk 0.15 m")
 	check(boar.held and map.gifts.trade_busy(), "the boar stays a moment after the impact (after_s)")
 	_run(map, 0.4, 0.05)
 	check(not boar.held and not map.gifts.trade_busy(), "then the boar goes back to its normal behaviour")
 	_run(map, 1.6, 0.05)
-	check(not map.seller_view.is_shaking() and map.seller_view.man_mesh.position.x == 0.0, "the shake ends")
-	check(map.seller_bubble != null, "(the laugh is still up 2.6 s after the impact)")
+	check(map.seller_view.is_slumped() and map.seller_view.man_mesh.position.x == 0.0 and is_equal_approx(map.seller_view.man_pivot.rotation.x, -deg_to_rad(20.0)), "he still holds the slump 2.6 s later")
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[0]["ko"], "(the first bubble is still up 2.6 s after the impact)")
 	_run(map, 1.4, 0.05)
-	check(map.seller_bubble != null, "...and 4.0 s after it (4 s shown, then the fade)")
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[0]["ko"], "...and 4.0 s after it (4 s shown, then the fade)")
+	_run(map, 0.6, 0.05)
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[1]["ko"] and map.seller_bubble.subtitle == reaction[1]["en"] and is_equal_approx(map.seller_bubble.show_s, 4.0), "...then the second bubble takes over")
+	_run(map, 3.8, 0.05)
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[1]["ko"], "...and is still up 8.4 s after the impact")
 	_run(map, 1.0, 0.05)
-	check(map.seller_bubble == null, "...and gone after the fade")
+	check(map.seller_bubble == null and map._seller_queue.is_empty() and map.seller_view.is_slumped(), "...and gone after the fade, the slump held for the rest of the hike")
 	var bark_left: float = map.seller.bark_left
 	var any_bubble := false
 	for i in 120:
@@ -19869,17 +19880,17 @@ func test_wreck9gii_scene() -> void:
 	check(map.pick_nearest() and map.ground_items.count() == count_before - 1, "Space on a piece of loot picks it up")
 	while map.ground_items.count() > 0:
 		map.pick_ground(0)
-	check(_inv("ddeok") == ddeok_before + 4 and _inv("makgeolli") == 2 and GameState.tools.count("jipge") >= 2 and GameState.tools.count("usan") >= 2 and GameState.tools.count("gomu_janggap") >= 2, "all of it is picked: 4 DDEOK, 2 막걸리 and the tools")
+	check(_inv("ddeok") == ddeok_before + 4 and _inv("makgeolli") == 2 and _inv("dotori") == 2 and _inv("goguma") == 2 and GameState.tools.count("jipge") >= 2 and GameState.tools.count("usan") >= 2 and GameState.tools.count("gomu_janggap") >= 2, "all of it is picked: 4 DDEOK, 2 막걸리, 2 도토리, 2 고구마 and the tools")
 
 	# ---- Space near him ----
 	await _stand_by_seller(map, 1.0)
 	var items_before := _count_all_items()
-	check(map.near_seller() and map.pick_nearest() and map.seller_bubble != null and map.seller_bubble.text == cfg["wrecked_line"], "Space within 2 m: one line, his wrecked line")
+	check(map.near_seller() and map.pick_nearest() and map.seller_bubble != null and map.seller_bubble.text == cfg["wrecked_line"]["ko"] and map.seller_bubble.subtitle == cfg["wrecked_line"]["en"], "Space within 2 m: one line, his wrecked line")
 	check(not map.shop.is_open and not get_tree().paused and _count_all_items() == items_before, "...and nothing else happens")
 	map.seller_bubble.queue_free()
 	map.seller_bubble = null
 	map._unhandled_input(_pad_button(0))
-	check(map.seller_bubble != null and map.seller_bubble.text == cfg["wrecked_line"] and not map.shop.is_open, "the cross button too")
+	check(map.seller_bubble != null and map.seller_bubble.text == cfg["wrecked_line"]["ko"] and not map.shop.is_open, "the cross button too")
 	map.seller_bubble.queue_free()
 	map.seller_bubble = null
 	await _stand_by_seller(map, float(cfg["interact_m"]) + 0.5)
@@ -19891,9 +19902,9 @@ func test_wreck9gii_scene() -> void:
 		_gift_place(boar, _xz(map.player) + Vector2(0.8, 0.0))
 	else:
 		boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
-	GameState.inventory.add("makgeolli")
-	var held_makgeolli := _inv("makgeolli")
-	check(not map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and _inv("makgeolli") == held_makgeolli and not boar.held, "a second give to the boar: 'doesn't want anything you have!', the 막걸리 stays")
+	GameState.inventory.add("dotori")
+	var held_dotori := _inv("dotori")
+	check(not map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and _inv("dotori") == held_dotori and not boar.held, "a second give to the boar: 'doesn't want anything you have!', the 도토리 stays")
 	map.free()
 	get_tree().paused = false
 
@@ -19901,8 +19912,8 @@ func test_wreck9gii_scene() -> void:
 	map = await _wreck_map(absent_seed)
 	await _place_pair(map, Vector2(36.0, 0.0), Vector2(32.0, 0.0))
 	boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
-	GameState.inventory.add("makgeolli")
-	check(map.seller == null and not map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and _inv("makgeolli") == 1 and not boar.held and not map.gifts.trade_busy(), "no cart in the hike: the normal refusal, no 막걸리 consumed, no trade")
+	GameState.inventory.add("dotori")
+	check(map.seller == null and not map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and _inv("dotori") == 1 and not boar.held and not map.gifts.trade_busy(), "no cart in the hike: the normal refusal, no 도토리 consumed, no trade")
 	map.free()
 	get_tree().paused = false
 
@@ -19911,10 +19922,10 @@ func test_wreck9gii_scene() -> void:
 	map.seller.parked = false
 	await _stand_by_seller(map, 4.0)
 	boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
-	GameState.inventory.add("makgeolli")
-	check(not map.trade_open() and map.press_give() == "nothing_wanted" and _inv("makgeolli") == 1, "a cart that has not parked yet: no plan")
+	GameState.inventory.add("dotori")
+	check(not map.trade_open() and map.press_give() == "nothing_wanted" and _inv("dotori") == 1, "a cart that has not parked yet: no plan")
 	map.seller.parked = true
-	check(map.seller.wreck() and not map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and _inv("makgeolli") == 1 and not boar.held, "a wrecked cart: the normal refusal, nothing consumed")
+	check(map.seller.wreck() and not map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and _inv("dotori") == 1 and not boar.held, "a wrecked cart: the normal refusal, nothing consumed")
 	map.free()
 	get_tree().paused = false
 
@@ -19922,7 +19933,7 @@ func test_wreck9gii_scene() -> void:
 	map = await _wreck_map(present_seed)
 	await _stand_by_seller(map, 4.0)
 	boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
-	check(_inv("makgeolli") == 0 and map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and map.seller.state == "open" and not map.gifts.trade_busy(), "giving without a 막걸리: the normal refusal, the cart is fine")
+	check(_inv("dotori") == 0 and _inv("goguma") == 0 and map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and map.seller.state == "open" and not map.gifts.trade_busy(), "giving without a 도토리 or 고구마: the normal refusal, the cart is fine")
 	GameState.inventory.add("ssanghwatang")
 	check(map.press_give() == "nothing_wanted" and map.seller.state == "open", "...also with something else held")
 	map.free()
@@ -19934,6 +19945,8 @@ func test_wreck9gii_scene() -> void:
 	map.shop.rows[1]["left"] = 1
 	map.shop.rows[2]["left"] = 0
 	map.shop.rows[3]["left"] = 2
+	map.shop.rows[4]["left"] = 0
+	map.shop.rows[5]["left"] = 0
 	map._wreck_cart()
 	want = ["jipge", "usan", "usan", "ddeok", "ddeok", "ddeok", "ddeok"]
 	want.sort()
@@ -19954,7 +19967,7 @@ func test_wreck9gii_scene() -> void:
 	map = await _wreck_map(present_seed)
 	await _stand_by_seller(map, 4.0)
 	boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
-	GameState.inventory.add("makgeolli")
+	GameState.inventory.add("dotori")
 	map.dizzy.start("fernanda")
 	var timer_start: float = map.scene_timer.left
 	var dizzy_start: float = map.dizzy.left_of("fernanda")
@@ -19979,7 +19992,7 @@ func test_wreck9gii_scene() -> void:
 	GameState.kits_given.erase("debug_kit")
 	AnimalsScript.debug_kit_override = true
 	map = await _animals_map(absent_seed)
-	check(map.debug_kit and map.seller != null and _inv("makgeolli") == 1 and _inv("ddeok") == 30, "--debug-kit: the cart is forced present, with 1 막걸리 and 30 DDEOK")
+	check(map.debug_kit and map.seller != null and _inv("dotori") == 1 and _inv("makgeolli") == 0 and _inv("ddeok") == 30, "--debug-kit: the cart is forced present, with 1 도토리 (no 막걸리) and 30 DDEOK")
 	map.free()
 	get_tree().paused = false
 	AnimalsScript.debug_kit_override = false
@@ -19987,3 +20000,240 @@ func test_wreck9gii_scene() -> void:
 	get_window().size = window_before
 	await get_tree().process_frame
 	_section_done("test_wreck9gii_scene")
+
+
+# ---- Prompt 9g-iii: the 아저씨's real lines, and the 멧돼지 wants a 도토리 or a 고구마 ----
+
+const GiftFxScript := preload("res://scenes/animals/gift_fx.gd")
+
+
+## True if `key` is a key anywhere inside `value` (dictionaries and arrays, any depth).
+func _has_key_deep(value: Variant, key: String) -> bool:
+	if value is Dictionary:
+		for k in value:
+			if String(k) == key or _has_key_deep(value[k], key):
+				return true
+	elif value is Array:
+		for entry in value:
+			if _has_key_deep(entry, key):
+				return true
+	return false
+
+
+func test_seller9giii_data() -> void:
+	var cfg := _seller_config()
+	var gifts: Dictionary = _animals_config()["gifts"]
+
+	# ---- The items ----
+	var expected_items := {"dotori": ["도토리", "Acorn", "Bitter raw. Boars don't mind."], "goguma": ["고구마", "Sweet potato", "Steamed, still a little warm."]}
+	for id in expected_items:
+		var item: Dictionary = Content.item(id)
+		check(Content.has_item(id) and item["kind"] == "plant" and item["name_ko"] == expected_items[id][0] and item["name_en"] == expected_items[id][1] and item["description_en"] == expected_items[id][2], "%s: a plant-kind item, %s / %s / %s" % [id, expected_items[id][0], expected_items[id][1], expected_items[id][2]])
+		check(not item.has("heal_units") and not item.has("effect") and not item.has("uses") and Content.item_problem(item, {}) == "", "%s: nothing to consume or use, and the item validates" % id)
+		check(BackpackScript.is_selectable(id) and BackpackScript.is_droppable(id), "%s: it can be selected, so dropped and given" % id)
+
+	# ---- The stock ----
+	var stock: Array = cfg["stock"]
+	var kept := [["makgeolli", 3], ["jipge", 8], ["gomu_janggap", 10], ["usan", 12]]
+	var kept_ok: bool = stock.size() == 6
+	if kept_ok:
+		for i in kept.size():
+			kept_ok = kept_ok and stock[i]["item"] == kept[i][0] and int(stock[i]["price"]) == kept[i][1] and int(stock[i]["count"]) == 2
+	check(kept_ok, "the first four rows are kept as they were")
+	check(stock.size() == 6 and stock[4]["item"] == "dotori" and int(stock[4]["price"]) == 5 and int(stock[4]["count"]) == 2 and stock[5]["item"] == "goguma" and int(stock[5]["price"]) == 5 and int(stock[5]["count"]) == 2, "then 도토리 and 고구마, 5 DDEOK each, two each")
+
+	# ---- The lines ----
+	var barks: Array = cfg["barks"]
+	var pairs_ok := true
+	for line in barks:
+		pairs_ok = pairs_ok and line is Dictionary and (line as Dictionary).size() == 2 and String(line["ko"]).strip_edges() != "" and String(line["en"]).strip_edges() != ""
+	check(barks.size() == 6 and pairs_ok, "six barks, each a non-empty {ko, en} pair")
+	check(barks[0]["ko"] == "혼저 옵서! 막걸리 시원하우다!" and barks[1]["ko"] == "아이고, 잘도 곱다! 어디서 완?" and barks[2]["ko"] == "오늘 날 좋수다. 사진 하영 찍읍서!" and barks[3]["ko"] == "집게 하나 사 갑서. 손 다치면 안 되주." and barks[4]["ko"] == "고무장갑 없이 산에 왔어? 큰일 날 뻔했네!" and barks[5]["ko"] == "감저 있수다! 집에서 쪄 온 거우다.", "the six Korean barks are copied exactly")
+	check(barks[0]["en"] == "Come on over! The makgeolli's nice and cold!" and barks[3]["en"] == "Take a pair of tongs with you. Can't have you hurting your hands." and barks[5]["en"] == "I've got sweet potatoes! Steamed them at home myself.", "...and so are their English lines")
+	var reaction: Dictionary = cfg["wreck_reaction"]
+	var lines: Array = reaction["lines"]
+	check(not cfg.has("laugh") and lines.size() == 2 and is_equal_approx(float(reaction["show_s"]), 4.0), "wreck_reaction replaces laugh: two lines, each shown 4 s")
+	check(lines[0]["ko"] == "이 귓것 도새기 새끼야!" and lines[0]["en"] == "You pig bastard even the ghosts won't take!" and lines[1]["ko"] == "아이고, 내 수레…! 이거 어떵 허코!" and lines[1]["en"] == "Oh no, my cart…! What am I going to do!", "the two reactions, in this order, exactly")
+	check(cfg["wrecked_line"]["ko"] == "오늘 장사는 끝났수다. 주운 건 그냥 가져갑서." and cfg["wrecked_line"]["en"] == "I'm done selling for today. Whatever you picked up, just keep it.", "the wrecked line pair, exactly")
+	check(not _has_key_deep(cfg, "_todo") and not _has_key_deep(cfg, "_todo_wrecked_line"), "no _todo anywhere under seller")
+	check(String(cfg["subtitle_lang"]) == "en", "seller.subtitle_lang defaults to en")
+
+	# ---- The trade and the kit ----
+	var plan: Dictionary = gifts["trades"]["meotdwaeji"]
+	check(plan["wants"] == ["dotori", "goguma"], "the 멧돼지 wants a 도토리 or a 고구마, 도토리 first")
+	check(plan["steps"].size() == 2 and plan["steps"][0]["fx"] == "eat" and is_equal_approx(float(plan["steps"][0]["at"]), 0.0) and bool(plan["steps"][1].get("ram", false)) and is_equal_approx(float(plan["charge"]["start_s"]), 1.2) and is_equal_approx(float(plan["charge"]["speed_mps"]), 8.0) and is_equal_approx(float(plan["after_s"]), 0.8), "an eat beat in the drink's place; charge, ram and after_s are unchanged")
+	check(_animals_config()["debug_kit"]["items"].any(func(e: Dictionary) -> bool: return e["item"] == "dotori" and int(e["count"]) == 1), "--debug-kit adds one 도토리")
+	var slump: Dictionary = cfg["wreck"]["slump"]
+	check(is_equal_approx(float(slump["tilt_deg"]), 20.0) and is_equal_approx(float(slump["sink_m"]), 0.15) and is_equal_approx(float(slump["slump_s"]), 0.4) and not cfg["wreck"].has("shake_m") and not cfg["wreck"].has("shake_s") and not cfg["wreck"].has("shake_hz"), "the slump: 20 degrees, 0.15 m, 0.4 s; the shake keys are gone")
+	_section_done("test_seller9giii_data")
+
+
+## Counts how often `animal`'s rotation.x rises through 0.25 over `seconds` of real time.
+func _count_dips(animal: Node3D, seconds: float) -> int:
+	var started := Time.get_ticks_msec()
+	var dips := 0
+	var above := false
+	while float(Time.get_ticks_msec() - started) / 1000.0 < seconds:
+		await get_tree().process_frame
+		var now: bool = animal.rotation.x > 0.25
+		if now and not above:
+			dips += 1
+		above = now
+	return dips
+
+
+func test_seller9giii_scene() -> void:
+	_coarse_ground()
+	_animals_with(["seller", "gifts", "timer"])
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	InputPrompts.reset()
+	var cfg := _seller_config()
+	var present_seed := -1
+	for crossing_seed in 200:
+		if SellerScript.rolls_present(cfg, _seller_seed(crossing_seed)):
+			present_seed = crossing_seed
+			break
+	check(present_seed >= 0, "(setup) a seed where he comes")
+	AnimalsScript.debug_kit_override = false
+	var refusal := "This animal doesn't want anything you have!"
+	var reaction: Array = cfg["wreck_reaction"]["lines"]
+
+	# ---- The eat beat: the head dips twice ----
+	var dummy := Node3D.new()
+	add_child(dummy)
+	GiftFxScript.eat(dummy, 0.6)
+	var dips: int = await _count_dips(dummy, 0.75)
+	check(dips == 2, "an eat beat of 0.6 s dips the body twice (%d)" % dips)
+	check(is_zero_approx(dummy.rotation.x), "...and ends upright")
+	dummy.free()
+
+	# ---- 막걸리 is refused ----
+	var map: Node3D = await _wreck_map(present_seed)
+	await _stand_by_seller(map, 4.0)
+	var boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
+	GameState.inventory.add("makgeolli")
+	check(map.trade_open() and map.press_give() == "nothing_wanted" and map.tool_hud.note_text() == refusal and _inv("makgeolli") == 1 and not boar.held and not map.gifts.trade_busy() and map.seller.state == "open", "a 막걸리 gets the normal refusal: kept, no trade, the cart is fine")
+	GameState.inventory.add("ssanghwatang")
+	check(map.press_give() == "nothing_wanted" and not map.gifts.trade_busy(), "...and so does anything else")
+	map.free()
+	get_tree().paused = false
+
+	# ---- A 고구마 starts the trade ----
+	map = await _wreck_map(present_seed)
+	await _stand_by_seller(map, 4.0)
+	boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
+	GameState.inventory.add("goguma")
+	check(map.press_give() == "given" and _inv("goguma") == 0 and boar.held and map.gifts.trade_busy(), "a 고구마 is taken and the boar is on its trade")
+	_run(map, 4.0, 0.05)
+	check(map.seller.state == "wrecked" and not map.gifts.trade_busy(), "...it charges and wrecks the cart")
+	map.free()
+	get_tree().paused = false
+
+	# ---- A 도토리 starts it too; with both, the 도토리 goes first ----
+	map = await _wreck_map(present_seed)
+	await _stand_by_seller(map, 4.0)
+	boar = _gift_animal(map, "meotdwaeji", Vector2(0.8, 0.0))
+	GameState.inventory.add("goguma")
+	GameState.inventory.add("dotori")
+	check(map.press_give() == "given" and _inv("dotori") == 0 and _inv("goguma") == 1 and boar.held, "holding both, the 도토리 is the one taken")
+	_run(map, 1.0, 0.05)
+	check(map.seller.state == "open", "(it eats where it stands for the first second)")
+	var elapsed := 1.0
+	for i in 100:
+		map.step(Vector2.ZERO, 0.05)
+		elapsed += 0.05
+		if map.seller.state == "wrecked":
+			break
+	check(map.seller.state == "wrecked" and elapsed > 1.2 and elapsed < 2.6, "it charged and rammed at the same time as before (%.2f s)" % elapsed)
+	var shown_en: bool = map.seller_bubble.sub_label != null and map.seller_bubble.sub_label.text == reaction[0]["en"]
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[0]["ko"] and shown_en and is_equal_approx(map.seller_bubble.show_s, 4.0), "reaction one shows first: the Korean, the English beneath, 4 s")
+	var seen_first := true
+	for i in 70:  # 3.5 s
+		map.step(Vector2.ZERO, 0.05)
+		seen_first = seen_first and map.seller_bubble != null and map.seller_bubble.text == reaction[0]["ko"]
+	check(seen_first, "...and it stays alone for its 4 s")
+	_run(map, 1.2, 0.05)  # 4.7 s after the impact
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[1]["ko"] and map.seller_bubble.sub_label.text == reaction[1]["en"] and is_equal_approx(map.seller_bubble.show_s, 4.0), "reaction two follows, with the same timing")
+	_run(map, 3.8, 0.05)
+	check(map.seller_bubble != null and map.seller_bubble.text == reaction[1]["ko"], "...and is still up 4 s later")
+	_run(map, 1.0, 0.05)
+	check(map.seller_bubble == null, "...then both are gone")
+
+	# ---- The slump replaces the shake ----
+	check(map.seller_view.is_slumped() and is_equal_approx(map.seller_view.man_pivot.rotation.x, -deg_to_rad(20.0)) and is_equal_approx(map.seller_view.man_pivot.position.y, -0.15), "he slumped: tilted forward 20 degrees, sunk 0.15 m, and holds it")
+	_run(map, 30.0, 0.25)
+	check(map.seller_view.is_slumped() and is_equal_approx(map.seller_view.man_pivot.rotation.x, -deg_to_rad(20.0)) and map.seller_view.man_mesh.position.x == 0.0 and map.seller_view.man_mesh.position.z == 0.0, "...still so 30 s later, with no shake (the capsule never moved sideways)")
+	check(not map.seller_view.has_method("is_shaking"), "the shake is gone from the view")
+	var feet: Vector3 = map.seller_view.man_node.global_position
+	check(map.seller_view.man_pivot.global_position.is_equal_approx(feet + Vector3(0.0, -0.15, 0.0)), "(the whole body sank 0.15 m, about his feet)")
+
+	# ---- The wrecked pair shows ----
+	while map.ground_items.count() > 0:  # (loot within reach would be taken first)
+		map.pick_ground(0)
+	await _stand_by_seller(map, 1.0)
+	check(map.pick_nearest() and map.seller_bubble != null and map.seller_bubble.text == cfg["wrecked_line"]["ko"] and map.seller_bubble.sub_label.text == cfg["wrecked_line"]["en"], "Space near him: the wrecked line, the Korean and the English beneath")
+	map.free()
+	get_tree().paused = false
+
+	# ---- subtitle_lang "ko": Korean only ----
+	map = await _wreck_map(present_seed)
+	await _stand_by_seller(map, 1.0)
+	map.seller.wreck()
+	map.config["seller"]["subtitle_lang"] = "ko"
+	var ko_ok: bool = map._wrecked_line() and map.seller_bubble.sub_label == null and map.seller_bubble.label.text == cfg["wrecked_line"]["ko"] and map.seller_bubble.subtitle == cfg["wrecked_line"]["en"]
+	map.config["seller"]["subtitle_lang"] = "en"
+	check(ko_ok, "with subtitle_lang ko the bubble shows the Korean only")
+	check(map._wrecked_line() and map.seller_bubble.sub_label != null, "...and with en the English is back")
+	map.free()
+	get_tree().paused = false
+
+	# ---- Bubbles fit the 1280 x 720 screen, in Noto Sans KR, wrapped ----
+	map = await _wreck_map(present_seed)
+	var screen: Vector2 = map.get_viewport().get_visible_rect().size
+	check(screen == Vector2(1280.0, 720.0), "(setup) the screen is 1280 x 720 (%s)" % str(screen))
+	var all_lines: Array = (cfg["barks"] as Array).duplicate()
+	all_lines.append_array(reaction)
+	all_lines.append(cfg["wrecked_line"])
+	var anchors := [Vector2(0.0, 0.0), Vector2(1280.0, 0.0), Vector2(0.0, 720.0), Vector2(1280.0, 720.0), Vector2(640.0, 20.0), Vector2(640.0, 360.0), Vector2(1270.0, 400.0), Vector2(5.0, 400.0)]
+	var inside := true
+	var fonts_ok := true
+	var narrow := true
+	var wraps := false
+	var tallest := 0.0
+	var worst := ""
+	for lang in ["en", "ko"]:
+		for line in all_lines:
+			var bubble := SpeechBubbleScript.new()
+			bubble.setup(cfg["bark"], line, lang)
+			map._bubble_layer.add_child(bubble)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			fonts_ok = fonts_ok and bubble.label.get_theme_font("font") == SpeechBubbleScript.FONT and String(SpeechBubbleScript.FONT.resource_path).ends_with(KO_FONT_FILE)
+			if lang == "en":
+				fonts_ok = fonts_ok and bubble.sub_label.get_theme_font("font") == SpeechBubbleScript.FONT and bubble.sub_label.get_theme_font_size("font_size") < bubble.label.get_theme_font_size("font_size")
+			narrow = narrow and bubble.size.x <= float(cfg["bark"]["max_width_px"]) + 2.0 * (float(cfg["bark"]["padding"]) + float(cfg["bark"]["border_px"])) + 1.0
+			wraps = wraps or bubble.label.get_line_count() > 1
+			tallest = maxf(tallest, bubble.size.y)
+			for anchor in anchors:
+				bubble.hang_from(anchor)
+				await get_tree().process_frame
+				bubble.hang_from(anchor)
+				var rect := bubble.get_global_rect()
+				var fits := rect.position.x >= -0.01 and rect.position.y >= -0.01 and rect.end.x <= screen.x + 0.01 and rect.end.y <= screen.y + 0.01
+				if not fits:
+					worst = "%s at %s: %s" % [line["ko"], str(anchor), str(rect)]
+				inside = inside and fits
+			bubble.free()
+	check(inside, "no bubble runs off the screen, whatever the anchor (%s)" % worst)
+	check(fonts_ok, "both lines are Noto Sans KR, the English smaller")
+	check(narrow and wraps, "no bubble is wider than max_width_px, and a long line wraps")
+	check(tallest < screen.y / 3.0, "the tallest bubble is under a third of the screen (%.0f px)" % tallest)
+	map.free()
+	get_tree().paused = false
+	_bare_hike()
+	AnimalsScript.debug_kit_override = false
+	get_window().size = window_before
+	await get_tree().process_frame
+	_section_done("test_seller9giii_scene")

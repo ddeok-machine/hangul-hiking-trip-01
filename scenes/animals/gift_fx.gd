@@ -139,5 +139,14 @@ static func bow(animal: Node3D, seconds: float) -> void:
 	tween.tween_property(animal, "rotation:x", 0.0, seconds * 0.4)
 
 
+## The animal's head dips twice over `seconds` (eating; Prompt 9g-iii): two forward dips of the body, the
+## same length as a bow. Needs the animal in the tree.
+static func eat(animal: Node3D, seconds: float) -> void:
+	var tween := animal.create_tween()
+	for dip in 2:
+		tween.tween_property(animal, "rotation:x", 0.5, seconds * 0.25)
+		tween.tween_property(animal, "rotation:x", 0.0, seconds * 0.25)
+
+
 static func say(host: Node3D, text: String, at: Vector3, label_config: Dictionary) -> void:
 	FloatLabel.make(host, text, at, label_config)

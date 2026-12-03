@@ -69,14 +69,25 @@ func sex_of(walker) -> String:
 
 ## Prompt 9g-ii: a trade is what an animal does when it is GIVEN something it wants (animals.gifts.trades),
 ## not when a need is met, so it is not a kind with a gift (`has_gift` stays false for it). The
-## 멧돼지's: the 막걸리 it is given, then it charges the 막걸리 아저씨's cart and rams it.
+## 멧돼지's: the 도토리 or 고구마 it is given (Prompt 9g-iii), then it charges the 막걸리 아저씨's cart and rams it.
 func trade_of(kind_id: String) -> Dictionary:
 	return (config.get("trades", {}) as Dictionary).get(kind_id, {})
 
 
-## The item the kind's trade wants ("" if it has none).
-func trade_wants(kind_id: String) -> String:
-	return String(trade_of(kind_id).get("wants", ""))
+## The items the kind's trade wants, in the order they are tried ([] if it has no trade).
+func trade_wants(kind_id: String) -> Array[String]:
+	var wanted: Array[String] = []
+	for item_id in trade_of(kind_id).get("wants", []):
+		wanted.append(String(item_id))
+	return wanted
+
+
+## The first of the kind's wanted items that `held` (a Callable item id -> bool) says is held, "" if none.
+func trade_item(kind_id: String, held: Callable) -> String:
+	for item_id in trade_wants(kind_id):
+		if bool(held.call(item_id)):
+			return item_id
+	return ""
 
 
 ## True while an animal is on its way to, or at, the target of a trade (one trade at a time).
@@ -88,7 +99,7 @@ func trade_busy() -> bool:
 
 
 ## Starts the trade of `walker` (a free animal of a kind with a trade) toward `target` (over x, z).
-## It is held where it stands, drinks (the plan's steps), runs at `target` at charge.speed_mps until
+## It is held where it stands, eats (the plan's steps), runs at `target` at charge.speed_mps until
 ## charge.stop_m short of it and then plays the "ram" step; after_s later it is released and goes on
 ## as before. The plan's step times after the charge are laid on top of how long the run took.
 func start_trade(walker, target: Vector2) -> Dictionary:

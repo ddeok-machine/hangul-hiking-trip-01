@@ -12,7 +12,7 @@ extends RefCounted
 ##   present, spot, entry, cart, man, heading, parked
 ##   tick(delta)                         walks him in, then he is parked
 ##   park_now()                          (tests) he is parked at once
-##   tick_bark(delta, near) -> String    "" or a line, while `near` (a traveler within bark.range_m)
+##   tick_bark(delta, near) -> Dictionary   {} or a line (a {ko, en} pair), while `near` (a traveler within bark.range_m)
 
 var config: Dictionary = {}
 var present := false
@@ -160,17 +160,18 @@ func loot_spots(count: int, min_m: float, max_m: float) -> Array[Vector2]:
 
 
 ## Counts the bark clock down while a traveler is near; at 0 returns a line of `barks` (never the
-## same as the last one) and starts the clock again. "" otherwise (and always once he is wrecked).
-func tick_bark(delta: float, near: bool) -> String:
+## same as the last one) and starts the clock again. {} otherwise (and always once he is wrecked).
+## A line is a {"ko", "en"} pair (Prompt 9g-iii).
+func tick_bark(delta: float, near: bool) -> Dictionary:
 	if not present or not near or state != OPEN:
-		return ""
+		return {}
 	bark_left -= delta
 	if bark_left > 0.0:
-		return ""
+		return {}
 	_bark_reset()
 	var lines: Array = config["barks"]
 	var pick := _rng.randi_range(0, lines.size() - 1)
 	if pick == last_bark and lines.size() > 1:
 		pick = (pick + 1) % lines.size()
 	last_bark = pick
-	return String(lines[pick])
+	return (lines[pick] as Dictionary).duplicate()
