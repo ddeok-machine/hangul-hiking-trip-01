@@ -161,6 +161,14 @@
       "device": 0
     },
     {
+      "action": "tray_back",
+      "label": "Take back a letter",
+      "slots": [
+        "key"
+      ],
+      "device": 0
+    },
+    {
       "action": "backpack_p1",
       "label": "Backpack",
       "slots": [

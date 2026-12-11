@@ -212,6 +212,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_seller9giii_scene",
 	"test_disaster_d1_data",
 	"test_disaster_d1_logic",
+	"test_disaster_d2_scene",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -271,6 +272,7 @@ const HEADINGS := {
 	"test_wreck9gii_data": "The 멧돼지 wrecks the cart (Prompt 9g-ii)",
 	"test_seller9giii_data": "The 아저씨's real lines, the 도토리 and the 고구마 (Prompt 9g-iii)",
 	"test_disaster_d1_data": "Disaster engine: data and pure logic (Prompt D1)",
+	"test_disaster_d2_scene": "Disaster scene: tray and the solo word loop (Prompt D2)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -285,7 +287,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6106
+const MIN_CHECKS := 6154
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -20497,3 +20499,254 @@ func test_disaster_d1_logic() -> void:
 		orders[str(tray.build("어깨")["tiles"])] = true
 	check(orders.size() > 1, "the tray is shuffled" + s)
 	_section_done("test_disaster_d1_logic")
+
+
+# --- Disaster engine D2: the scene skeleton, the tray and the solo loop ----------------------
+
+const DisasterScene := preload("res://scenes/disaster/disaster.tscn")
+const DisasterScript := preload("res://scenes/disaster/disaster.gd")
+
+
+## A disaster scene in the tree, stepped by hand unless `manual` is false. `override` is merged
+## over the disaster block. The seed is random; labels end with it.
+func _d2_map(override := {}, manual := true, difficulty := "so_so") -> Node3D:
+	DisasterScript.config_override = override
+	DisasterScript.seed_override = randi() % 1000000
+	DisasterScript.difficulty_override = difficulty
+	var map: Node3D = DisasterScene.instantiate()
+	map.manual_step = manual
+	add_child(map)
+	await get_tree().process_frame
+	return map
+
+
+func _d2_reset() -> void:
+	DisasterScript.config_override = {}
+	DisasterScript.seed_override = -1
+	DisasterScript.difficulty_override = ""
+
+
+## Steps through the intro (or a gap) until a word is up.
+func _d2_next_word(map: Node3D) -> void:
+	for i in 100:
+		if map.state == "word":
+			return
+		map.step(0.1)
+
+
+## The first unused tray tile showing `letter` (-1 if none).
+func _d2_tile_of(map: Node3D, letter: String) -> int:
+	for i in map.tiles.size():
+		if not map.used[i] and map.tiles[i] == letter:
+			return i
+	return -1
+
+
+## Moves the tray cursor to `index` with D presses, then presses Space.
+func _d2_key_place(map: Node3D, index: int) -> void:
+	for k in map.tiles.size() + 1:
+		if map.cursor == index:
+			break
+		map._unhandled_input(_key_event(KEY_D))
+	map._unhandled_input(_key_event(KEY_SPACE))
+
+
+## Spells the word up now: "keys" (D and Space), "mouse" (the tile buttons) or "direct".
+func _d2_spell(map: Node3D, how := "direct") -> void:
+	for letter in map.letters.duplicate():
+		var i := _d2_tile_of(map, letter)
+		match how:
+			"keys":
+				_d2_key_place(map, i)
+			"mouse":
+				map.tile_buttons()[i].pressed.emit()
+			_:
+				map.place_tile(i)
+
+
+## Fills every slot, a decoy first, so the word is wrong.
+func _d2_spell_wrong(map: Node3D) -> void:
+	for i in map.tiles.size():
+		if not map.letters.has(map.tiles[i]):
+			map.place_tile(i)
+			break
+	while map.state == "word" and map.placed.size() < map.letters.size():
+		map.place_tile(map.used.find(false))
+
+
+func test_disaster_d2_scene() -> void:
+	_bare_hike()
+	var cfg := _disaster_cfg()
+	var scene_cfg: Dictionary = cfg["scene"]
+	check(InputMap.has_action("tray_back") and _has_key("tray_back", KEY_BACKSPACE) and _has_pad_button("tray_back", JOY_BUTTON_B, 0), "tray_back: Backspace and Circle on player 1's pad")
+	check(Settings.remap.is_remappable("tray_back", "key") and not Settings.remap.is_remappable("tray_back", "pad"), "tray_back's key is remappable; its Circle is not (Circle stays reserved for ui_cancel)")
+	# Loads; the first word starts after the intro.
+	var map: Node3D = await _d2_map({"gamble_chance": 0.0})
+	var s := " (seed %d)" % map.seed_used
+	var intro := float(scene_cfg["intro_s"])
+	check(map.state == "intro" and not map.bomb_flying() and map.bomb_launches == 0 and map.tile_buttons().is_empty(), "the scene loads into the intro: no word, no bomb" + s)
+	map.step(intro - 0.05)
+	check(map.state == "intro" and map.bomb_launches == 0, "still the intro just before %.1f s" % intro + s)
+	map.step(0.1)
+	var first: Dictionary = map.word
+	check(map.state == "word" and not first.is_empty() and map.bomb_launches == 1 and map.bomb_flying(), "after the intro the first word is up and one bomb flies" + s)
+	check(map._prompt.text == String(first["en"]) and map.tile_buttons().size() == map.letters.size() + int(cfg["decoy_count"]) and map.slot_buttons().size() == map.letters.size(), "the English prompt, one slot per letter and letters + 5 tiles" + s)
+	var font_ok: bool = map.tile_buttons()[0].get_theme_font("font") == DisasterScript.FONT and String(DisasterScript.FONT.resource_path).ends_with("NotoSansKR-VariableFont_wght.ttf")
+	check(font_ok, "the tiles are Noto Sans KR")
+	check(map.difficulty == "so_so" and map._count_label.text == "0 / 7", "so_so; the count shows 0 / 7" + s)
+	# The bar uses the rolled time and the bomb lands when it runs out.
+	var secs: float = map.word_seconds
+	var lo := float(cfg["timing"]["min_seconds"])
+	check(secs >= lo and is_equal_approx(map.time_left, secs) and is_equal_approx(map.bar_ratio, 1.0), "the bar starts full on the rolled time (%.2f s)" % secs + s)
+	map.step(secs / 2.0)
+	check(absf(map.bar_ratio - 0.5) < 0.01 and absf(map._bar_fill.size.x - map._bar.custom_minimum_size.x * 0.5) < 1.0, "halfway through the rolled time the bar is half full (%.3f)" % map.bar_ratio + s)
+	var target: Vector3 = map._bomb_target()
+	check(map.bomb.position.y > target.y + 1.0, "halfway the bomb is high on its arc" + s)
+	map.step(secs / 2.0 - 0.02)
+	check(map.state == "word" and map.last_result == "", "just before the time is up the word is still open" + s)
+	var part := String(first["part"])
+	var sides_before: int = map.body.sides_left(part).size()
+	map.step(0.04)
+	check(map.last_result == "timeout" and map.count == 0 and map._count_label.text == "0 / 7", "the time running out is a miss that does not count" + s)
+	check(map.bomb.position.distance_to(target) < 0.01 and map.last_float == "HIT: " + String(first["en"]), "the bomb lands on the traveler as the time runs out: HIT: <en>" + s)
+	check(map.hits.size() == 1 and map.body.sides_left(part).size() == sides_before - 1, "the timeout called body_state.hit(): %s lost a side" % first["ko"] + s)
+	check(map._flash.color.a > 0.0, "a red flash" + s)
+	# The tray rebuilds each word.
+	var old_tiles: Array = map.tile_buttons().duplicate()
+	map.step(float(scene_cfg["gap_s"]) - 0.05)
+	check(map.state == "gap" and map.bomb_launches == 1, "the gap: no new word yet" + s)
+	map.step(0.1)
+	var second: Dictionary = map.word
+	var rebuilt: bool = map.state == "word" and second["ko"] != first["ko"] and map.tile_buttons().size() == map.letters.size() + 5 and map.placed.is_empty() and not map.used.has(true)
+	for button in old_tiles:
+		rebuilt = rebuilt and (not is_instance_valid(button) or button.is_queued_for_deletion()) and not map.tile_buttons().has(button)
+	check(rebuilt and map.bomb_launches == 2, "after the gap a new word with a new tray, and a second bomb" + s)
+	check(map.word_seconds >= lo and is_equal_approx(map.time_left, map.word_seconds), "a new rolled time for the new word" + s)
+	# Right with the keys: +1, syllable blocks form as tiles land.
+	var ko := String(second["ko"])
+	var formed := true
+	for letter in map.letters.duplicate():
+		_d2_key_place(map, _d2_tile_of(map, letter))
+		formed = formed and map.placed.size() > 0
+	check(map.last_result == "correct" and map.count == 1 and map.last_float == "+1" and map._count_label.text == "1 / 7", "D and Space spell it: correct, +1, 1 / 7" + s)
+	check("".join(PackedStringArray(map.block_texts())) == ko, "the slots show the word's syllable blocks (%s)" % str(map.block_texts()) + s)
+	check(map.hits.size() == 1, "a correct word takes no part" + s)
+	map.step(float(scene_cfg["bomb"]["veer_s"]) / 2.0)
+	check(map.bomb.position.distance_to(target) > 0.5, "the bomb veers aside" + s)
+	map.free()
+	# Blocks form live: 머리 one letter at a time.
+	check(DisasterScript.block_text(["ㅁ"]) == "ㅁ" and DisasterScript.block_text(["ㅁ", "ㅓ"]) == "머" and DisasterScript.block_text(["ㄴ", "ㅜ", "ㄴ"]) == "눈" and DisasterScript.block_text(["ㅏ", "ㅁ"]) == "ㅏㅁ", "block_text: ㅁ, 머, 눈, and ㅏㅁ side by side (no block)")
+	check(DisasterScript.syllable_sizes("용암") == [3, 3] and DisasterScript.syllable_sizes("어깨") == [2, 2], "syllable sizes: 용암 3 3, 어깨 2 2")
+	# A gamble, right with the mouse: +2.
+	map = await _d2_map({"gamble_chance": 1.0})
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	var gamble: Dictionary = map.word
+	_d2_spell(map, "mouse")
+	check(map.draw.is_gamble(gamble) and map.last_result == "correct" and map.count == 2 and map.last_float == "+2", "a gamble (%s) spelled with the mouse counts +2" % gamble.get("en", "") + s)
+	map.free()
+	# A wrong finished word: a miss, no count, body_state.hit().
+	map = await _d2_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	var wrong: Dictionary = map.word
+	var wrong_part := String(wrong["part"])
+	var wrong_before: int = map.body.sides_left(wrong_part).size()
+	_d2_spell_wrong(map)
+	check(map.last_result == "wrong" and map.count == 0 and map.hits.size() == 1 and map.body.sides_left(wrong_part).size() == wrong_before - 1, "a wrong finished word is a miss: no count, %s loses a side" % wrong["ko"] + s)
+	map.step(float(scene_cfg["bomb"]["miss_drop_s"]) + 0.01)
+	check(map.last_float == "HIT: " + String(wrong["en"]) and map._flash.color.a > 0.0, "the bomb drops on the traveler: HIT and the red flash" + s)
+	map.step(1.5)
+	var drawn_ok := true
+	for i in 30:  # the lost part may still have a side; a single part is never drawn again
+		_d2_next_word(map)
+		drawn_ok = drawn_ok and (map.draw.is_gamble(map.word) or map.body.is_available(String(map.word["part"])))
+		map.place_tile(map.used.find(false))  # leave the rest to time out
+		map.step(map.time_left + 0.01)
+		map.step(1.5)
+	check(drawn_ok, "after misses, only parts still there are drawn" + s)
+	map.free()
+	# Take back: keys (Backspace, Circle) and mouse.
+	map = await _d2_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	var n: int = map.letters.size() - 1
+	for k in n:
+		_d2_key_place(map, map.used.find(false))
+	check(map.placed.size() == n and map.state == "word", "%d tiles placed with the keys" % n + s)
+	var last_tile: int = map.placed[-1]
+	map._unhandled_input(_key_event(KEY_BACKSPACE))
+	check(map.placed.size() == n - 1 and not map.used[last_tile], "Backspace takes back the last tile, back to the tray" + s)
+	map._unhandled_input(_key_event(KEY_D))
+	map._unhandled_input(_key_event(KEY_SPACE))
+	map._unhandled_input(_pad_button(JOY_BUTTON_B, true, 0))
+	check(map.placed.size() == n - 1, "Circle takes back the last tile too" + s)
+	map._unhandled_input(_pad_button(JOY_BUTTON_DPAD_RIGHT, true, 0))
+	map._unhandled_input(_pad_button(JOY_BUTTON_A, true, 0))
+	check(map.placed.size() == n, "D-pad and Cross place a tile" + s)
+	if n >= 2:
+		map.slot_buttons()[1].pressed.emit()
+		check(map.placed.size() == 1, "clicking slot 2 takes back it and everything after it" + s)
+	map.slot_buttons()[0].pressed.emit()
+	check(map.placed.is_empty() and not map.used.has(true), "clicking slot 1 takes back every tile" + s)
+	map.slot_buttons()[0].pressed.emit()
+	check(map.placed.is_empty() and map.state == "word", "clicking an empty slot does nothing" + s)
+	var tile0: int = map.used.find(false)
+	map.tile_buttons()[tile0].pressed.emit()
+	map.tile_buttons()[tile0].pressed.emit()
+	check(map.placed == [tile0], "a used tile cannot be placed twice" + s)
+	map.free()
+	# Pause freezes the bar and the bomb.
+	map = await _d2_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	map.step(0.2)
+	map.manual_step = false
+	await get_tree().process_frame
+	check(map.open_pause_menu() and get_tree().paused, "Esc opens the pause menu and pauses" + s)
+	var left: float = map.time_left
+	var at: Vector3 = map.bomb.position
+	for i in 6:
+		await get_tree().process_frame
+	check(is_equal_approx(map.time_left, left) and map.bomb.position == at, "paused, the bar and the bomb do not move" + s)
+	map._on_pause_chosen(map.pause_menu.activate())
+	check(not get_tree().paused, "Resume unpauses" + s)
+	for i in 4:
+		await get_tree().process_frame
+	check(map.time_left < left and map.bomb.position != at, "resumed, the bar and the bomb go on" + s)
+	map.free()
+	get_tree().paused = false
+	# The pause also holds the intro.
+	map = await _d2_map({}, false)
+	map.open_pause_menu()
+	var intro_left: float = map.state_left
+	for i in 6:
+		await get_tree().process_frame
+	check(intro_left > 0.0 and is_equal_approx(map.state_left, intro_left) and map.state == "intro" and map.bomb_launches == 0, "paused, the intro does not run (%.3f s left)" % intro_left)
+	get_tree().paused = false
+	map.free()
+	# Seven correct words: the win placeholder, no more bombs.
+	map = await _d2_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	var won := [false]
+	map.won.connect(func() -> void: won[0] = true)
+	for i in 7:
+		_d2_next_word(map)
+		_d2_spell(map)
+	check(map.count == 7 and map.is_won() and won[0] and map.win_shown() and map._win_label.text == String(scene_cfg["ui"]["win_text"]), "seven correct words: 7 / 7 and the win placeholder" + s)
+	check(map._count_label.text == "7 / 7" and not map._tray_row.visible and not map._prompt.visible, "the word, bar and tray are gone" + s)
+	var launches: int = map.bomb_launches
+	for i in 50:
+		map.step(0.2)
+	check(map.bomb_launches == 7 and launches == 7 and not map.bomb_flying() and map.state == "won", "no more bombs after the win" + s)
+	check(map.open_pause_menu() and map.pause_menu.is_open, "the pause menu (with Restart) still opens" + s)
+	get_tree().paused = false
+	map.free()
+	# Difficulty: the game's setting maps through difficulty_from_game.
+	GameState.difficulty = "diffi"
+	map = await _d2_map({}, true, "")
+	check(map.difficulty == "hard", "GameState.difficulty diffi plays as hard")
+	map.free()
+	GameState.difficulty = "soso"
+	_d2_reset()
+	_section_done("test_disaster_d2_scene")

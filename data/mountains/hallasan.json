@@ -904,6 +904,37 @@
       ["ㅅ", "ㅈ"]
     ],
     "decoy_count": 5,
+    "scene": {
+      "_note": "D2: the disaster scene (scenes/disaster/disaster.gd). Placeholder look: a dark crater rim the traveler stands on (origin at the traveler's feet, +z toward the camera), an orange glowing crater behind, an ash sky. intro_s: the rumble before the first word (the camera shakes shake_m at shake_hz). gap_s: the pause after each word. difficulty: --difficulty=easy|so_so|hard wins, else GameState.difficulty through difficulty_from_game, else default_difficulty. The bomb flies from bomb.from on an arc arc_height_m high and lands on the traveler (target_height_m over the feet) exactly when the time runs out; right, it veers to bomb.veer_to over veer_s and splashes (splash_s, growing to splash_scale); a wrong word drops it on the traveler over miss_drop_s. Texts: plus_text gets the count gained, hit_text the English word, count_text count and words_to_win. Repeat of a held direction: the backpack list's repeat_delay / repeat_interval (foraging.backpack_hud). All numbers are placeholders.",
+      "intro_s": 2.0,
+      "gap_s": 1.2,
+      "shake_m": 0.08,
+      "shake_hz": 17.0,
+      "default_difficulty": "so_so",
+      "difficulty_from_game": {"easy": "easy", "soso": "so_so", "diffi": "hard"},
+      "sky_color": [0.17, 0.14, 0.15],
+      "ambient_color": [0.75, 0.55, 0.5],
+      "ambient_energy": 0.45,
+      "sun": {"rotation_deg": [-35.0, 25.0, 0.0], "color": [1.0, 0.75, 0.6], "energy": 0.6},
+      "camera": {"position": [0.0, 2.4, 6.5], "look_at": [0.0, 1.3, -2.0], "fov": 55.0},
+      "rim": {"center": [0.0, -0.6, -5.0], "radius": 8.0, "height": 1.2, "color": [0.13, 0.11, 0.11]},
+      "crater": {"center": [0.0, 0.02, -6.5], "radius": 4.2, "height": 0.04, "color": [1.0, 0.42, 0.08], "emission_energy": 2.5, "light_height_m": 1.5, "light_energy": 4.0, "light_range_m": 14.0},
+      "traveler": {"position": [0.0, 0.0, 0.0], "colors": {"nestor": [0.36, 0.45, 0.65], "fernanda": [0.95, 0.55, 0.70]}, "hit_tint": [1.0, 0.15, 0.1], "hit_flash_s": 0.5},
+      "bomb": {"from": [0.0, 0.3, -6.5], "radius_m": 0.35, "color": [1.0, 0.5, 0.1], "emission_energy": 3.0, "arc_height_m": 7.0, "target_height_m": 1.0, "veer_to": [3.2, 0.2, -1.2], "veer_s": 0.6, "veer_arc_m": 1.0, "miss_drop_s": 0.25, "splash_s": 0.3, "splash_scale": 2.5},
+      "ui": {
+        "prompt_font_size": 64, "prompt_top_px": 24, "prompt_color": [1.0, 0.93, 0.8],
+        "bar_size": [720, 20], "bar_color": [1.0, 0.55, 0.15], "bar_back_color": [0.2, 0.17, 0.17],
+        "count_font_size": 28, "count_text": "%d / %d",
+        "block_font_size": 72, "block_size": [120, 110], "slot_font_size": 24, "slot_size": [44, 44],
+        "tile_font_size": 52, "tile_size": [84, 84], "tile_gap_px": 10, "bottom_px": 36, "row_gap_px": 18,
+        "slot_color": [0.16, 0.14, 0.14], "tile_color": [0.24, 0.22, 0.22], "tile_used_color": [0.1, 0.09, 0.09],
+        "cursor_color": [1.0, 0.85, 0.3], "cursor_border_px": 5, "text_color": [0.96, 0.95, 0.92], "used_text_color": [0.35, 0.33, 0.33],
+        "flash_color": [1.0, 0.05, 0.02], "flash_alpha": 0.45, "flash_s": 0.4,
+        "win_text": "The eruption settles… (placeholder)", "win_font_size": 52,
+        "plus_text": "+%d", "hit_text": "HIT: %s"
+      },
+      "float": {"font_size": 96, "pixel_size": 0.01, "render_priority": 10, "color": [1.0, 0.95, 0.55], "hit_color": [1.0, 0.3, 0.25], "rise": 1.2, "seconds": 1.1, "height_m": 2.3}
+    },
     "timing": {
       "syllable_seconds": {"2": [1, 2, 3, 4], "3": [2, 3, 4, 5], "4": [2, 3, 4, 5]},
       "difficulty_mult": {"easy": 1.5, "so_so": 1.0, "hard": 0.75},
