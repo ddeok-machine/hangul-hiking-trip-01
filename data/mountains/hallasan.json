@@ -936,7 +936,7 @@
       "float": {"font_size": 96, "pixel_size": 0.01, "render_priority": 10, "color": [1.0, 0.95, 0.55], "hit_color": [1.0, 0.3, 0.25], "rise": 1.2, "seconds": 1.1, "height_m": 2.3}
     },
     "timing": {
-      "syllable_seconds": {"2": [1, 2, 3, 4], "3": [2, 3, 4, 5], "4": [2, 3, 4, 5]},
+      "syllable_seconds": {"2": [3, 4, 5, 6], "3": [5, 6, 7, 8], "4": [5, 6, 7, 8]},
       "difficulty_mult": {"easy": 1.5, "so_so": 1.0, "hard": 0.75},
       "min_seconds": 1.0
     }

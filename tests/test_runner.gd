@@ -20335,7 +20335,7 @@ func test_disaster_d1_data() -> void:
 	var timing: Dictionary = cfg["timing"]
 	var secs: Dictionary = timing["syllable_seconds"]
 	var as_ints := func(list: Array) -> Array: return list.map(func(v: Variant) -> int: return int(v))
-	check(secs.size() == 3 and as_ints.call(secs["2"]) == [1, 2, 3, 4] and as_ints.call(secs["3"]) == [2, 3, 4, 5] and as_ints.call(secs["4"]) == [2, 3, 4, 5], "syllable_seconds by letter count 2, 3, 4")
+	check(secs.size() == 3 and as_ints.call(secs["2"]) == [3, 4, 5, 6] and as_ints.call(secs["3"]) == [5, 6, 7, 8] and as_ints.call(secs["4"]) == [5, 6, 7, 8], "syllable_seconds by letter count 2, 3, 4")
 	var mult: Dictionary = timing["difficulty_mult"]
 	check(mult.size() == 3 and is_equal_approx(mult["easy"], 1.5) and is_equal_approx(mult["so_so"], 1.0) and is_equal_approx(mult["hard"], 0.75), "difficulty_mult easy 1.5, so_so 1.0, hard 0.75")
 	check(is_equal_approx(float(timing["min_seconds"]), 1.0), "min_seconds 1.0")
@@ -20427,7 +20427,7 @@ func test_disaster_d1_logic() -> void:
 	check(DisasterTimingScript.letter_count("코") == 2 and DisasterTimingScript.letter_count("눈") == 3 and DisasterTimingScript.letter_count("귀") == 2 and DisasterTimingScript.letter_count("깨") == 2 and DisasterTimingScript.letter_count("왕") == 3, "letter counts: 코 2, 눈 3, 귀 2, 깨 2, 왕 3")
 	check(DisasterTimingScript.letter_count("닭") == 4 and DisasterTimingScript.letter_count("a") == 0, "letter counts: 닭 4 (ㄺ is two letters), non-Hangul 0")
 	var timing := DisasterTimingScript.new(cfg, rng)
-	var ranges := {"코": [1.0, 4.0], "눈": [2.0, 5.0], "머리": [2.0, 8.0], "용암": [4.0, 10.0]}
+	var ranges := {"코": [3.0, 6.0], "눈": [5.0, 8.0], "머리": [6.0, 12.0], "용암": [10.0, 16.0]}
 	for ko in ranges:
 		var lo := INF
 		var hi := -INF
@@ -20446,12 +20446,12 @@ func test_disaster_d1_logic() -> void:
 		var e: float = timing.roll("머리", "easy")
 		var n: float = timing.roll("코", "hard")
 		lowest = minf(lowest, minf(h, minf(e, n)))
-		floor_hit = floor_hit or is_equal_approx(n, 1.0)
-		scaled_ok = scaled_ok and h >= 1.5 - 0.001 and h <= 6.0 + 0.001 and is_equal_approx(h / 0.75, roundf(h / 0.75))
-		scaled_ok = scaled_ok and e >= 3.0 - 0.001 and e <= 12.0 + 0.001 and is_equal_approx(e / 1.5, roundf(e / 1.5))
-		scaled_ok = scaled_ok and (is_equal_approx(n, 1.0) or is_equal_approx(n, 1.5) or is_equal_approx(n, 2.25) or is_equal_approx(n, 3.0))
-	check(scaled_ok, "hard is 0.75x (머리 1.5-6 s), easy 1.5x (머리 3-12 s)" + s)
-	check(lowest >= 1.0 and floor_hit, "never below 1 s: 코 on hard (0.75) comes out 1.0 (lowest %.2f)" % lowest + s)
+		floor_hit = floor_hit or is_equal_approx(n, 2.25)
+		scaled_ok = scaled_ok and h >= 4.5 - 0.001 and h <= 9.0 + 0.001 and is_equal_approx(h / 0.75, roundf(h / 0.75))
+		scaled_ok = scaled_ok and e >= 9.0 - 0.001 and e <= 18.0 + 0.001 and is_equal_approx(e / 1.5, roundf(e / 1.5))
+		scaled_ok = scaled_ok and (is_equal_approx(n, 2.25) or is_equal_approx(n, 3.0) or is_equal_approx(n, 3.75) or is_equal_approx(n, 4.5))
+	check(scaled_ok, "hard is 0.75x (머리 4.5-9 s), easy 1.5x (머리 9-18 s)" + s)
+	check(lowest >= float(cfg["timing"]["min_seconds"]) and floor_hit, "never below min_seconds; 코 on hard (0.75) reaches 2.25 (lowest %.2f)" % lowest + s)
 	# Tray.
 	var tray := TrayScript.new(cfg, rng)
 	check(tray.letters_of("어깨") == ["ㅇ", "ㅓ", "ㄲ", "ㅐ"], "the letters of 어깨 are ㅇ ㅓ ㄲ ㅐ")
