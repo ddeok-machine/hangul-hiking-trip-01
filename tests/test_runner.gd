@@ -210,6 +210,8 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_wreck9gii_scene",
 	"test_seller9giii_data",
 	"test_seller9giii_scene",
+	"test_disaster_d1_data",
+	"test_disaster_d1_logic",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -268,6 +270,7 @@ const HEADINGS := {
 	"test_seller9gi_data": "The 막걸리 아저씨, his shop and the 막걸리 (Prompt 9g-i)",
 	"test_wreck9gii_data": "The 멧돼지 wrecks the cart (Prompt 9g-ii)",
 	"test_seller9giii_data": "The 아저씨's real lines, the 도토리 and the 고구마 (Prompt 9g-iii)",
+	"test_disaster_d1_data": "Disaster engine: data and pure logic (Prompt D1)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -282,7 +285,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6057
+const MIN_CHECKS := 6106
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -20237,3 +20240,260 @@ func test_seller9giii_scene() -> void:
 	get_window().size = window_before
 	await get_tree().process_frame
 	_section_done("test_seller9giii_scene")
+
+
+# --- Disaster engine D1: data and pure logic ------------------------------------------------
+
+const BodyStateScript := preload("res://scenes/disaster/body_state.gd")
+const WordDrawScript := preload("res://scenes/disaster/word_draw.gd")
+const DisasterTimingScript := preload("res://scenes/disaster/timing.gd")
+const TrayScript := preload("res://scenes/disaster/tray.gd")
+
+
+func _disaster_cfg() -> Dictionary:
+	return Content.mountain("hallasan").get("disaster", {})
+
+
+## A generator with an unpinned seed; failing labels print it (rng.seed = N repeats the run).
+func _d1_rng() -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = randi()
+	return rng
+
+
+func _d1_word(cfg: Dictionary, ko: String) -> Dictionary:
+	for w in cfg["words"] + cfg["gambles"]:
+		if w["ko"] == ko:
+			return w
+	return {}
+
+
+func test_disaster_d1_data() -> void:
+	var cfg := _disaster_cfg()
+	check(not cfg.is_empty(), "hallasan.json has a disaster block")
+	check(cfg.get("scene_id") == "hallasan_eruption" and cfg.get("next_id") == "cutscene_eruption_to_cooking", "scene_id and next_id")
+	check(cfg.get("monster") == "white_deer" and cfg.get("revive_allowed") == true, "monster white_deer, revive allowed")
+	check(int(cfg["words_to_win"]["solo"]) == 7 and int(cfg["words_to_win"]["coop"]) == 5, "words_to_win: solo 7, coop 5")
+	check(is_equal_approx(float(cfg["gamble_chance"]), 0.2), "gamble_chance 0.2")
+	var words: Array = cfg["words"]
+	var gambles: Array = cfg["gambles"]
+	check(words.size() == 18 and gambles.size() == 3, "18 words and 3 gambles (%d, %d)" % [words.size(), gambles.size()])
+	var expect := {"머리": "head", "이마": "forehead", "귀": "ear", "코": "nose", "눈": "eye", "목": "neck", "허리": "waist", "다리": "leg", "배": "belly", "이": "tooth", "입": "mouth", "손": "hand", "발": "foot", "팔": "arm", "볼": "cheek", "턱": "jaw", "혀": "tongue", "어깨": "shoulder"}
+	var filled := true
+	var matches := true
+	var fields := true
+	var parts := {}
+	var fatal: Array = []
+	var paired: Array = []
+	var by_part := {}
+	for w in words:
+		filled = filled and String(w.get("ko", "")) != "" and String(w.get("en", "")) != ""
+		matches = matches and expect.get(w["ko"], "") == w["en"]
+		fields = fields and w.has("part") and w.has("paired") and w.has("fatal") and w.has("nests") and w["nests"] is Array
+		parts[w["part"]] = true
+		by_part[w["part"]] = w["ko"]
+		if w["fatal"]:
+			fatal.append(w["ko"])
+		if w["paired"]:
+			paired.append(w["ko"])
+	check(filled and matches, "every word has ko and en, the Korean and English as specified")
+	check(fields and parts.size() == 18, "every word has part, paired, fatal and nests; 18 distinct parts")
+	fatal.sort()
+	var want_fatal := ["머리", "목", "배"]
+	want_fatal.sort()
+	check(fatal == want_fatal, "the fatal parts are exactly 머리 목 배 (%s)" % str(fatal))
+	paired.sort()
+	var want_paired := ["귀", "눈", "다리", "손", "발", "팔", "어깨"]
+	want_paired.sort()
+	check(paired == want_paired, "the paired parts are 귀 눈 다리 손 발 팔 어깨 (%s)" % str(paired))
+	var nests := {}
+	var nests_known := true
+	for w in words:
+		var nested: Array = []
+		for n in w["nests"]:
+			nests_known = nests_known and parts.has(n)
+			nested.append(by_part.get(n, "?"))
+		if not nested.is_empty():
+			nested.sort()
+			nests[w["ko"]] = nested
+	var want_nests := {"다리": ["발"], "팔": ["손"], "턱": ["이", "혀"]}
+	want_nests["턱"].sort()
+	check(nests_known, "every nest names a part of the block")
+	check(nests == want_nests, "nests: 다리 > 발, 팔 > 손, 턱 > 이 혀, nothing else (%s)" % str(nests))
+	var gamble_ok := true
+	var gamble_ko: Array = []
+	for g in gambles:
+		gamble_ko.append(g.get("ko", ""))
+		gamble_ok = gamble_ok and String(g.get("en", "")) != "" and int(g.get("count", 0)) == 2 and int(g.get("miss_hearts", 0)) == 1 and g.get("loses_part") == false and not g.has("part")
+	check(gamble_ko == ["불", "돌", "용암"], "gambles 불 돌 용암")
+	check(gamble_ok, "every gamble has en, counts 2, costs 1 heart, loses no part")
+	var groups: Array = cfg["decoy_groups"]
+	check(groups == [["ㅓ", "ㅗ", "ㅏ", "ㅜ"], ["ㄱ", "ㄴ", "ㅋ", "ㄲ"], ["ㅣ", "ㅟ", "ㅐ", "ㅕ", "ㅛ"], ["ㅁ", "ㅂ", "ㅍ"], ["ㄹ", "ㄷ", "ㅌ"], ["ㅇ", "ㅎ"], ["ㅅ", "ㅈ"]], "the 7 look-alike decoy groups")
+	check(int(cfg["decoy_count"]) == 5, "decoy_count 5")
+	var timing: Dictionary = cfg["timing"]
+	var secs: Dictionary = timing["syllable_seconds"]
+	var as_ints := func(list: Array) -> Array: return list.map(func(v: Variant) -> int: return int(v))
+	check(secs.size() == 3 and as_ints.call(secs["2"]) == [1, 2, 3, 4] and as_ints.call(secs["3"]) == [2, 3, 4, 5] and as_ints.call(secs["4"]) == [2, 3, 4, 5], "syllable_seconds by letter count 2, 3, 4")
+	var mult: Dictionary = timing["difficulty_mult"]
+	check(mult.size() == 3 and is_equal_approx(mult["easy"], 1.5) and is_equal_approx(mult["so_so"], 1.0) and is_equal_approx(mult["hard"], 0.75), "difficulty_mult easy 1.5, so_so 1.0, hard 0.75")
+	check(is_equal_approx(float(timing["min_seconds"]), 1.0), "min_seconds 1.0")
+	_section_done("test_disaster_d1_data")
+
+
+func test_disaster_d1_logic() -> void:
+	var cfg := _disaster_cfg()
+	# Body: a paired part loses one side, then the other.
+	var rng := _d1_rng()
+	var s := " (seed %d)" % rng.seed
+	var sides_ok := true
+	var both_seen := {}
+	for i in 200:
+		var body := BodyStateScript.new(cfg, rng)
+		var first: Dictionary = body.hit("ear")
+		var mid_ok: bool = body.is_available("ear") and body.sides_left("ear").size() == 1
+		var second: Dictionary = body.hit("ear")
+		var third: Dictionary = body.hit("ear")
+		var a: String = first["removed"][0]["side"]
+		var b: String = second["removed"][0]["side"]
+		both_seen[a] = true
+		sides_ok = sides_ok and mid_ok and first["removed"].size() == 1 and second["removed"].size() == 1 and a != b and [a, b].has("left") and [a, b].has("right") and not body.is_available("ear") and third["removed"].is_empty() and not first["dead"]
+	check(sides_ok, "귀: a hit takes one side, the next the other, a third nothing" + s)
+	check(both_seen.size() == 2, "the first side taken is random (both seen)" + s)
+	# 팔 takes the same-side 손, 다리 the same-side 발.
+	var nest_ok := true
+	for i in 200:
+		var body := BodyStateScript.new(cfg, rng)
+		var r: Dictionary = body.hit("arm")
+		var side: String = r["removed"][0]["side"]
+		var other := "right" if side == "left" else "left"
+		nest_ok = nest_ok and r["removed"] == [{"part": "arm", "side": side}, {"part": "hand", "side": side}] and body.sides_left("hand") == [other] and body.sides_left("arm") == [other]
+		var leg: Dictionary = body.hit("leg")
+		var leg_side: String = leg["removed"][0]["side"]
+		nest_ok = nest_ok and leg["removed"] == [{"part": "leg", "side": leg_side}, {"part": "foot", "side": leg_side}]
+	check(nest_ok, "팔 takes the 손 on its side, 다리 the 발 on its side" + s)
+	var lone := BodyStateScript.new(cfg, rng)
+	lone.hit("hand")
+	var after_hand: Dictionary = lone.hit("arm")
+	check(after_hand["removed"].size() in [1, 2] and lone.is_available("arm"), "팔 after a 손 was lost takes only what is left on that side" + s)
+	var jaw_body := BodyStateScript.new(cfg, rng)
+	var jaw: Dictionary = jaw_body.hit("jaw")
+	check(jaw["removed"] == [{"part": "jaw", "side": ""}, {"part": "tooth", "side": ""}, {"part": "tongue", "side": ""}] and not jaw_body.is_available("tooth") and not jaw_body.is_available("tongue"), "턱 takes 이 and 혀, unsided")
+	check(BodyStateScript.new(cfg, rng).sides_left("tooth") == [""], "이 is a single part")
+	var fatal_ok := true
+	for part in ["head", "neck", "belly"]:
+		fatal_ok = fatal_ok and BodyStateScript.new(cfg, rng).hit(part)["dead"] == true
+	check(fatal_ok, "hitting 머리, 목 or 배 returns dead")
+	check(BodyStateScript.new(cfg, rng).hit("nose")["dead"] == false and BodyStateScript.new(cfg, rng).hit("leg")["dead"] == false, "hitting 코 or 다리 is not dead")
+	# Draw: a lost part is never drawn again.
+	var draw := WordDrawScript.new(cfg, rng)
+	var maimed := BodyStateScript.new(cfg, rng)
+	for part in ["arm", "arm", "jaw", "nose"]:
+		maimed.hit(part)
+	var lost := ["arm", "hand", "jaw", "tooth", "tongue", "nose"]
+	var never_lost := true
+	var last: Dictionary = {}
+	for i in 500:
+		var w: Dictionary = draw.next_word(maimed, last)
+		never_lost = never_lost and not w.is_empty() and not lost.has(w.get("part", ""))
+		last = w
+	check(never_lost, "500 draws: no lost part (팔 손 턱 이 혀 코) comes up again" + s)
+	# Draw: never the same word twice in a row; gambles near 20%.
+	var whole := BodyStateScript.new(cfg, rng)
+	var repeats := 0
+	var gambles := 0
+	var seen := {}
+	last = {}
+	for i in 2000:
+		var w: Dictionary = draw.next_word(whole, last)
+		if not last.is_empty() and w["ko"] == last["ko"]:
+			repeats += 1
+		if draw.is_gamble(w):
+			gambles += 1
+		seen[w["ko"]] = true
+		last = w
+	check(repeats == 0, "2000 draws: never the same word twice in a row (%d)" % repeats + s)
+	var share := gambles / 2000.0
+	check(share > 0.16 and share < 0.24, "2000 draws: gambles near 20%% (%.3f)" % share + s)
+	check(seen.size() == 21, "2000 draws: all 18 words and 3 gambles come up (%d)" % seen.size() + s)
+	check(draw.next_word(whole, "불").get("ko") != "불", "next_word also takes the last word's Korean")
+	# Count rules.
+	var nose := _d1_word(cfg, "코")
+	var lava := _d1_word(cfg, "용암")
+	check(draw.count_for(nose, true) == 1 and draw.count_for(lava, true) == 2 and draw.count_for(nose, false) == 0 and draw.count_for(lava, false) == 0, "counts: word 1, gamble 2, miss 0")
+	check(not draw.is_done(6, "solo") and draw.is_done(7, "solo") and not draw.is_done(4, "coop") and draw.is_done(5, "coop") and draw.is_done(8, "solo"), "done at 7 solo, 5 coop")
+	# Timing.
+	check(DisasterTimingScript.letter_count("코") == 2 and DisasterTimingScript.letter_count("눈") == 3 and DisasterTimingScript.letter_count("귀") == 2 and DisasterTimingScript.letter_count("깨") == 2 and DisasterTimingScript.letter_count("왕") == 3, "letter counts: 코 2, 눈 3, 귀 2, 깨 2, 왕 3")
+	check(DisasterTimingScript.letter_count("닭") == 4 and DisasterTimingScript.letter_count("a") == 0, "letter counts: 닭 4 (ㄺ is two letters), non-Hangul 0")
+	var timing := DisasterTimingScript.new(cfg, rng)
+	var ranges := {"코": [1.0, 4.0], "눈": [2.0, 5.0], "머리": [2.0, 8.0], "용암": [4.0, 10.0]}
+	for ko in ranges:
+		var lo := INF
+		var hi := -INF
+		var whole_secs := true
+		for i in 400:
+			var t: float = timing.roll(_d1_word(cfg, ko), "so_so")
+			lo = minf(lo, t)
+			hi = maxf(hi, t)
+			whole_secs = whole_secs and is_equal_approx(t, roundf(t))
+		check(is_equal_approx(lo, ranges[ko][0]) and is_equal_approx(hi, ranges[ko][1]) and whole_secs, "%s rolls %d-%d s on so_so (%.2f-%.2f)" % [ko, ranges[ko][0], ranges[ko][1], lo, hi] + s)
+	var scaled_ok := true
+	var floor_hit := false
+	var lowest := INF
+	for i in 400:
+		var h: float = timing.roll("머리", "hard")
+		var e: float = timing.roll("머리", "easy")
+		var n: float = timing.roll("코", "hard")
+		lowest = minf(lowest, minf(h, minf(e, n)))
+		floor_hit = floor_hit or is_equal_approx(n, 1.0)
+		scaled_ok = scaled_ok and h >= 1.5 - 0.001 and h <= 6.0 + 0.001 and is_equal_approx(h / 0.75, roundf(h / 0.75))
+		scaled_ok = scaled_ok and e >= 3.0 - 0.001 and e <= 12.0 + 0.001 and is_equal_approx(e / 1.5, roundf(e / 1.5))
+		scaled_ok = scaled_ok and (is_equal_approx(n, 1.0) or is_equal_approx(n, 1.5) or is_equal_approx(n, 2.25) or is_equal_approx(n, 3.0))
+	check(scaled_ok, "hard is 0.75x (머리 1.5-6 s), easy 1.5x (머리 3-12 s)" + s)
+	check(lowest >= 1.0 and floor_hit, "never below 1 s: 코 on hard (0.75) comes out 1.0 (lowest %.2f)" % lowest + s)
+	# Tray.
+	var tray := TrayScript.new(cfg, rng)
+	check(tray.letters_of("어깨") == ["ㅇ", "ㅓ", "ㄲ", "ㅐ"], "the letters of 어깨 are ㅇ ㅓ ㄲ ㅐ")
+	check(tray.letters_of("이") == ["ㅇ", "ㅣ"] and tray.letters_of("용암") == ["ㅇ", "ㅛ", "ㅇ", "ㅇ", "ㅏ", "ㅁ"], "repeats are kept (이, 용암)")
+	var len_ok := true
+	var apart_ok := true
+	var same_tiles := true
+	var near_ok := true
+	var worst := ""
+	for i in 20:
+		for w in cfg["words"] + cfg["gambles"]:
+			var built: Dictionary = tray.build(w)
+			var letters: Array = built["letters"]
+			var decoys: Array = built["decoys"]
+			var tiles: Array = built["tiles"]
+			len_ok = len_ok and tiles.size() == letters.size() + 5 and decoys.size() == 5
+			var distinct := {}
+			for d in decoys:
+				distinct[d] = true
+				if letters.has(d):
+					apart_ok = false
+					worst = "%s: %s" % [w["ko"], d]
+			apart_ok = apart_ok and distinct.size() == 5
+			var want: Array = letters + decoys
+			want.sort()
+			var got := tiles.duplicate()
+			got.sort()
+			same_tiles = same_tiles and got == want
+			var related: Array = []
+			for group in cfg["decoy_groups"]:
+				if group.any(func(l: String) -> bool: return letters.has(l)):
+					for l in group:
+						if not letters.has(l) and not related.has(l):
+							related.append(l)
+			if related.size() >= 5:
+				near_ok = near_ok and decoys.all(func(d: String) -> bool: return related.has(d))
+			else:
+				near_ok = near_ok and related.all(func(d: String) -> bool: return decoys.has(d))
+	check(len_ok, "every tray is the word's letters + 5" + s)
+	check(apart_ok, "no decoy is a letter of its word, and the 5 are distinct (%s)" % worst + s)
+	check(same_tiles, "the tiles are exactly the letters and the decoys" + s)
+	check(near_ok, "decoys come from the word's look-alike groups first" + s)
+	var orders := {}
+	for i in 50:
+		orders[str(tray.build("어깨")["tiles"])] = true
+	check(orders.size() > 1, "the tray is shuffled" + s)
+	_section_done("test_disaster_d1_logic")

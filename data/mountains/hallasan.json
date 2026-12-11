@@ -859,5 +859,55 @@
       {"id": "bibaribaem", "class": "small", "name_ko": "비바리뱀", "tier": "endangered", "predator": false, "flies": false, "size": [0.12, 0.12, 1.0], "speed": 1.0, "color": [0.3, 0.55, 0.25], "habitat": ["shore"], "weight": 2, "grab": {"hand": true, "units": 1, "bite_chance": 0.3}},
       {"id": "ori", "class": "water", "name_ko": "오리", "tier": "common", "predator": false, "flies": false, "size": [0.3, 0.35, 0.5], "speed": 1.5, "color": [0.45, 0.55, 0.35], "habitat": ["lake"], "weight": 6, "grab": {"hand": false, "units": 1, "bite_chance": 0.3}}
     ]
+  },
+  "disaster": {
+    "_note": "Disaster engine (D1, data only). Hallasan: the eruption at 백록담. Words name body parts: a miss takes that part (one side of a paired part, then its nests on the same side). 'part' is the part's id; 'nests' lists part ids lost with it. Gambles count 'count' words when right and cost 'miss_hearts' hearts when wrong, with no part lost. syllable_seconds is keyed by a syllable's letter count; one value is drawn per syllable. gamble_chance and all timings are placeholders.",
+    "scene_id": "hallasan_eruption",
+    "next_id": "cutscene_eruption_to_cooking",
+    "monster": "white_deer",
+    "revive_allowed": true,
+    "words_to_win": {"solo": 7, "coop": 5},
+    "word_count": 1,
+    "gamble_chance": 0.2,
+    "words": [
+      {"ko": "머리", "en": "head", "part": "head", "paired": false, "fatal": true, "nests": []},
+      {"ko": "이마", "en": "forehead", "part": "forehead", "paired": false, "fatal": false, "nests": []},
+      {"ko": "귀", "en": "ear", "part": "ear", "paired": true, "fatal": false, "nests": []},
+      {"ko": "코", "en": "nose", "part": "nose", "paired": false, "fatal": false, "nests": []},
+      {"ko": "눈", "en": "eye", "part": "eye", "paired": true, "fatal": false, "nests": []},
+      {"ko": "목", "en": "neck", "part": "neck", "paired": false, "fatal": true, "nests": []},
+      {"ko": "허리", "en": "waist", "part": "waist", "paired": false, "fatal": false, "nests": []},
+      {"ko": "다리", "en": "leg", "part": "leg", "paired": true, "fatal": false, "nests": ["foot"]},
+      {"ko": "배", "en": "belly", "part": "belly", "paired": false, "fatal": true, "nests": []},
+      {"ko": "이", "en": "tooth", "part": "tooth", "paired": false, "fatal": false, "nests": []},
+      {"ko": "입", "en": "mouth", "part": "mouth", "paired": false, "fatal": false, "nests": []},
+      {"ko": "손", "en": "hand", "part": "hand", "paired": true, "fatal": false, "nests": []},
+      {"ko": "발", "en": "foot", "part": "foot", "paired": true, "fatal": false, "nests": []},
+      {"ko": "팔", "en": "arm", "part": "arm", "paired": true, "fatal": false, "nests": ["hand"]},
+      {"ko": "볼", "en": "cheek", "part": "cheek", "paired": false, "fatal": false, "nests": []},
+      {"ko": "턱", "en": "jaw", "part": "jaw", "paired": false, "fatal": false, "nests": ["tooth", "tongue"]},
+      {"ko": "혀", "en": "tongue", "part": "tongue", "paired": false, "fatal": false, "nests": []},
+      {"ko": "어깨", "en": "shoulder", "part": "shoulder", "paired": true, "fatal": false, "nests": []}
+    ],
+    "gambles": [
+      {"ko": "불", "en": "fire", "count": 2, "miss_hearts": 1, "loses_part": false},
+      {"ko": "돌", "en": "rock", "count": 2, "miss_hearts": 1, "loses_part": false},
+      {"ko": "용암", "en": "lava", "count": 2, "miss_hearts": 1, "loses_part": false}
+    ],
+    "decoy_groups": [
+      ["ㅓ", "ㅗ", "ㅏ", "ㅜ"],
+      ["ㄱ", "ㄴ", "ㅋ", "ㄲ"],
+      ["ㅣ", "ㅟ", "ㅐ", "ㅕ", "ㅛ"],
+      ["ㅁ", "ㅂ", "ㅍ"],
+      ["ㄹ", "ㄷ", "ㅌ"],
+      ["ㅇ", "ㅎ"],
+      ["ㅅ", "ㅈ"]
+    ],
+    "decoy_count": 5,
+    "timing": {
+      "syllable_seconds": {"2": [1, 2, 3, 4], "3": [2, 3, 4, 5], "4": [2, 3, 4, 5]},
+      "difficulty_mult": {"easy": 1.5, "so_so": 1.0, "hard": 0.75},
+      "min_seconds": 1.0
+    }
   }
 }
