@@ -3,8 +3,12 @@ extends Node3D
 ## everything. A rumble intro, then word after word: the English prompt, a time bar, answer slots
 ## that form syllable blocks as tiles land in them, and a tray of shuffled tiles. A lava bomb
 ## flies from the crater and lands on the traveler when the time runs out; spelled right in time,
-## it veers aside. A miss (wrong word or timeout) takes the word's body part (placeholder "HIT";
-## hearts and gore come in D3). The count reaching words_to_win ends it (placeholder text).
+## it veers aside. A miss (wrong word or timeout) lands the bomb: a body-part word costs 1 heart and
+## takes the part (the mannequin's pieces vanish, a stump, blood and a pool stay), a gamble costs
+## 1 heart and splatters blood (D3a). A fatal part (머리, 목, 배) or the last heart ends it: the body
+## falls and "LOST (placeholder)" shows (the cutscenes are D3b). The count reaching words_to_win
+## ends it (placeholder text). Restart (pause menu) is GameState.restart_scene() (the hearts the
+## scene began with) and a reload, which builds a whole body again.
 ##
 ## Keys: p1_left / p1_right (and select_left / select_right, for the arrows) move the tray cursor,
 ## p1_pick places its tile, tray_back takes back the last placed tile; a held direction repeats
@@ -17,7 +21,10 @@ const BodyState := preload("res://scenes/disaster/body_state.gd")
 const WordDraw := preload("res://scenes/disaster/word_draw.gd")
 const Timing := preload("res://scenes/disaster/timing.gd")
 const Tray := preload("res://scenes/disaster/tray.gd")
+const BodyView := preload("res://scenes/disaster/body_view.gd")
 const Traveler := preload("res://scenes/foraging/traveler.gd")
+const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
+const HitFx := preload("res://scenes/foraging/hit_fx.gd")
 const PauseMenu := preload("res://scenes/foraging/pause_menu.gd")
 const PauseMenuHud := preload("res://scenes/foraging/pause_menu_hud.gd")
 const FloatLabel := preload("res://scenes/foraging/float_label.gd")
@@ -31,6 +38,7 @@ const DIRECTIONS := {"left": ["p1_left", "select_left"], "right": ["p1_right", "
 signal word_started(entry: Dictionary)
 signal word_resolved(entry: Dictionary, result: String)  ## result: "correct", "wrong" or "timeout"
 signal won
+signal lost  ## the fall is over and LOST shows
 signal restarted
 
 ## Tests: merged over the disaster block (top-level keys), a pinned seed (-1 = none) and a
@@ -53,6 +61,10 @@ var draw: RefCounted
 var timing: RefCounted
 var tray: RefCounted
 var traveler: Node3D
+var body_view: Node3D
+var hearts_hud: CanvasLayer
+var gore: Dictionary = {}  ## foraging.gore_placeholder, for hit_fx.blood
+var pools: Array[MeshInstance3D] = []
 var camera: Camera3D
 var bomb: MeshInstance3D
 var bomb_launches := 0
@@ -60,7 +72,7 @@ var pause_menu
 var pause_hud: CanvasLayer
 var restarting := false
 
-## "intro", "word", "gap" or "won".
+## "intro", "word", "gap", "won", "dying" (the fall) or "lost".
 var state := "intro"
 var state_left := 0.0
 var count := 0
@@ -99,6 +111,7 @@ var _count_label: Label
 var _slots_row: HBoxContainer
 var _tray_row: HBoxContainer
 var _win_label: Label
+var _lost_label: Label
 var _flash: ColorRect
 var _blocks: Array[Label] = []
 var _slot_buttons: Array[Button] = []
@@ -110,6 +123,7 @@ func _ready() -> void:
 	var mountain := Content.mountain(GameState.game_id)
 	config = mountain.get("disaster", {}).duplicate()
 	config.merge(config_override, true)
+	gore = mountain["foraging"]["gore_placeholder"]
 	scene_cfg = config["scene"]
 	ui = scene_cfg["ui"]
 	var backpack_ui: Dictionary = mountain.get("foraging", {}).get("backpack_hud", {})
@@ -126,6 +140,9 @@ func _ready() -> void:
 	tray = Tray.new(config, rng)
 	_build_world()
 	_build_ui()
+	hearts_hud = HeartsHud.new()
+	add_child(hearts_hud)
+	hearts_hud.setup(mountain["foraging"]["hearts_hud"])
 	pause_menu = PauseMenu.new()
 	pause_hud = PauseMenuHud.new()
 	add_child(pause_hud)
@@ -163,6 +180,13 @@ func step(delta: float) -> void:
 			state_left -= delta
 			if state_left <= 0.0:
 				_start_word()
+		"dying":
+			state_left -= delta
+			if state_left <= 0.0:
+				state = "lost"
+				_refresh()
+				lost.emit()
+	body_view.advance(delta)
 	_step_bomb(delta)
 	if _flash_left > 0.0:
 		_flash_left = maxf(_flash_left - delta, 0.0)
@@ -252,6 +276,10 @@ func _build_world() -> void:
 	add_child(traveler)
 	traveler.position = _vec3(traveler_cfg["position"])
 	traveler.rotation_degrees.y = 180.0  # the nose box (-z) faces the camera
+	traveler.get_node("Pivot").visible = false  # the capsule: the mannequin replaces it
+	body_view = BodyView.new()
+	body_view.setup(scene_cfg["body"], _color(traveler_cfg["colors"][GameState.controlled]))
+	traveler.add_child(body_view)
 	var bomb_cfg: Dictionary = scene_cfg["bomb"]
 	var sphere := SphereMesh.new()
 	sphere.radius = float(bomb_cfg["radius_m"])
@@ -334,6 +362,13 @@ func _build_ui() -> void:
 	_win_label.text = String(ui["win_text"])
 	_win_label.visible = false
 	root.add_child(_win_label)
+	_lost_label = _label(int(ui["lost_font_size"]), _color(ui["lost_color"]))
+	_lost_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_lost_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_lost_label.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_lost_label.text = String(ui["lost_text"])
+	_lost_label.visible = false
+	root.add_child(_lost_label)
 	_style["tile"] = _box(_color(ui["tile_color"]), Color.TRANSPARENT, 0)
 	_style["cursor"] = _box(_color(ui["tile_color"]), _color(ui["cursor_color"]), int(ui["cursor_border_px"]))
 	_style["used"] = _box(_color(ui["tile_used_color"]), Color.TRANSPARENT, 0)
@@ -373,13 +408,8 @@ func _resolve(result: String) -> void:
 	if correct:
 		_say(String(ui["plus_text"]) % gained, false)
 		_bomb_go("veer", _vec3(scene_cfg["bomb"]["veer_to"]), float(scene_cfg["bomb"]["veer_s"]), float(scene_cfg["bomb"]["veer_arc_m"]))
-	else:
-		if not draw.is_gamble(word):
-			hits.append(body.hit(String(word["part"])))
-		if result == "timeout":
-			_land_on_traveler()
-		else:
-			_bomb_go("drop", _bomb_target(), float(scene_cfg["bomb"]["miss_drop_s"]), 0.0)
+	elif result != "timeout":
+		_bomb_go("drop", _bomb_target(), float(scene_cfg["bomb"]["miss_drop_s"]), 0.0)
 	_stop_repeat()
 	if draw.is_done(count, MODE):
 		state = "won"
@@ -390,6 +420,8 @@ func _resolve(result: String) -> void:
 	state = "gap"
 	state_left = float(scene_cfg["gap_s"])
 	_refresh()
+	if result == "timeout":
+		_land_on_traveler()  # at once; a wrong word lands when its bomb has dropped (_step_bomb)
 	word_resolved.emit(word, result)
 
 
@@ -588,14 +620,78 @@ func _splash() -> void:
 	_bomb_total = float(scene_cfg["bomb"]["splash_s"])
 
 
-## The bomb hits: the red flash, the traveler's flash and "HIT: <en>" (placeholder for D3).
+## The bomb hits: the red flash, the body's flash and the cost of the miss (_apply_miss).
 func _land_on_traveler() -> void:
 	bomb.position = _bomb_target()
 	_splash()
 	_flash_left = float(ui["flash_s"])
 	_flash.color.a = float(ui["flash_alpha"])
-	traveler.flash(_color(scene_cfg["traveler"]["hit_tint"]), float(scene_cfg["traveler"]["hit_flash_s"]))
-	_say(String(ui["hit_text"]) % String(word["en"]), true)
+	body_view.flash(_color(scene_cfg["traveler"]["hit_tint"]), float(scene_cfg["traveler"]["hit_flash_s"]))
+	_apply_miss(word)
+
+
+## What a miss of `entry` costs. A body-part word: 1 heart, then body_state.hit(): every piece it
+## took is hidden, a stump caps the part that was hit, with a blood burst and a pool. A gamble:
+## its miss_hearts and a blood patch on the body, no piece. Then "-1 ♥" floats up; a fatal part
+## or 0 hearts is the fall (_die). Nothing happens once the scene is won, dying or lost.
+func _apply_miss(entry: Dictionary) -> void:
+	if entry.is_empty() or state == "won" or state == "dying" or state == "lost":
+		return
+	var fx: Dictionary = scene_cfg["body"]["fx"]
+	var hearts := 1
+	var fatal := false
+	if draw.is_gamble(entry):
+		hearts = int(entry.get("miss_hearts", 1))
+		var patch: MeshInstance3D = body_view.splatter()
+		HitFx.blood(self, gore, patch.global_position, float(fx["gamble_blood"]))
+	else:
+		var result: Dictionary = body.hit(String(entry["part"]))
+		hits.append(result)
+		fatal = bool(result["dead"])
+		var removed: Array = result["removed"]
+		for r in removed:
+			body_view.remove_part(String(r["part"]), String(r["side"]))
+		if not removed.is_empty():
+			for piece_name in body_view.pieces_for(String(removed[0]["part"]), String(removed[0]["side"])):
+				body_view.add_stump(piece_name)
+				var at: Vector3 = body_view.joint_world(piece_name)
+				HitFx.blood(self, gore, at, float(fx["fatal_blood"] if fatal else fx["part_blood"]))
+				_add_pool(at)
+	GameState.damage_units(GameState.controlled, hearts * GameState.units_per_heart(), String(entry.get("en", "")))
+	_say(String(ui["hit_float_text"]), true)
+	if fatal or GameState.is_downed(GameState.controlled):
+		_die()
+
+
+## A small blood pool on the rock under world position `at`.
+func _add_pool(at: Vector3) -> void:
+	var pool_cfg: Dictionary = scene_cfg["body"]["pool"]
+	var disc := CylinderMesh.new()
+	disc.top_radius = float(pool_cfg["radius_m"])
+	disc.bottom_radius = float(pool_cfg["radius_m"])
+	disc.height = float(pool_cfg["height_m"])
+	var pool := Traveler.gray_mesh(disc, _color(pool_cfg["color"]))
+	pool.name = "BloodPool"
+	add_child(pool)
+	pool.global_position = Vector3(at.x, traveler.position.y + float(pool_cfg["lift_m"]), traveler.position.z + float(pool_cfg["z_offset_m"]))
+	pools.append(pool)
+
+
+## The traveler is lost: the body falls, then "LOST (placeholder)" (D3b: the death cutscenes).
+func _die() -> void:
+	state = "dying"
+	state_left = body_view.fall_seconds() + float(scene_cfg["lost_delay_s"])
+	body_view.fall()
+	_stop_repeat()
+	_refresh()
+
+
+func is_lost() -> bool:
+	return state == "lost"
+
+
+func lost_shown() -> bool:
+	return _lost_label.visible
 
 
 ## True while the bomb is on screen.
@@ -716,6 +812,7 @@ func _refresh() -> void:
 	_tray_row.visible = playing
 	_count_label.text = String(ui["count_text"]) % [count, words_to_win()]
 	_win_label.visible = state == "won"
+	_lost_label.visible = state == "lost"
 	var slot := 0
 	var sizes := syllable_sizes(letters_word())
 	for b in sizes.size():

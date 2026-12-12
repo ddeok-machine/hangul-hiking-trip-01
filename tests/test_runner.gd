@@ -213,6 +213,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_d1_data",
 	"test_disaster_d1_logic",
 	"test_disaster_d2_scene",
+	"test_disaster_d3a_scene",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -273,6 +274,7 @@ const HEADINGS := {
 	"test_seller9giii_data": "The 아저씨's real lines, the 도토리 and the 고구마 (Prompt 9g-iii)",
 	"test_disaster_d1_data": "Disaster engine: data and pure logic (Prompt D1)",
 	"test_disaster_d2_scene": "Disaster scene: tray and the solo word loop (Prompt D2)",
+	"test_disaster_d3a_scene": "Disaster scene: hearts, the mannequin and lost parts (Prompt D3a)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -287,7 +289,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6154
+const MIN_CHECKS := 6212
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -20578,10 +20580,12 @@ func test_disaster_d2_scene() -> void:
 	_bare_hike()
 	var cfg := _disaster_cfg()
 	var scene_cfg: Dictionary = cfg["scene"]
+	# D3a: a miss costs a heart and a fatal part ends the scene; the misses below use words without one.
+	var safe := {"gamble_chance": 0.0, "words": cfg["words"].filter(func(w: Dictionary) -> bool: return not bool(w["fatal"]))}
 	check(InputMap.has_action("tray_back") and _has_key("tray_back", KEY_BACKSPACE) and _has_pad_button("tray_back", JOY_BUTTON_B, 0), "tray_back: Backspace and Circle on player 1's pad")
 	check(Settings.remap.is_remappable("tray_back", "key") and not Settings.remap.is_remappable("tray_back", "pad"), "tray_back's key is remappable; its Circle is not (Circle stays reserved for ui_cancel)")
 	# Loads; the first word starts after the intro.
-	var map: Node3D = await _d2_map({"gamble_chance": 0.0})
+	var map: Node3D = await _d2_map(safe)
 	var s := " (seed %d)" % map.seed_used
 	var intro := float(scene_cfg["intro_s"])
 	check(map.state == "intro" and not map.bomb_flying() and map.bomb_launches == 0 and map.tile_buttons().is_empty(), "the scene loads into the intro: no word, no bomb" + s)
@@ -20608,7 +20612,7 @@ func test_disaster_d2_scene() -> void:
 	var sides_before: int = map.body.sides_left(part).size()
 	map.step(0.04)
 	check(map.last_result == "timeout" and map.count == 0 and map._count_label.text == "0 / 7", "the time running out is a miss that does not count" + s)
-	check(map.bomb.position.distance_to(target) < 0.01 and map.last_float == "HIT: " + String(first["en"]), "the bomb lands on the traveler as the time runs out: HIT: <en>" + s)
+	check(map.bomb.position.distance_to(target) < 0.01 and map.last_float == String(scene_cfg["ui"]["hit_float_text"]), "the bomb lands on the traveler as the time runs out: -1 ♥" + s)
 	check(map.hits.size() == 1 and map.body.sides_left(part).size() == sides_before - 1, "the timeout called body_state.hit(): %s lost a side" % first["ko"] + s)
 	check(map._flash.color.a > 0.0, "a red flash" + s)
 	# The tray rebuilds each word.
@@ -20645,18 +20649,20 @@ func test_disaster_d2_scene() -> void:
 	_d2_spell(map, "mouse")
 	check(map.draw.is_gamble(gamble) and map.last_result == "correct" and map.count == 2 and map.last_float == "+2", "a gamble (%s) spelled with the mouse counts +2" % gamble.get("en", "") + s)
 	map.free()
-	# A wrong finished word: a miss, no count, body_state.hit().
-	map = await _d2_map({"gamble_chance": 0.0})
+	# A wrong finished word: a miss, no count, body_state.hit(). (No fatal part: D3a ends the scene on one.)
+	map = await _d2_map(safe)
 	s = " (seed %d)" % map.seed_used
 	_d2_next_word(map)
 	var wrong: Dictionary = map.word
 	var wrong_part := String(wrong["part"])
 	var wrong_before: int = map.body.sides_left(wrong_part).size()
 	_d2_spell_wrong(map)
-	check(map.last_result == "wrong" and map.count == 0 and map.hits.size() == 1 and map.body.sides_left(wrong_part).size() == wrong_before - 1, "a wrong finished word is a miss: no count, %s loses a side" % wrong["ko"] + s)
+	check(map.last_result == "wrong" and map.count == 0 and map.hits.is_empty(), "a wrong finished word is a miss: no count; the bomb has not landed yet" + s)
 	map.step(float(scene_cfg["bomb"]["miss_drop_s"]) + 0.01)
-	check(map.last_float == "HIT: " + String(wrong["en"]) and map._flash.color.a > 0.0, "the bomb drops on the traveler: HIT and the red flash" + s)
+	check(map.hits.size() == 1 and map.body.sides_left(wrong_part).size() == wrong_before - 1, "the bomb drops on the traveler: %s loses a side" % wrong["ko"] + s)
+	check(map.last_float == String(scene_cfg["ui"]["hit_float_text"]) and map._flash.color.a > 0.0, "the bomb drops on the traveler: -1 ♥ and the red flash" + s)
 	map.step(1.5)
+	GameState.heart_units[GameState.controlled] = 400  # D3a: a miss costs a heart; 30 misses must not end the scene
 	var drawn_ok := true
 	for i in 30:  # the lost part may still have a side; a single part is never drawn again
 		_d2_next_word(map)
@@ -20664,8 +20670,9 @@ func test_disaster_d2_scene() -> void:
 		map.place_tile(map.used.find(false))  # leave the rest to time out
 		map.step(map.time_left + 0.01)
 		map.step(1.5)
-	check(drawn_ok, "after misses, only parts still there are drawn" + s)
+	check(drawn_ok and not map.is_lost(), "after misses, only parts still there are drawn" + s)
 	map.free()
+	_bare_hike()
 	# Take back: keys (Backspace, Circle) and mouse.
 	map = await _d2_map({"gamble_chance": 0.0})
 	s = " (seed %d)" % map.seed_used
@@ -20750,3 +20757,297 @@ func test_disaster_d2_scene() -> void:
 	GameState.difficulty = "soso"
 	_d2_reset()
 	_section_done("test_disaster_d2_scene")
+
+
+# --- Disaster D3a: hearts and the visible loss of parts ---------------------------------------
+
+## A fresh hike and a disaster scene (a seed is in the labels). `units` sets the traveler's
+## half-units before the scene starts (-1 = full hearts).
+func _d3_map(override := {}, units := -1) -> Node3D:
+	_bare_hike()
+	if units >= 0:
+		GameState.heart_units[GameState.controlled] = units
+	return await _d2_map(override)
+
+
+func _d3_entry(part: String) -> Dictionary:
+	for w in _disaster_cfg()["words"]:
+		if w["part"] == part:
+			return w
+	return {}
+
+
+func _d3_gamble(ko: String) -> Dictionary:
+	for g in _disaster_cfg()["gambles"]:
+		if g["ko"] == ko:
+			return g
+	return {}
+
+
+## `entry` is missed and its bomb has landed: what the landing does (_apply_miss), whatever word is up.
+func _d3_miss(map: Node3D, entry: Dictionary) -> void:
+	map._apply_miss(entry)
+
+
+## The word up now times out: the bomb lands in the last, small step (the body's own motion is
+## by the step, so a big one would run the whole fall).
+func _d3_timeout(map: Node3D) -> void:
+	map.step(maxf(map.time_left - 0.01, 0.0))
+	map.step(0.02)
+
+
+func _d3_units() -> int:
+	return int(GameState.heart_units[GameState.controlled])
+
+
+func _d3_blood(map: Node3D) -> Array[CPUParticles3D]:
+	var found: Array[CPUParticles3D] = []
+	for child in map.get_children():
+		if child is CPUParticles3D:
+			found.append(child)
+	return found
+
+
+## Steps the scene until it shows LOST (or `seconds` pass).
+func _d3_to_lost(map: Node3D, seconds := 5.0) -> void:
+	var left := seconds
+	while left > 0.0 and not map.is_lost():
+		map.step(0.05)
+		left -= 0.05
+
+
+func test_disaster_d3a_scene() -> void:
+	var cfg := _disaster_cfg()
+	var scene_cfg: Dictionary = cfg["scene"]
+	var body_cfg: Dictionary = scene_cfg["body"]
+	var ui: Dictionary = scene_cfg["ui"]
+	var heart := GameState.units_per_heart()
+	# Data: every word's part has pieces, every piece belongs to one part or is fixed, no strays.
+	var mapped := {}
+	var data_ok := true
+	for w in cfg["words"]:
+		var entry: Variant = body_cfg["part_pieces"].get(w["part"])
+		var names: Array = []
+		if entry is Array:
+			names = entry
+			data_ok = data_ok and not bool(w["paired"])
+		elif entry is Dictionary:
+			names = entry.get("left", []) + entry.get("right", [])
+			data_ok = data_ok and bool(w["paired"]) and entry.get("left", []).size() == entry.get("right", []).size()
+		data_ok = data_ok and not names.is_empty()
+		for n in names:
+			data_ok = data_ok and body_cfg["pieces"].has(n) and not mapped.has(n) and body_cfg["pieces"][n].has("stump")
+			mapped[n] = true
+	for n in body_cfg["pieces"]:
+		data_ok = data_ok and (mapped.has(n) != bool(body_cfg["pieces"][n].get("fixed", false)))
+	check(data_ok and mapped.size() == 25, "the body data: every word's part maps to its own pieces (25 can vanish), the rest are fixed")
+	for n in ["head", "forehead", "ear_l", "ear_r", "eye_l", "eye_r", "nose", "cheek", "mouth", "teeth", "tongue", "jaw", "neck", "belly", "waist", "shoulder_l", "shoulder_r", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r", "foot_l", "foot_r"]:
+		data_ok = data_ok and body_cfg["pieces"].has(n)
+	check(data_ok and String(ui["hit_float_text"]) == "-1 ♥" and String(ui["lost_text"]) == "LOST (placeholder)", "the pieces named in the brief exist; the floating and LOST texts are data")
+	# The scene: a mannequin of pieces, the hearts HUD.
+	var map: Node3D = await _d3_map({"gamble_chance": 0.0})
+	var s := " (seed %d)" % map.seed_used
+	var view = map.body_view
+	check(view.hidden_pieces().is_empty() and view.root.get_child_count() == body_cfg["pieces"].size() and view.stumps.is_empty() and not map.traveler.get_node("Pivot").visible, "the traveler is a whole mannequin of %d separate pieces; the capsule is hidden" % body_cfg["pieces"].size() + s)
+	check(map.hearts_hud != null and map.hearts_hud.drawn_states(GameState.controlled) == [2, 2, 2, 2, 2], "the hearts HUD shows five full hearts" + s)
+	# A body-part miss: exactly 1 heart, the piece gone, a stump, blood, a pool, "-1 ♥".
+	var blood_before := _d3_blood(map).size()
+	_d3_miss(map, _d3_entry("nose"))
+	check(_d3_units() == 10 - heart and map.hearts_hud.drawn_states(GameState.controlled) == [2, 2, 2, 2, 0], "a body-part miss costs exactly 1 heart (the HUD follows)" + s)
+	check(view.hidden_pieces() == ["nose"] and not view.piece_visible("nose") and view.piece_visible("mouth"), "and hides that piece only" + s)
+	check(view.stumps.size() == 1 and view.stumps[0].visible and view.stumps[0].name == "Stump_nose", "a stump cap shows where it joined" + s)
+	check(_d3_blood(map).size() == blood_before + 1 and map.pools.size() == 1 and map.last_float == "-1 ♥" and map.hits.size() == 1, "a blood burst, a blood pool and -1 ♥" + s)
+	var pool: MeshInstance3D = map.pools[0]
+	check(absf(pool.position.y - float(body_cfg["pool"]["lift_m"])) < 0.001 and not map.is_lost() and map.state != "dying", "the pool lies on the rock; the scene goes on" + s)
+	map.free()
+	# Paired: first one side, then the other, then never again.
+	map = await _d3_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	view = map.body_view
+	_d3_miss(map, _d3_entry("ear"))
+	var first_hidden: Array = view.hidden_pieces()
+	check(first_hidden.size() == 1 and first_hidden[0] in ["ear_l", "ear_r"] and map.body.sides_left("ear").size() == 1, "an ear miss hides one ear" + s)
+	_d3_miss(map, _d3_entry("ear"))
+	check(view.hidden_pieces() == ["ear_l", "ear_r"] and not map.body.is_available("ear") and view.stumps.size() == 2 and _d3_units() == 10 - 2 * heart, "the second ear miss hides the other ear; two hearts gone, two stumps" + s)
+	_d3_miss(map, _d3_entry("ear"))
+	check(view.hidden_pieces() == ["ear_l", "ear_r"] and view.stumps.size() == 2 and _d3_units() == 10 - 3 * heart, "a third ear miss (forced) takes nothing more" + s)
+	map.free()
+	map = await _d3_map({"gamble_chance": 0.0})
+	view = map.body_view
+	_d3_miss(map, _d3_entry("ear"))
+	_d3_miss(map, _d3_entry("ear"))
+	var never := true
+	for i in 80:
+		var w: Dictionary = map.draw.next_word(map.body)
+		never = never and (map.draw.is_gamble(w) or String(w["part"]) != "ear")
+	check(never, "once both ears are gone, 80 draws never come up with ear" + s)
+	map.free()
+	# Nested: arm takes the same-side hand, leg the foot, jaw the teeth and tongue.
+	map = await _d3_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	view = map.body_view
+	_d3_miss(map, _d3_entry("arm"))
+	var arm_hidden: Array = view.hidden_pieces()
+	var arm_side := "l" if arm_hidden.has("arm_l") else "r"
+	check(arm_hidden == ["arm_" + arm_side, "hand_" + arm_side] and view.piece_visible("hand_" + ("r" if arm_side == "l" else "l")), "an arm miss hides the forearm and the same side's hand, not the other" + s)
+	check(view.stumps.size() == 1 and view.stumps[0].name == "Stump_arm_" + arm_side, "one stump, at the elbow" + s)
+	map.free()
+	map = await _d3_map({"gamble_chance": 0.0})
+	view = map.body_view
+	_d3_miss(map, _d3_entry("leg"))
+	var leg_hidden: Array = view.hidden_pieces()
+	var leg_side := "l" if leg_hidden.has("leg_l") else "r"
+	check(leg_hidden == ["foot_" + leg_side, "leg_" + leg_side], "a leg miss hides the leg and the same side's foot" + s)
+	var top := 0.0
+	for i in 40:
+		view.advance(0.02)
+		top = maxf(top, view.root.position.y)
+	check(view.is_hopping() and top > float(body_cfg["hop"]["height_m"]) * 0.8, "a lost leg makes the body hop (%.3f m)" % top + s)
+	map.free()
+	map = await _d3_map({"gamble_chance": 0.0})
+	view = map.body_view
+	top = 0.0
+	for i in 40:
+		view.advance(0.02)
+		top = maxf(top, view.root.position.y)
+	check(not view.is_hopping() and top <= float(body_cfg["idle"]["bob_m"]) + 0.0001, "a whole body only breathes (%.4f m)" % top + s)
+	_d3_miss(map, _d3_entry("jaw"))
+	check(view.hidden_pieces() == ["jaw", "teeth", "tongue"] and view.stumps.size() == 1 and view.stumps[0].name == "Stump_jaw", "a jaw miss hides the jaw, the teeth and the tongue (one stump)" + s)
+	map.free()
+	map = await _d3_map({"gamble_chance": 0.0})
+	view = map.body_view
+	_d3_miss(map, _d3_entry("tooth"))
+	_d3_miss(map, _d3_entry("tongue"))
+	check(view.hidden_pieces() == ["teeth", "tongue"] and view.piece_visible("jaw") and view.piece_visible("mouth"), "teeth and tongue can also go alone, inside the mouth" + s)
+	map.free()
+	# A lost waist leans the body toward the lost side.
+	map = await _d3_map({"gamble_chance": 0.0})
+	view = map.body_view
+	view.advance(1.0)
+	check(view.lean_degrees() < 0.01, "a whole body stands straight" + s)
+	_d3_miss(map, _d3_entry("waist"))
+	view.advance(1.0)
+	var lean_side := String(body_cfg["lean"]["default_side"])
+	var top_x: float = (view.root.transform * Vector3(0.0, 1.0, 0.0)).x
+	check(absf(view.lean_degrees() - float(body_cfg["lean"]["deg"])) < 0.01 and signf(top_x) == float(body_cfg["side_x"][lean_side]), "a lost waist leans the body %.0f° toward the %s (the waist has no side of its own)" % [body_cfg["lean"]["deg"], lean_side] + s)
+	map.free()
+	# A gamble miss: 1 heart, a blood patch, no piece.
+	map = await _d3_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	view = map.body_view
+	blood_before = _d3_blood(map).size()
+	_d3_miss(map, _d3_gamble("불"))
+	check(_d3_units() == 10 - heart and map.hearts_hud.drawn_states(GameState.controlled) == [2, 2, 2, 2, 0], "a gamble miss costs 1 heart" + s)
+	check(view.hidden_pieces().is_empty() and view.stumps.is_empty() and map.pools.is_empty() and map.hits.is_empty() and map.body.parts().all(func(p): return map.body.is_available(p)), "and no piece goes (no stump, no pool, no body_state hit)" + s)
+	check(view.splats.size() == 1 and _d3_blood(map).size() == blood_before + 1 and map.last_float == "-1 ♥", "a blood splatter on the body, a burst and -1 ♥" + s)
+	map.free()
+	# Correct words cost nothing.
+	map = await _d3_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	view = map.body_view
+	for i in 3:
+		_d2_next_word(map)
+		_d2_spell(map)
+		map.step(2.0)
+	check(map.count == 3 and _d3_units() == 10 and view.hidden_pieces().is_empty() and view.stumps.is_empty() and map.pools.is_empty() and view.splats.is_empty(), "three correct words cost nothing: hearts, pieces and the floor are untouched" + s)
+	map.free()
+	# The real flow: a timeout and a wrong word each cost one heart when the bomb lands.
+	map = await _d3_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	view = map.body_view
+	_d2_next_word(map)
+	map.step(map.time_left + 0.01)
+	check(_d3_units() == 10 - heart and not view.hidden_pieces().is_empty() and map.last_float == "-1 ♥", "a word timing out: the bomb lands, 1 heart, a piece gone" + s)
+	var gone: int = view.hidden_pieces().size()
+	if not map.is_lost():
+		_d2_next_word(map)
+		_d2_spell_wrong(map)
+		check(_d3_units() == 10 - heart and view.hidden_pieces().size() == gone, "a wrong word: nothing yet while the bomb drops" + s)
+		map.step(float(scene_cfg["bomb"]["miss_drop_s"]) + 0.01)
+		check(_d3_units() == 10 - 2 * heart or map.is_lost(), "the bomb has dropped: the second heart" + s)
+	map.free()
+	# Fatal parts: the piece goes, a big burst, the body falls, LOST, no more bombs.
+	for part in ["head", "neck", "belly"]:
+		map = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry(part)]})
+		s = " (%s, seed %d)" % [part, map.seed_used]
+		view = map.body_view
+		_d2_next_word(map)
+		var launches: int = map.bomb_launches
+		_d3_timeout(map)  # the word times out: its bomb lands
+		check(view.hidden_pieces() == [part] and view.stumps.size() == 1 and _d3_units() == 10 - heart, "a fatal miss hides its piece, a stump, 1 heart" + s)
+		var big := 0
+		for p in _d3_blood(map):
+			big = maxi(big, p.amount)
+		check(big == roundi(40.0 * float(body_cfg["fx"]["fatal_blood"])), "a big blood burst (%d drops)" % big + s)
+		check(map.state == "dying" and view.is_falling() and not map.lost_shown() and not map._tray_row.visible, "the body falls first; no LOST yet, the word is gone" + s)
+		var lost_seen := [false]
+		map.lost.connect(func() -> void: lost_seen[0] = true)
+		_d3_to_lost(map)
+		check(map.is_lost() and map.lost_shown() and lost_seen[0] and map._lost_label.text == "LOST (placeholder)" and view.is_fallen(), "then LOST (placeholder) shows" + s)
+		check(absf(absf(view.root.rotation.z) - PI / 2.0) < 0.01 and view.root.position.y > 0.0, "the body lies on its side" + s)
+		for i in 60:
+			map.step(0.2)
+		check(map.bomb_launches == launches and not map.bomb_flying() and map.state == "lost" and not map._tray_row.visible, "no more bombs after LOST (%d launched)" % map.bomb_launches + s)
+		map.free()
+	# 0 hearts with an ordinary miss.
+	map = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry("ear")]}, heart)
+	s = " (seed %d)" % map.seed_used
+	view = map.body_view
+	_d2_next_word(map)
+	var launches0: int = map.bomb_launches
+	_d3_timeout(map)
+	check(_d3_units() == 0 and view.hidden_pieces().size() == 1 and map.state == "dying" and view.is_falling(), "the last heart gone with an ordinary miss: the ear goes and the body falls" + s)
+	_d3_to_lost(map)
+	for i in 60:
+		map.step(0.2)
+	check(map.is_lost() and map.lost_shown() and map.bomb_launches == launches0 and not map.bomb_flying(), "0 hearts: LOST and no more bombs" + s)
+	map.free()
+	map = await _d3_map({"gamble_chance": 1.0}, heart)
+	s = " (seed %d)" % map.seed_used
+	_d3_miss(map, _d3_gamble("돌"))
+	_d3_to_lost(map)
+	check(map.is_lost() and map.body_view.hidden_pieces().is_empty(), "a gamble taking the last heart: LOST, still no piece gone" + s)
+	map.free()
+	# The game goes on while hearts remain; lost parts are never drawn (80 misses through the scene).
+	var safe: Array = cfg["words"].filter(func(w: Dictionary) -> bool: return not bool(w["fatal"]))
+	map = await _d3_map({"gamble_chance": 0.25, "words": safe}, 600)
+	s = " (seed %d)" % map.seed_used
+	view = map.body_view
+	var drawn_ok := true
+	var played := 0
+	for i in 80:
+		_d2_next_word(map)
+		if map.state != "word":
+			break
+		var w: Dictionary = map.word
+		drawn_ok = drawn_ok and (map.draw.is_gamble(w) or (map.body.is_available(String(w["part"])) and view.part_visible(String(w["part"]))))
+		map.step(map.time_left + 0.01)
+		played += 1
+		map.step(float(scene_cfg["gap_s"]) + 0.05)
+	check(played == 80 and drawn_ok and not map.is_lost(), "80 misses in a row: every drawn part was still there, and the scene went on (%d played)" % played + s)
+	check(_d3_units() == 600 - 80 * heart and map.hearts_hud.drawn_states(GameState.controlled) == [2, 2, 2, 2, 2], "every miss cost exactly 1 heart (%d units left)" % _d3_units() + s)
+	map.free()
+	# Restart: the hearts the scene began with and a whole body.
+	map = await _d3_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	var before: Dictionary = GameState.heart_units.duplicate()
+	_d3_miss(map, _d3_entry("ear"))
+	_d3_miss(map, _d3_entry("arm"))
+	_d3_miss(map, _d3_gamble("용암"))
+	_d3_miss(map, _d3_entry("head"))
+	_d3_to_lost(map)
+	check(map.is_lost() and _d3_units() == 10 - 4 * heart and map.body_view.hidden_pieces().size() >= 4, "(setup) lost with two parts, a hand and the head gone, 4 hearts down" + s)
+	var restarted := [false]
+	map.restarted.connect(func() -> void: restarted[0] = true)
+	check(map.open_pause_menu() and get_tree().paused, "the pause menu opens even when LOST" + s)
+	map._on_pause_chosen("restart")
+	check(restarted[0] and map.restarting and not get_tree().paused, "Restart: GameState.restart_scene() and a scene reload (restarted fires)" + s)
+	check(GameState.heart_units == before and GameState.hearts_for_display(GameState.controlled) == 5.0, "the hearts are what this scene began with (the scene-start snapshot)" + s)
+	map.free()
+	map = await _d2_map({"gamble_chance": 0.0})
+	check(map.body_view.hidden_pieces().is_empty() and map.body_view.stumps.is_empty() and map.pools.is_empty() and map.state == "intro" and map.body.parts().all(func(p): return map.body.is_available(p)), "the reloaded scene has a whole body: every piece, no stump, no pool" + s)
+	check(map.hearts_hud.drawn_states(GameState.controlled) == [2, 2, 2, 2, 2] and GameState.heart_units == before, "and five full hearts on the HUD" + s)
+	map.free()
+	_d2_reset()
+	_bare_hike()
+	_section_done("test_disaster_d3a_scene")
