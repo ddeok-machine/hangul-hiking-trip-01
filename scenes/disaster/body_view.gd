@@ -7,6 +7,10 @@ extends Node3D
 ## piece joined; splatter() adds a blood patch on the torso. A lost waist leans the body, a lost
 ## leg makes it hop, fall() tips it over. advance() runs all the motion by hand (the scene's
 ## step()), so nothing here depends on the frame rate or on tweens.
+##
+## D3b: slump() tips a downed (alive) body forward; fall() is the tip-over after a death cutscene.
+## set_overlay() tints pieces toward a colour (the charred head) and composes with flash();
+## group_nodes() lists the nodes a cutscene moves together; add_cap() puts a red cap on a cut.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 
@@ -25,6 +29,8 @@ var _hopping := false
 var _t := 0.0
 var _fall_t := -1.0  ## < 0: upright; else seconds since fall()
 var _fall_sign := 1.0
+var _slump_t := -1.0  ## < 0: not slumped; else seconds since slump()
+var _overlay := {}  ## piece name -> [Color, amount 0..1]
 var _flash_left := 0.0
 var _flash_total := 0.001
 var _flash_tint := Color.WHITE
@@ -173,6 +179,44 @@ func splatter() -> MeshInstance3D:
 	return patch
 
 
+## The nodes of the pieces in `names` that are still shown, plus the stumps standing for those
+## pieces, plus (when `splats_from_y` is finite) the blood patches at or above that height.
+func group_nodes(names: Array, splats_from_y := INF) -> Array[Node3D]:
+	var nodes: Array[Node3D] = []
+	for piece_name in names:
+		if _pieces.has(piece_name) and _pieces[piece_name].visible:
+			nodes.append(_pieces[piece_name])
+	for stump in stumps:
+		if names.has(stump.name.substr("Stump_".length())):
+			nodes.append(stump)
+	for patch in splats:
+		if patch.position.y >= splats_from_y:
+			nodes.append(patch)
+	return nodes
+
+
+## A dark red cap (like a stump) at `at` (this node's space), `radius` big; named "Cap_<label>".
+func add_cap(label: String, at: Vector3, radius: float) -> MeshInstance3D:
+	var sphere := SphereMesh.new()
+	sphere.radius = radius
+	sphere.height = 2.0 * radius
+	var cap := Traveler.gray_mesh(sphere, _color(cfg["stump_color"]))
+	cap.name = "Cap_" + label
+	cap.position = at
+	root.add_child(cap)
+	stumps.append(cap)
+	return cap
+
+
+## Tints the pieces in `names` toward `color` by `amount` (0 = their own colour, 1 = `color`);
+## it stays under a later flash().
+func set_overlay(names: Array, color: Color, amount: float) -> void:
+	for piece_name in names:
+		if _pieces.has(piece_name):
+			_overlay[piece_name] = [color, clampf(amount, 0.0, 1.0)]
+	_paint()
+
+
 # ---- Motion ----
 
 ## Tints every piece `tint`, fading back to its own colour over `seconds`.
@@ -180,7 +224,7 @@ func flash(tint: Color, seconds: float) -> void:
 	_flash_tint = tint
 	_flash_total = maxf(seconds, 0.001)
 	_flash_left = _flash_total
-	_apply_flash()
+	_paint()
 
 
 ## The body tips over (toward the data's fall side) over fall.seconds. Once.
@@ -193,6 +237,24 @@ func fall() -> void:
 
 func fall_seconds() -> float:
 	return float(cfg["fall"]["seconds"])
+
+
+## The downed body tips forward over slump.seconds and stays alive, lying down. Once.
+func slump() -> void:
+	if _slump_t < 0.0:
+		_slump_t = 0.0
+
+
+func slump_seconds() -> float:
+	return float(cfg["slump"]["seconds"])
+
+
+func is_slumping() -> bool:
+	return _slump_t >= 0.0 and _slump_t < slump_seconds()
+
+
+func is_slumped() -> bool:
+	return _slump_t >= slump_seconds()
 
 
 func is_falling() -> bool:
@@ -226,18 +288,27 @@ func advance(delta: float) -> void:
 		idle_y = absf(sin(_t * float(cfg["hop"]["hz"]) * PI)) * float(cfg["hop"]["height_m"])
 	else:
 		idle_y = (0.5 + 0.5 * sin(_t * float(cfg["idle"]["hz"]) * TAU)) * float(cfg["idle"]["bob_m"])
+	var slump_u := 0.0
+	if _slump_t >= 0.0:
+		_slump_t = minf(_slump_t + delta, slump_seconds())
+		slump_u = smoothstep(0.0, 1.0, _slump_t / maxf(slump_seconds(), 0.001))
 	root.rotation.z = lerpf(deg_to_rad(_lean), _fall_sign * deg_to_rad(float(cfg["fall"]["deg"])), fall_u)
-	root.position.y = lerpf(idle_y, float(cfg["fall"]["lift_m"]), fall_u)
+	root.rotation.x = -deg_to_rad(float(cfg["slump"]["deg"])) * slump_u  # forward is -z, the front
+	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u)
 	if _flash_left > 0.0:
 		_flash_left = maxf(_flash_left - delta, 0.0)
-		_apply_flash()
+		_paint()
 
 
-func _apply_flash() -> void:
+## Every piece's colour: its own, the flash tint fading back to it, then any overlay on top.
+func _paint() -> void:
 	var back := 1.0 - _flash_left / _flash_total
 	for piece_name in _pieces:
 		var material: StandardMaterial3D = _pieces[piece_name].material_override
-		material.albedo_color = _flash_tint.lerp(_base_colors[piece_name], back)
+		var shown: Color = _flash_tint.lerp(_base_colors[piece_name], back)
+		if _overlay.has(piece_name):
+			shown = shown.lerp(_overlay[piece_name][0], _overlay[piece_name][1])
+		material.albedo_color = shown
 
 
 static func _color(c: Array) -> Color:

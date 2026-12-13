@@ -214,6 +214,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_d1_logic",
 	"test_disaster_d2_scene",
 	"test_disaster_d3a_scene",
+	"test_disaster_d3b_scene",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -275,6 +276,7 @@ const HEADINGS := {
 	"test_disaster_d1_data": "Disaster engine: data and pure logic (Prompt D1)",
 	"test_disaster_d2_scene": "Disaster scene: tray and the solo word loop (Prompt D2)",
 	"test_disaster_d3a_scene": "Disaster scene: hearts, the mannequin and lost parts (Prompt D3a)",
+	"test_disaster_d3b_scene": "Disaster scene: death cutscenes, downed and dead, the white deer (Prompt D3b)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -289,7 +291,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6212
+const MIN_CHECKS := 6298
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -20670,7 +20672,7 @@ func test_disaster_d2_scene() -> void:
 		map.place_tile(map.used.find(false))  # leave the rest to time out
 		map.step(map.time_left + 0.01)
 		map.step(1.5)
-	check(drawn_ok and not map.is_lost(), "after misses, only parts still there are drawn" + s)
+	check(drawn_ok and not map.is_ending(), "after misses, only parts still there are drawn" + s)
 	map.free()
 	_bare_hike()
 	# Take back: keys (Backspace, Circle) and mouse.
@@ -20808,10 +20810,10 @@ func _d3_blood(map: Node3D) -> Array[CPUParticles3D]:
 	return found
 
 
-## Steps the scene until it shows LOST (or `seconds` pass).
-func _d3_to_lost(map: Node3D, seconds := 5.0) -> void:
+## Steps the scene until the restart has been asked for (or `seconds` pass).
+func _d3_to_restart(map: Node3D, seconds := 40.0) -> void:
 	var left := seconds
-	while left > 0.0 and not map.is_lost():
+	while left > 0.0 and not map.restarting:
 		map.step(0.05)
 		left -= 0.05
 
@@ -20843,7 +20845,7 @@ func test_disaster_d3a_scene() -> void:
 	check(data_ok and mapped.size() == 25, "the body data: every word's part maps to its own pieces (25 can vanish), the rest are fixed")
 	for n in ["head", "forehead", "ear_l", "ear_r", "eye_l", "eye_r", "nose", "cheek", "mouth", "teeth", "tongue", "jaw", "neck", "belly", "waist", "shoulder_l", "shoulder_r", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r", "foot_l", "foot_r"]:
 		data_ok = data_ok and body_cfg["pieces"].has(n)
-	check(data_ok and String(ui["hit_float_text"]) == "-1 ♥" and String(ui["lost_text"]) == "LOST (placeholder)", "the pieces named in the brief exist; the floating and LOST texts are data")
+	check(data_ok and String(ui["hit_float_text"]) == "-1 ♥" and not ui.has("lost_text"), "the pieces named in the brief exist; the floating text is data and no LOST text is left")
 	# The scene: a mannequin of pieces, the hearts HUD.
 	var map: Node3D = await _d3_map({"gamble_chance": 0.0})
 	var s := " (seed %d)" % map.seed_used
@@ -20858,7 +20860,7 @@ func test_disaster_d3a_scene() -> void:
 	check(view.stumps.size() == 1 and view.stumps[0].visible and view.stumps[0].name == "Stump_nose", "a stump cap shows where it joined" + s)
 	check(_d3_blood(map).size() == blood_before + 1 and map.pools.size() == 1 and map.last_float == "-1 ♥" and map.hits.size() == 1, "a blood burst, a blood pool and -1 ♥" + s)
 	var pool: MeshInstance3D = map.pools[0]
-	check(absf(pool.position.y - float(body_cfg["pool"]["lift_m"])) < 0.001 and not map.is_lost() and map.state != "dying", "the pool lies on the rock; the scene goes on" + s)
+	check(absf(pool.position.y - float(body_cfg["pool"]["lift_m"])) < 0.001 and not map.is_ending(), "the pool lies on the rock; the scene goes on" + s)
 	map.free()
 	# Paired: first one side, then the other, then never again.
 	map = await _d3_map({"gamble_chance": 0.0})
@@ -20959,35 +20961,24 @@ func test_disaster_d3a_scene() -> void:
 	map.step(map.time_left + 0.01)
 	check(_d3_units() == 10 - heart and not view.hidden_pieces().is_empty() and map.last_float == "-1 ♥", "a word timing out: the bomb lands, 1 heart, a piece gone" + s)
 	var gone: int = view.hidden_pieces().size()
-	if not map.is_lost():
+	if not map.is_ending():
 		_d2_next_word(map)
 		_d2_spell_wrong(map)
 		check(_d3_units() == 10 - heart and view.hidden_pieces().size() == gone, "a wrong word: nothing yet while the bomb drops" + s)
 		map.step(float(scene_cfg["bomb"]["miss_drop_s"]) + 0.01)
-		check(_d3_units() == 10 - 2 * heart or map.is_lost(), "the bomb has dropped: the second heart" + s)
+		check(_d3_units() == 10 - 2 * heart or map.is_ending(), "the bomb has dropped: the second heart" + s)
 	map.free()
-	# Fatal parts: the piece goes, a big burst, the body falls, LOST, no more bombs.
+	# Fatal parts: 1 heart, a death cutscene starts (the D3b section tests it), no more bombs.
 	for part in ["head", "neck", "belly"]:
 		map = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry(part)]})
 		s = " (%s, seed %d)" % [part, map.seed_used]
-		view = map.body_view
 		_d2_next_word(map)
 		var launches: int = map.bomb_launches
 		_d3_timeout(map)  # the word times out: its bomb lands
-		check(view.hidden_pieces() == [part] and view.stumps.size() == 1 and _d3_units() == 10 - heart, "a fatal miss hides its piece, a stump, 1 heart" + s)
-		var big := 0
-		for p in _d3_blood(map):
-			big = maxi(big, p.amount)
-		check(big == roundi(40.0 * float(body_cfg["fx"]["fatal_blood"])), "a big blood burst (%d drops)" % big + s)
-		check(map.state == "dying" and view.is_falling() and not map.lost_shown() and not map._tray_row.visible, "the body falls first; no LOST yet, the word is gone" + s)
-		var lost_seen := [false]
-		map.lost.connect(func() -> void: lost_seen[0] = true)
-		_d3_to_lost(map)
-		check(map.is_lost() and map.lost_shown() and lost_seen[0] and map._lost_label.text == "LOST (placeholder)" and view.is_fallen(), "then LOST (placeholder) shows" + s)
-		check(absf(absf(view.root.rotation.z) - PI / 2.0) < 0.01 and view.root.position.y > 0.0, "the body lies on its side" + s)
+		check(_d3_units() == 10 - heart and map.state == "cutscene" and map.is_traveler_dead(GameState.controlled) and not map._tray_row.visible, "a fatal miss costs 1 heart and starts its cutscene; the word is gone" + s)
 		for i in 60:
 			map.step(0.2)
-		check(map.bomb_launches == launches and not map.bomb_flying() and map.state == "lost" and not map._tray_row.visible, "no more bombs after LOST (%d launched)" % map.bomb_launches + s)
+		check(map.bomb_launches == launches and not map.bomb_flying(), "no more bombs after it (%d launched)" % map.bomb_launches + s)
 		map.free()
 	# 0 hearts with an ordinary miss.
 	map = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry("ear")]}, heart)
@@ -20996,17 +20987,15 @@ func test_disaster_d3a_scene() -> void:
 	_d2_next_word(map)
 	var launches0: int = map.bomb_launches
 	_d3_timeout(map)
-	check(_d3_units() == 0 and view.hidden_pieces().size() == 1 and map.state == "dying" and view.is_falling(), "the last heart gone with an ordinary miss: the ear goes and the body falls" + s)
-	_d3_to_lost(map)
+	check(_d3_units() == 0 and view.hidden_pieces().size() == 1 and map.state == "slump" and view.is_slumping(), "the last heart gone with an ordinary miss: the ear goes and the body slumps" + s)
 	for i in 60:
 		map.step(0.2)
-	check(map.is_lost() and map.lost_shown() and map.bomb_launches == launches0 and not map.bomb_flying(), "0 hearts: LOST and no more bombs" + s)
+	check(map.bomb_launches == launches0 and not map.bomb_flying(), "0 hearts: no more bombs" + s)
 	map.free()
 	map = await _d3_map({"gamble_chance": 1.0}, heart)
 	s = " (seed %d)" % map.seed_used
 	_d3_miss(map, _d3_gamble("돌"))
-	_d3_to_lost(map)
-	check(map.is_lost() and map.body_view.hidden_pieces().is_empty(), "a gamble taking the last heart: LOST, still no piece gone" + s)
+	check(map.state == "slump" and map.is_traveler_downed(GameState.controlled) and map.body_view.hidden_pieces().is_empty(), "a gamble taking the last heart: the body slumps, still no piece gone" + s)
 	map.free()
 	# The game goes on while hearts remain; lost parts are never drawn (80 misses through the scene).
 	var safe: Array = cfg["words"].filter(func(w: Dictionary) -> bool: return not bool(w["fatal"]))
@@ -21024,7 +21013,7 @@ func test_disaster_d3a_scene() -> void:
 		map.step(map.time_left + 0.01)
 		played += 1
 		map.step(float(scene_cfg["gap_s"]) + 0.05)
-	check(played == 80 and drawn_ok and not map.is_lost(), "80 misses in a row: every drawn part was still there, and the scene went on (%d played)" % played + s)
+	check(played == 80 and drawn_ok and not map.is_ending(), "80 misses in a row: every drawn part was still there, and the scene went on (%d played)" % played + s)
 	check(_d3_units() == 600 - 80 * heart and map.hearts_hud.drawn_states(GameState.controlled) == [2, 2, 2, 2, 2], "every miss cost exactly 1 heart (%d units left)" % _d3_units() + s)
 	map.free()
 	# Restart: the hearts the scene began with and a whole body.
@@ -21035,19 +21024,372 @@ func test_disaster_d3a_scene() -> void:
 	_d3_miss(map, _d3_entry("arm"))
 	_d3_miss(map, _d3_gamble("용암"))
 	_d3_miss(map, _d3_entry("head"))
-	_d3_to_lost(map)
-	check(map.is_lost() and _d3_units() == 10 - 4 * heart and map.body_view.hidden_pieces().size() >= 4, "(setup) lost with two parts, a hand and the head gone, 4 hearts down" + s)
+	check(map.state == "cutscene" and _d3_units() == 10 - 4 * heart and map.body_view.hidden_pieces().size() == 3, "(setup) a fatal miss after an ear, an arm and a hand gone, 4 hearts down" + s)
 	var restarted := [false]
 	map.restarted.connect(func() -> void: restarted[0] = true)
-	check(map.open_pause_menu() and get_tree().paused, "the pause menu opens even when LOST" + s)
-	map._on_pause_chosen("restart")
-	check(restarted[0] and map.restarting and not get_tree().paused, "Restart: GameState.restart_scene() and a scene reload (restarted fires)" + s)
+	_d3_to_restart(map)
+	check(restarted[0] and map.restarting and not get_tree().paused, "the ending restarts: GameState.restart_scene() and a scene reload (restarted fires)" + s)
 	check(GameState.heart_units == before and GameState.hearts_for_display(GameState.controlled) == 5.0, "the hearts are what this scene began with (the scene-start snapshot)" + s)
 	map.free()
 	map = await _d2_map({"gamble_chance": 0.0})
 	check(map.body_view.hidden_pieces().is_empty() and map.body_view.stumps.is_empty() and map.pools.is_empty() and map.state == "intro" and map.body.parts().all(func(p): return map.body.is_available(p)), "the reloaded scene has a whole body: every piece, no stump, no pool" + s)
 	check(map.hearts_hud.drawn_states(GameState.controlled) == [2, 2, 2, 2, 2] and GameState.heart_units == before, "and five full hearts on the HUD" + s)
 	map.free()
+	# The pause menu's Restart does the same in an ordinary moment.
+	map = await _d3_map({"gamble_chance": 0.0})
+	s = " (seed %d)" % map.seed_used
+	before = GameState.heart_units.duplicate()
+	_d3_miss(map, _d3_entry("ear"))
+	restarted[0] = false
+	map.restarted.connect(func() -> void: restarted[0] = true)
+	check(map.open_pause_menu() and get_tree().paused, "the pause menu opens in an ordinary moment" + s)
+	map._on_pause_chosen("restart")
+	check(restarted[0] and map.restarting and not get_tree().paused and GameState.heart_units == before, "its Restart restores the hearts the scene began with" + s)
+	map.free()
 	_d2_reset()
 	_bare_hike()
 	_section_done("test_disaster_d3a_scene")
+
+
+# --- Disaster D3b: death cutscenes, downed and dead, the white deer ----------------------------
+
+const DisasterCutscene := preload("res://scenes/disaster/cutscene.gd")
+const DisasterDeerScript := preload("res://scenes/foraging/deer.gd")
+const D3B_KINDS := {"head": "char_crack", "neck": "decapitate_roll", "belly": "hole_fold"}
+
+
+## A scene with the fatal word of `part` up and timed out: the fatal bomb has landed. `override` is
+## merged over the disaster block (top-level keys); `units` as in _d3_map.
+func _d3b_fatal(part: String, override := {}, units := -1) -> Node3D:
+	var merged := {"gamble_chance": 0.0, "words": [_d3_entry(part)]}
+	merged.merge(override, true)
+	var map: Node3D = await _d3_map(merged, units)
+	_d2_next_word(map)
+	_d3_timeout(map)
+	return map
+
+
+## Steps by `dt` until `until` is true or `seconds` pass. `probe` (if valid) is called as probe(t)
+## after each step. Returns the first time each cutscene event was seen: {event: cutscene time}.
+func _d3b_play(map: Node3D, dt: float, until: Callable, seconds := 30.0, probe := Callable()) -> Dictionary:
+	var seen := {}
+	var t := 0.0
+	while t < seconds and not until.call():
+		map.step(dt)
+		t += dt
+		if map.cutscene != null:
+			for e in map.cutscene.fired:
+				if not seen.has(e):
+					seen[e] = map.cutscene.time
+		if probe.is_valid():
+			probe.call(t)
+	return seen
+
+
+func _d3b_pause_event() -> InputEventAction:
+	var event := InputEventAction.new()
+	event.action = "pause"
+	event.pressed = true
+	return event
+
+
+func test_disaster_d3b_scene() -> void:
+	var cfg := _disaster_cfg()
+	var scene_cfg: Dictionary = cfg["scene"]
+	var cuts: Dictionary = scene_cfg["cutscenes"]
+	var ending: Dictionary = scene_cfg["ending"]
+	var body_cfg: Dictionary = scene_cfg["body"]
+	var heart := GameState.units_per_heart()
+	# Data: the fatal words name a cutscene kind; the kinds, groups and ending are all in the data.
+	var map_ok := true
+	for w in cfg["words"]:
+		var fatal: bool = w["fatal"]
+		map_ok = map_ok and (fatal == w.has("cutscene")) and (not fatal or cuts["kinds"].has(String(w["cutscene"])))
+	check(map_ok and cfg["words"].filter(func(w): return w["fatal"]).size() == 3, "every fatal word names a cutscene kind that exists; no other word does")
+	check(String(_d3_entry("head")["cutscene"]) == "char_crack" and String(_d3_entry("neck")["cutscene"]) == "decapitate_roll" and String(_d3_entry("belly")["cutscene"]) == "hole_fold", "머리 → char_crack, 목 → decapitate_roll, 배 → hole_fold (from the data)")
+	var grouped := {}
+	var disjoint := true
+	for g in cuts["groups"]:
+		for n in cuts["groups"][g]:
+			disjoint = disjoint and not grouped.has(n)
+			grouped[n] = g
+	var every := true
+	for n in body_cfg["pieces"]:
+		every = every and grouped.has(n)
+	check(disjoint and every and grouped.size() == body_cfg["pieces"].size(), "the head, upper and lower groups cover every piece once (%d)" % grouped.size())
+	check(Content.mountain("hallasan")["foraging"]["monster"]["id"] == String(cfg["monster"]) and String(cfg["monster"]) == "white_deer", "disaster.monster names the foraging white deer")
+	check(body_cfg.has("slump") and ending.has("ash") and ending.has("deer_from") and ending.has("slump_hold_s") and ending.has("cutscene_hold_s"), "the slump and the ending (ash, deer, holds) are data")
+	# Each fatal word: dead, its own cutscene, 1 heart, no cutscene for anything else.
+	for part in D3B_KINDS:
+		var kind: String = D3B_KINDS[part]
+		var map: Node3D = await _d3b_fatal(part)
+		var s := " (%s, seed %d)" % [part, map.seed_used]
+		var id := GameState.controlled
+		check(map.state == "cutscene" and map.cutscene != null and map.cutscene.kind == kind and map.cutscene_kinds == [kind], "a fatal %s plays %s" % [part, kind] + s)
+		check(map.is_traveler_dead(id) and not map.is_traveler_downed(id) and not map.can_revive(id) and map.traveler_state(id) == "dead", "the traveler is dead, not downed, never revivable" + s)
+		check(_d3_units() == 10 - heart and not GameState.is_downed(id), "the fatal miss still cost 1 heart (the hearts stay above 0)" + s)
+		var total: float = map.cutscene.duration
+		check(total >= 3.0 and total <= 4.0, "the cutscene takes %.2f s (3-4 s)" % total + s)
+		# Locked: no input, no bombs, no pause, while it plays.
+		var launches: int = map.bomb_launches
+		var placed_before: int = map.placed.size()
+		var flags := {"locked": true, "paused": false}
+		var probe := func(_t: float) -> void:
+			flags["locked"] = flags["locked"] and not map.place_tile(0) and not map.take_back_last() and map.state in ["cutscene", "deer"]
+			map.press("place")
+			map.press("right")
+			map.click_tile(0)
+			map._unhandled_input(_d3b_pause_event())
+			flags["paused"] = flags["paused"] or get_tree().paused or map.open_pause_menu() or map.pause_menu.is_open
+		var seen := _d3b_play(map, 0.02, func() -> bool: return map.cutscene.is_done, 10.0, probe)
+		check(map.cutscene.is_done and flags["locked"] and map.placed.size() == placed_before, "input is locked all through it" + s)
+		check(not flags["paused"] and not get_tree().paused, "Esc / Options does nothing during it" + s)
+		check(map.bomb_launches == launches and not map.bomb_flying() and not map._tray_row.visible and not map._bar.visible, "no bombs, no tray, no bar" + s)
+		check(absf(map.cutscene.time - total) < 0.03 and seen.has("done"), "it ends at its duration (%.2f s)" % map.cutscene.time + s)
+		var close: Vector3 = map.traveler.position + Vector3(cuts["kinds"][kind]["camera"]["offset"][0], cuts["kinds"][kind]["camera"]["offset"][1], cuts["kinds"][kind]["camera"]["offset"][2])
+		check(map.camera.position.distance_to(close) < 0.05 and map.camera.position.distance_to(close) < map._camera_home.distance_to(close), "the camera has pushed in from home to the kind's close view" + s)
+		map.free()
+	# char_crack in detail.
+	var kcfg: Dictionary = cuts["kinds"]["char_crack"]
+	var map: Node3D = await _d3b_fatal("head")
+	var s := " (head, seed %d)" % map.seed_used
+	var view = map.body_view
+	var head_mat: StandardMaterial3D = view.piece("head").material_override
+	var base_head: Color = head_mat.albedo_color
+	var state := {"upright_in_hold": true, "dark": false, "seams_all": false, "steam_before": false, "steam_after": false, "head_kept": true}
+	var probe_char := func(_t: float) -> void:
+		var c: DisasterCutscene = map.cutscene
+		var t: float = c.time
+		if t > float(kcfg["darken_s"]) + 0.05 and t < float(kcfg["darken_s"]) + 0.1:
+			state["dark"] = head_mat.albedo_color.v < 0.1 and head_mat.albedo_color.v < base_head.v
+		if t < float(kcfg["steam_start_s"]) - 0.05 and c._steam.emitting:
+			state["steam_before"] = true
+		if t > float(kcfg["steam_start_s"]) + 0.05 and c._steam.emitting:
+			state["steam_after"] = true
+		if c.has_fired("cracked") and not c.has_fired("topple"):
+			state["upright_in_hold"] = state["upright_in_hold"] and not view.is_falling() and absf(view.root.rotation.z) < 0.001
+		if c.has_fired("cracked") and not state["seams_all"]:
+			var all_open := true
+			for seam in c.seams:
+				all_open = all_open and seam.visible and seam.basis.x.length() > 0.99
+			state["seams_all"] = all_open
+		state["head_kept"] = state["head_kept"] and view.piece_visible("head")
+	var seen_c := _d3b_play(map, 0.01, func() -> bool: return map.cutscene.is_done, 10.0, probe_char)
+	check(state["dark"], "the head darkens to black" + s)
+	check(map.cutscene.seams.size() == int(kcfg["seam_count"]) and state["seams_all"], "%d seams crack open" % kcfg["seam_count"] + s)
+	var seam_material: StandardMaterial3D = map.cutscene.seams[0].material_override
+	check(seam_material.emission_enabled and seam_material.emission.r > 0.9 and seam_material.emission.b < 0.2 and seam_material.emission_energy_multiplier > 1.0, "the seams glow orange" + s)
+	check(state["steam_after"] and not state["steam_before"], "steam rises from the head only after steam_start_s" + s)
+	check(float(kcfg["hold_s"]) == 0.6 and absf((float(seen_c["topple"]) - float(seen_c["cracked"])) - 0.6) < 0.03, "a 0.6 s hold between the last crack and the topple (%.2f s)" % (float(seen_c["topple"]) - float(seen_c["cracked"])) + s)
+	check(state["upright_in_hold"] and view.is_fallen() and absf(absf(view.root.rotation.z) - PI / 2.0) < 0.01, "the body stands through the hold, then topples" + s)
+	check(state["head_kept"] and view.hidden_pieces().is_empty(), "the head stays on, charred; no piece is taken" + s)
+	map.free()
+	# decapitate_roll in detail.
+	kcfg = cuts["kinds"]["decapitate_roll"]
+	map = await _d3b_fatal("neck")
+	s = " (neck, seed %d)" % map.seed_used
+	view = map.body_view
+	var crater_cfg: Dictionary = scene_cfg["crater"]
+	var crater_at := Vector2(float(crater_cfg["center"][0]), float(crater_cfg["center"][2]))
+	var radius := float(kcfg["head_radius_m"])
+	var track := {"top": 0.0, "bounce_y": [], "stood": true, "pulses_at_gone": 0, "crater_dist": 99.0, "collapsed": false, "face_with_head": true, "head_hid": false}
+	var probe_head := func(_t: float) -> void:
+		var c: DisasterCutscene = map.cutscene
+		if c.head_rig != null:
+			track["top"] = maxf(track["top"], c.head_rig.global_position.y)
+			track["face_with_head"] = track["face_with_head"] and view.piece("head").get_parent() == c.head_rig and view.piece("nose").get_parent() == c.head_rig
+			if c.has_fired("crater") and track["crater_dist"] > 90.0:
+				track["crater_dist"] = Vector2(c.head_rig.global_position.x, c.head_rig.global_position.z).distance_to(crater_at)
+			if c.has_fired("gone"):
+				track["head_hid"] = not c.head_rig.visible
+		if c.has_fired("pop") and not c.has_fired("collapse"):
+			track["stood"] = track["stood"] and not view.is_falling() and absf(view.root.rotation.z) < 0.001
+	var seen_d := _d3b_play(map, 0.01, func() -> bool: return map.cutscene.is_done, 10.0, probe_head)
+	var cut = map.cutscene
+	var order := ["pop", "bounce_1", "bounce_2", "roll", "crater", "gone"]
+	var in_order := true
+	for i in order.size():
+		in_order = in_order and seen_d.has(order[i]) and (i == 0 or float(seen_d[order[i]]) >= float(seen_d[order[i - 1]]))
+	check(in_order, "the head pops off, bounces twice, rolls, reaches the crater and is gone, in that order" + s)
+	check(absf(float(seen_d["pop"]) - float(kcfg["pop_at_s"])) < 0.03 and cut.head_bounces == 2 and not seen_d.has("bounce_3"), "it pops at pop_at_s and rebounds exactly twice" + s)
+	check(float(track["top"]) > 1.5 + 0.2, "it flies off on an arc (%.2f m up)" % track["top"] + s)
+	check(track["crater_dist"] <= float(crater_cfg["radius"]) and track["head_hid"] and not cut.head_rig.visible, "it rolls into the crater (%.2f m from its centre) and is gone" % track["crater_dist"] + s)
+	check(cut.hiss_count == 1 and map.get_children().any(func(n): return n is CPUParticles3D and n.name == "Steam"), "a hiss and a steam puff as it goes in" + s)
+	check(track["face_with_head"], "the face pieces fly with the head" + s)
+	var expected_pulses := int(float(kcfg["fountain_s"]) / float(kcfg["fountain_interval_s"]))
+	check(absi(cut.fountain_pulses - expected_pulses) <= 1 and float(kcfg["fountain_s"]) == 2.0, "the neck fountains blood for about 2 s (%d pulses)" % cut.fountain_pulses + s)
+	check(view.root.get_node_or_null("Cap_neck") != null and view.piece_visible("neck"), "a red cap shows on the neck" + s)
+	check(track["stood"] and absf((float(seen_d["collapse"]) - float(seen_d["pop"])) - float(kcfg["stand_beat_s"])) < 0.03 and view.is_fallen(), "the body stands a beat (%.2f s) after the pop, then collapses" % float(kcfg["stand_beat_s"]) + s)
+	map.free()
+	# hole_fold in detail.
+	kcfg = cuts["kinds"]["hole_fold"]
+	map = await _d3b_fatal("belly")
+	s = " (belly, seed %d)" % map.seed_used
+	view = map.body_view
+	var hole := {"belly_gone": false, "glow_shown": false, "glow_gone": false, "tilt": 0.0, "fold": 0.0, "scale": 1.0, "chest_y": 0.0, "chest_z": 0.0}
+	var probe_hole := func(_t: float) -> void:
+		var c: DisasterCutscene = map.cutscene
+		if c.upper_rig == null:
+			return
+		hole["belly_gone"] = not view.piece_visible("belly")
+		var glow: Node3D = view.root.get_node_or_null("HoleGlow")
+		hole["glow_shown"] = hole["glow_shown"] or (glow != null and glow.visible)
+		hole["glow_gone"] = glow != null and not glow.visible
+		hole["tilt"] = c.head_tilt_rig.rotation.x
+		hole["fold"] = c.upper_rig.rotation.x
+		hole["scale"] = c.lower_rig.scale.y
+		hole["chest_y"] = view.piece("chest").global_position.y
+		hole["chest_z"] = view.piece("chest").global_position.z
+	var seen_h := _d3b_play(map, 0.01, func() -> bool: return map.cutscene.is_done, 10.0, probe_hole)
+	check(hole["belly_gone"] and hole["glow_shown"] and absf(float(seen_h["hole"]) - float(kcfg["hole_at_s"])) < 0.03, "the belly goes at hole_at_s and the crater glows through the gap" + s)
+	check(absf(float(hole["tilt"]) + deg_to_rad(float(kcfg["head_tilt_deg"]))) < 0.01, "the head tilts down to look at it (%.0f°)" % kcfg["head_tilt_deg"] + s)
+	check(absf(float(hole["fold"]) + deg_to_rad(90.0)) < 0.02 and float(kcfg["fold_deg"]) == 90.0 and hole["glow_gone"], "the upper body folds forward 90° at the waist" + s)
+	check(absf(float(hole["scale"]) - float(kcfg["buckle_scale"])) < 0.01 and absf(float(hole["chest_y"]) - float(kcfg["pivot_y"]) * float(kcfg["buckle_scale"])) < 0.03 and float(hole["chest_z"]) > 0.25, "then it drops: the legs buckle and the folded chest hangs forward at y %.2f" % hole["chest_y"] + s)
+	check(seen_h.has("fold") and seen_h.has("drop") and float(seen_h["fold"]) < float(seen_h["drop"]) and view.piece("chest").get_parent() == map.cutscene.upper_rig, "fold, then drop; the chest rides the upper rig" + s)
+	map.free()
+	# Timings are read from the data: changing the hold, the pop time or the fold time moves them.
+	var tuned := scene_cfg.duplicate(true)
+	tuned["cutscenes"]["kinds"]["char_crack"]["hold_s"] = 1.5
+	tuned["cutscenes"]["kinds"]["char_crack"]["seam_count"] = 4
+	tuned["cutscenes"]["kinds"]["decapitate_roll"]["pop_at_s"] = 1.2
+	tuned["cutscenes"]["kinds"]["decapitate_roll"]["seconds"] = 5.0
+	tuned["cutscenes"]["kinds"]["hole_fold"]["fold_at_s"] = 2.5
+	var fall_s := float(body_cfg["fall"]["seconds"])
+	map = await _d3b_fatal("head", {"scene": tuned})
+	s = " (tuned head, seed %d)" % map.seed_used
+	var k: Dictionary = tuned["cutscenes"]["kinds"]["char_crack"]
+	var want := float(k["seam_start_s"]) + float(k["seam_stagger_s"]) * 3.0 + float(k["seam_open_s"]) + 1.5 + fall_s + float(k["end_pad_s"])
+	var seen_t := _d3b_play(map, 0.01, func() -> bool: return map.cutscene.is_done, 10.0)
+	check(absf(map.cutscene.duration - want) < 0.001 and absf((float(seen_t["topple"]) - float(seen_t["cracked"])) - 1.5) < 0.03 and map.cutscene.seams.size() == 4, "char_crack follows its data: hold 1.5 s, 4 seams, %.2f s long" % want + s)
+	map.free()
+	map = await _d3b_fatal("neck", {"scene": tuned})
+	seen_t = _d3b_play(map, 0.01, func() -> bool: return map.cutscene.is_done, 10.0)
+	check(absf(float(seen_t["pop"]) - 1.2) < 0.03 and absf(map.cutscene.duration - 5.0) < 0.001, "decapitate_roll follows its data: the pop at 1.2 s, 5 s long" + s)
+	map.free()
+	map = await _d3b_fatal("belly", {"scene": tuned})
+	seen_t = _d3b_play(map, 0.01, func() -> bool: return map.cutscene.is_done, 10.0)
+	check(absf(float(seen_t["fold"]) - (2.5 + float(kcfg["fold_s"]))) < 0.03, "hole_fold follows its data: the fold at 2.5 s" + s)
+	map.free()
+	# The map from word to kind is data too: a head word naming hole_fold plays hole_fold.
+	var swapped: Dictionary = _d3_entry("head").duplicate()
+	swapped["cutscene"] = "hole_fold"
+	map = await _d3b_fatal("head", {"words": [swapped]})
+	check(map.cutscene.kind == "hole_fold" and map.cutscene_for("head") == "hole_fold", "a fatal word's kind comes from its data entry (머리 renamed to hole_fold)" + s)
+	map.free()
+	# Downed: 0 hearts from ordinary hits. A slump, alive, no cutscene.
+	map = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry("ear")]}, heart)
+	s = " (downed, seed %d)" % map.seed_used
+	view = map.body_view
+	var id := GameState.controlled
+	var events := []
+	map.traveler_state_changed.connect(func(who: String, st: String) -> void: events.append([who, st]))
+	map.cutscene_started.connect(func(kind: String) -> void: events.append(kind))
+	_d2_next_word(map)
+	var launches0: int = map.bomb_launches
+	_d3_timeout(map)
+	check(map.state == "slump" and map.is_traveler_downed(id) and not map.is_traveler_dead(id) and map.can_revive(id) and GameState.is_downed(id), "0 hearts: downed, revivable (D4), not dead" + s)
+	check(map.cutscene == null and map.cutscene_kinds.is_empty() and events == [[id, "downed"]], "no cutscene for a downing (only the state change)" + s)
+	var slump_pose := {"min_x": 0.0}
+	var probe_slump := func(_t: float) -> void:
+		slump_pose["min_x"] = minf(slump_pose["min_x"], view.root.rotation.x)
+		map.press("place")
+		map._unhandled_input(_d3b_pause_event())
+		slump_pose["paused"] = slump_pose.get("paused", false) or get_tree().paused or map.open_pause_menu()
+	_d3b_play(map, 0.02, func() -> bool: return map.state == "deer", 10.0, probe_slump)
+	check(view.is_slumped() and absf(view.root.rotation.x + deg_to_rad(float(body_cfg["slump"]["deg"]))) < 0.01 and absf(view.root.position.y - float(body_cfg["slump"]["lift_m"])) < 0.01 and absf(view.root.rotation.z) < 0.001, "the body slumps forward %.0f° and lies there" % body_cfg["slump"]["deg"] + s)
+	check(not slump_pose.get("paused", false) and map.bomb_launches == launches0 and map.placed.is_empty(), "input, bombs and pause are all dead while it slumps" + s)
+	check(map.state == "deer" and map.deer_ending != null, "then the white deer comes" + s)
+	map.free()
+	# A fatal word with one heart left: dead, not downed.
+	map = await _d3b_fatal("head", {}, heart)
+	check(map.is_traveler_dead(GameState.controlled) and not map.is_traveler_downed(GameState.controlled) and _d3_units() == 0 and map.cutscene.kind == "char_crack", "a fatal word on the last heart: dead (the cutscene), not downed" + " (seed %d)" % map.seed_used)
+	map.free()
+	# Solo: after a cutscene or a downing the white deer sequence runs, then the restart.
+	var cases := [["head", false], ["neck", false], ["belly", false], ["ear", true]]
+	for case in cases:
+		var part: String = case[0]
+		var downing: bool = case[1]
+		var map2: Node3D
+		if downing:
+			map2 = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry("ear")]}, heart)
+			_d2_next_word(map2)
+			_d3_timeout(map2)
+		else:
+			map2 = await _d3b_fatal(part)
+		s = " (%s, seed %d)" % [("downed" if downing else part), map2.seed_used]
+		var start_hearts := heart if downing else 5 * heart  # what the scene was started with
+		var begun := {"deer": -1.0, "beat": -1.0, "restart": -1.0, "order": [], "ash_max": 0.0, "dim_max": 0.0, "phases": [], "blood_max": 0, "eaten_hidden": false, "deer_script": false}
+		var clock := [0.0]
+		map2.deer_started.connect(func() -> void:
+			begun["order"].append("deer_started")
+			begun["deer"] = clock[0])
+		map2.death_beat_started.connect(func() -> void:
+			begun["order"].append("beat")
+			begun["beat"] = clock[0])
+		map2.restarted.connect(func() -> void:
+			begun["order"].append("restarted")
+			begun["restart"] = clock[0])
+		var cutscene_time := [-1.0]
+		var probe_end := func(_t: float) -> void:
+			clock[0] += 0.02
+			if map2.cutscene != null and map2.cutscene.is_done and cutscene_time[0] < 0.0:
+				cutscene_time[0] = clock[0]
+			var de = map2.deer_ending
+			if de != null:
+				if begun["phases"].is_empty() or begun["phases"][-1] != de.phase:
+					begun["phases"].append(de.phase)
+				begun["ash_max"] = maxf(begun["ash_max"], de.ash_rect.color.a)
+				if de.dim != null:
+					begun["dim_max"] = maxf(begun["dim_max"], de.dim.color.a)
+				if de.eaten:
+					begun["eaten_hidden"] = not map2.body_view.root.visible
+				if de.deer != null:
+					begun["deer_script"] = de.deer.get_script() == DisasterDeerScript
+			for p in _d3_blood(map2):
+				begun["blood_max"] = maxi(begun["blood_max"], p.amount)
+			map2._unhandled_input(_d3b_pause_event())
+			begun["paused"] = begun.get("paused", false) or get_tree().paused or map2.open_pause_menu()
+		_d3b_play(map2, 0.02, func() -> bool: return map2.restarting, 40.0, probe_end)
+		check(begun["order"] == ["deer_started", "beat", "restarted"] and map2.restarting, "the deer comes, eats, the screen dims, then the scene restarts (in that order)" + s)
+		check(begun["phases"] == ["ash", "emerge", "kill", "beat", "done"] and begun["deer_script"] and String(map2.deer_ending.monster["id"]) == "white_deer", "the foraging white deer: ash, emerges, leaps and bites, dim" + s)
+		check(begun["ash_max"] > 0.9 * float(ending["ash"]["alpha"]) and begun["dim_max"] > 0.9 * float(Content.mountain("hallasan")["foraging"]["gore_placeholder"]["death_dim_alpha"]), "the ash thickens to %.2f and the dim reaches %.2f" % [begun["ash_max"], begun["dim_max"]] + s)
+		check(begun["eaten_hidden"] and begun["blood_max"] >= roundi(40.0 * float(map2.deer_ending.monster["burst_strength"])), "the bite: a big burst, and the body is eaten (%d drops)" % begun["blood_max"] + s)
+		check(not begun.get("paused", false), "Esc / Options does nothing through the cutscene or slump and the deer" + s)
+		var hold := float(ending["slump_hold_s"] if downing else ending["cutscene_hold_s"])
+		var lead: float = (map2.body_view.slump_seconds() if downing else float(map2.cutscene.duration)) + hold
+		var kill = map2.deer_ending.kill
+		var want_total: float = lead + float(ending["deer_at_s"]) + float(ending["emerge_s"]) + kill.end_time() + float(Content.mountain("hallasan")["foraging"]["gore_placeholder"]["death_beat"])
+		check(absf(float(begun["restart"]) - want_total) < 0.2, "the whole run takes %.2f s (%.2f expected from the data)" % [begun["restart"], want_total] + s)
+		check(GameState.heart_units[GameState.controlled] == start_hearts and GameState.heart_units[GameState.partner_of(GameState.controlled)] == 5 * heart, "the restart gave the hearts back as they were at this scene's start (%d units)" % start_hearts + s)
+		map2.free()
+	# Restart: hearts and every piece are back in the reloaded scene (after a cutscene and after a downing).
+	for part in ["neck", "ear"]:
+		_bare_hike()
+		var map3: Node3D
+		if part == "ear":
+			map3 = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry("ear")]}, heart)
+		else:
+			map3 = await _d3_map({"gamble_chance": 0.0, "words": [_d3_entry("arm"), _d3_entry("neck")]})
+		s = " (%s, seed %d)" % [part, map3.seed_used]
+		var start_units: Dictionary = GameState.heart_units.duplicate()
+		var got := [false]
+		map3.restarted.connect(func() -> void: got[0] = true)
+		if part == "ear":
+			_d2_next_word(map3)
+			_d3_timeout(map3)
+		else:
+			_d3_miss(map3, _d3_entry("arm"))
+			_d3_miss(map3, _d3_entry("neck"))
+		_d3_to_restart(map3)
+		check(got[0] and GameState.heart_units == start_units and GameState.hearts_for_display(GameState.controlled) == (5.0 if part == "neck" else 0.5 * float(start_units[GameState.controlled])), "restart: the hearts are those at the scene's start" + s)
+		map3.free()
+		map3 = await _d2_map({"gamble_chance": 0.0})
+		var whole := true
+		for n in body_cfg["pieces"]:
+			whole = whole and map3.body_view.piece_visible(n)
+		check(whole and map3.body_view.hidden_pieces().is_empty() and map3.body_view.stumps.is_empty() and map3.body_view.root.visible and map3.body.parts().all(func(p): return map3.body.is_available(p)), "restart: the reloaded scene has every piece (%d), no stump, a whole body" % body_cfg["pieces"].size() + s)
+		check(map3.traveler_states == {GameState.controlled: "up"} and map3.state == "intro" and map3.cutscene == null and map3.deer_ending == null, "and the traveler is up again, with no cutscene or deer" + s)
+		map3.free()
+	_d2_reset()
+	_bare_hike()
+	_section_done("test_disaster_d3b_scene")

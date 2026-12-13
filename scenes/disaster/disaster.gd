@@ -5,10 +5,16 @@ extends Node3D
 ## flies from the crater and lands on the traveler when the time runs out; spelled right in time,
 ## it veers aside. A miss (wrong word or timeout) lands the bomb: a body-part word costs 1 heart and
 ## takes the part (the mannequin's pieces vanish, a stump, blood and a pool stay), a gamble costs
-## 1 heart and splatters blood (D3a). A fatal part (머리, 목, 배) or the last heart ends it: the body
-## falls and "LOST (placeholder)" shows (the cutscenes are D3b). The count reaching words_to_win
-## ends it (placeholder text). Restart (pause menu) is GameState.restart_scene() (the hearts the
-## scene began with) and a reload, which builds a whole body again.
+## 1 heart and splatters blood (D3a).
+##
+## D3b: a traveler is "up", "downed" (0 hearts from ordinary hits: the body slumps, alive, revivable
+## later in D4) or "dead" (a fatal word missed: never revivable). A fatal word plays the death
+## cutscene its data entry names (cutscene.gd: input locked, the camera pushes in); a downing plays
+## the slump (no cutscene). Once nobody is left standing (in solo, at once) the ash thickens and the
+## white deer eats the traveler (deer_ending.gd), the screen dims and the scene restarts:
+## GameState.restart_scene() (the hearts the scene began with) and a reload, which builds a whole
+## body again. Esc / Options does nothing from the fatal landing on. The count reaching
+## words_to_win ends it (placeholder text).
 ##
 ## Keys: p1_left / p1_right (and select_left / select_right, for the arrows) move the tray cursor,
 ## p1_pick places its tile, tray_back takes back the last placed tile; a held direction repeats
@@ -22,6 +28,8 @@ const WordDraw := preload("res://scenes/disaster/word_draw.gd")
 const Timing := preload("res://scenes/disaster/timing.gd")
 const Tray := preload("res://scenes/disaster/tray.gd")
 const BodyView := preload("res://scenes/disaster/body_view.gd")
+const Cutscene := preload("res://scenes/disaster/cutscene.gd")
+const DeerEnding := preload("res://scenes/disaster/deer_ending.gd")
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
 const HitFx := preload("res://scenes/foraging/hit_fx.gd")
@@ -33,12 +41,18 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const DIFFICULTY_ARG := "--difficulty="
 const MODE := "solo"  ## D2 is solo only; co-op is D4
+const UP := "up"  ## a traveler's state: standing,
+const DOWNED := "downed"  ## 0 hearts from ordinary hits: slumped, alive, revivable (D4),
+const DEAD := "dead"  ## a fatal word missed: never revivable
 const DIRECTIONS := {"left": ["p1_left", "select_left"], "right": ["p1_right", "select_right"]}
 
 signal word_started(entry: Dictionary)
 signal word_resolved(entry: Dictionary, result: String)  ## result: "correct", "wrong" or "timeout"
 signal won
-signal lost  ## the fall is over and LOST shows
+signal traveler_state_changed(id: String, state: String)  ## "up", "downed" or "dead"
+signal cutscene_started(kind: String)
+signal deer_started  ## the ash thickens: the white deer is coming
+signal death_beat_started  ## the deer has eaten: the screen dims
 signal restarted
 
 ## Tests: merged over the disaster block (top-level keys), a pinned seed (-1 = none) and a
@@ -72,8 +86,14 @@ var pause_menu
 var pause_hud: CanvasLayer
 var restarting := false
 
-## "intro", "word", "gap", "won", "dying" (the fall) or "lost".
+## "intro", "word", "gap", "won", "cutscene" (a death cutscene), "slump" (a downed body), "deer"
+## (the ash, the white deer, the dim).
 var state := "intro"
+## Each traveler in play: UP, DOWNED or DEAD (solo: only the controlled one).
+var traveler_states: Dictionary = {}
+var cutscene: RefCounted
+var deer_ending: RefCounted
+var cutscene_kinds: Array[String] = []  ## every cutscene started, in order
 var state_left := 0.0
 var count := 0
 var word: Dictionary = {}
@@ -99,6 +119,7 @@ var _arc_m := 0.0
 var _flash_left := 0.0
 var _elapsed := 0.0
 var _camera_home := Vector3.ZERO
+var _camera_look := Vector3.ZERO
 var _hold := {}
 var _hold_left := 0.0
 var _repeat_delay := 0.35
@@ -111,7 +132,6 @@ var _count_label: Label
 var _slots_row: HBoxContainer
 var _tray_row: HBoxContainer
 var _win_label: Label
-var _lost_label: Label
 var _flash: ColorRect
 var _blocks: Array[Label] = []
 var _slot_buttons: Array[Button] = []
@@ -148,6 +168,8 @@ func _ready() -> void:
 	add_child(pause_hud)
 	pause_hud.setup(pause_menu, mountain["foraging"]["pause_menu"])
 	pause_hud.chosen.connect(_on_pause_chosen)
+	for id in _travelers_in_play():
+		traveler_states[id] = UP
 	state = "intro"
 	state_left = float(scene_cfg["intro_s"])
 	_refresh()
@@ -180,12 +202,23 @@ func step(delta: float) -> void:
 			state_left -= delta
 			if state_left <= 0.0:
 				_start_word()
-		"dying":
+		"cutscene":
+			if not cutscene.is_done:
+				cutscene.tick(delta)
+			else:
+				state_left -= delta  # the hold after it
+				if state_left <= 0.0:
+					_visual_over()
+		"slump":
 			state_left -= delta
 			if state_left <= 0.0:
-				state = "lost"
-				_refresh()
-				lost.emit()
+				_visual_over()
+		"deer":
+			for event in deer_ending.tick(delta):
+				if event == "beat":
+					death_beat_started.emit()
+				elif event == "restart":
+					_restart()
 	body_view.advance(delta)
 	_step_bomb(delta)
 	if _flash_left > 0.0:
@@ -297,6 +330,7 @@ func _build_world() -> void:
 	camera.look_at_from_position(_vec3(cam_cfg["position"]), _vec3(cam_cfg["look_at"]))
 	camera.current = true
 	_camera_home = camera.position
+	_camera_look = _vec3(cam_cfg["look_at"])
 
 
 func _build_ui() -> void:
@@ -362,13 +396,6 @@ func _build_ui() -> void:
 	_win_label.text = String(ui["win_text"])
 	_win_label.visible = false
 	root.add_child(_win_label)
-	_lost_label = _label(int(ui["lost_font_size"]), _color(ui["lost_color"]))
-	_lost_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_lost_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_lost_label.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_lost_label.text = String(ui["lost_text"])
-	_lost_label.visible = false
-	root.add_child(_lost_label)
 	_style["tile"] = _box(_color(ui["tile_color"]), Color.TRANSPARENT, 0)
 	_style["cursor"] = _box(_color(ui["tile_color"]), _color(ui["cursor_color"]), int(ui["cursor_border_px"]))
 	_style["used"] = _box(_color(ui["tile_used_color"]), Color.TRANSPARENT, 0)
@@ -632,10 +659,12 @@ func _land_on_traveler() -> void:
 
 ## What a miss of `entry` costs. A body-part word: 1 heart, then body_state.hit(): every piece it
 ## took is hidden, a stump caps the part that was hit, with a blood burst and a pool. A gamble:
-## its miss_hearts and a blood patch on the body, no piece. Then "-1 ♥" floats up; a fatal part
-## or 0 hearts is the fall (_die). Nothing happens once the scene is won, dying or lost.
+## its miss_hearts and a blood patch on the body, no piece. Then "-1 ♥" floats up. A fatal part
+## makes the traveler dead (its cutscene takes the piece, not the body view here), 0 hearts makes
+## it downed (the slump); once nobody is left standing the deer comes (_visual_over). Nothing
+## happens once the scene is won or the ending has begun.
 func _apply_miss(entry: Dictionary) -> void:
-	if entry.is_empty() or state == "won" or state == "dying" or state == "lost":
+	if entry.is_empty() or state == "won" or is_ending():
 		return
 	var fx: Dictionary = scene_cfg["body"]["fx"]
 	var hearts := 1
@@ -649,18 +678,25 @@ func _apply_miss(entry: Dictionary) -> void:
 		hits.append(result)
 		fatal = bool(result["dead"])
 		var removed: Array = result["removed"]
-		for r in removed:
-			body_view.remove_part(String(r["part"]), String(r["side"]))
-		if not removed.is_empty():
-			for piece_name in body_view.pieces_for(String(removed[0]["part"]), String(removed[0]["side"])):
-				body_view.add_stump(piece_name)
-				var at: Vector3 = body_view.joint_world(piece_name)
-				HitFx.blood(self, gore, at, float(fx["fatal_blood"] if fatal else fx["part_blood"]))
-				_add_pool(at)
-	GameState.damage_units(GameState.controlled, hearts * GameState.units_per_heart(), String(entry.get("en", "")))
+		if not fatal:
+			for r in removed:
+				body_view.remove_part(String(r["part"]), String(r["side"]))
+			if not removed.is_empty():
+				for piece_name in body_view.pieces_for(String(removed[0]["part"]), String(removed[0]["side"])):
+					body_view.add_stump(piece_name)
+					var at: Vector3 = body_view.joint_world(piece_name)
+					HitFx.blood(self, gore, at, float(fx["part_blood"]))
+					_add_pool(at)
+	var id := GameState.controlled
+	GameState.damage_units(id, hearts * GameState.units_per_heart(), String(entry.get("en", "")))
 	_say(String(ui["hit_float_text"]), true)
-	if fatal or GameState.is_downed(GameState.controlled):
-		_die()
+	_stop_repeat()
+	if fatal:
+		_set_traveler_state(id, DEAD)
+		_begin_cutscene(cutscene_for(String(entry["part"])))
+	elif GameState.is_downed(id):
+		_set_traveler_state(id, DOWNED)
+		_begin_slump()
 
 
 ## A small blood pool on the rock under world position `at`.
@@ -677,21 +713,106 @@ func _add_pool(at: Vector3) -> void:
 	pools.append(pool)
 
 
-## The traveler is lost: the body falls, then "LOST (placeholder)" (D3b: the death cutscenes).
-func _die() -> void:
-	state = "dying"
-	state_left = body_view.fall_seconds() + float(scene_cfg["lost_delay_s"])
-	body_view.fall()
-	_stop_repeat()
+# ---- Down, dead and the deer (D3b) ----
+
+## The travelers this scene plays (solo: the one the player controls). D4 adds the partner.
+func _travelers_in_play() -> Array[String]:
+	return [GameState.controlled]
+
+
+func traveler_state(id: String) -> String:
+	return String(traveler_states.get(id, UP))
+
+
+func is_traveler_downed(id: String) -> bool:
+	return traveler_state(id) == DOWNED
+
+
+func is_traveler_dead(id: String) -> bool:
+	return traveler_state(id) == DEAD
+
+
+## Only a downed traveler can be revived (D4); a dead one never.
+func can_revive(id: String) -> bool:
+	return traveler_state(id) == DOWNED
+
+
+## True when no traveler in play is still standing.
+func nobody_standing() -> bool:
+	for id in _travelers_in_play():
+		if traveler_state(id) == UP:
+			return false
+	return true
+
+
+func _set_traveler_state(id: String, new_state: String) -> void:
+	traveler_states[id] = new_state
+	traveler_state_changed.emit(id, new_state)
+
+
+## The cutscene kind the data names for the fatal word of `part` ("" if it names none).
+func cutscene_for(part: String) -> String:
+	for w in config["words"]:
+		if String(w["part"]) == part:
+			return String(w.get("cutscene", ""))
+	return ""
+
+
+## The fatal word's cutscene: input and bombs are over, the camera pushes in (cutscene.gd).
+func _begin_cutscene(kind: String) -> void:
+	var cutscenes: Dictionary = scene_cfg["cutscenes"]
+	if not cutscenes["kinds"].has(kind):
+		push_error("fatal word with no cutscene kind '%s': slumping instead" % kind)
+		_begin_slump()
+		return
+	var crater_cfg: Dictionary = scene_cfg["crater"]
+	cutscene = Cutscene.new(kind, cutscenes, {
+		"host": self, "view": body_view, "camera": camera, "camera_pos": _camera_home, "camera_look": _camera_look,
+		"anchor": traveler.position, "gore": gore, "rng": rng,
+		"crater_center": _vec3(crater_cfg["center"]), "crater_radius": float(crater_cfg["radius"]),
+	})
+	cutscene_kinds.append(kind)
+	state = "cutscene"
+	state_left = float(scene_cfg["ending"]["cutscene_hold_s"])
+	_refresh()
+	cutscene_started.emit(kind)
+
+
+## A downed traveler's body slumps, alive.
+func _begin_slump() -> void:
+	body_view.slump()
+	state = "slump"
+	state_left = body_view.slump_seconds() + float(scene_cfg["ending"]["slump_hold_s"])
 	_refresh()
 
 
-func is_lost() -> bool:
-	return state == "lost"
+## The cutscene or the slump is over. Nobody left standing (always, in solo): the deer. D4 adds
+## the co-op case where the partner still stands and the scene goes on.
+func _visual_over() -> void:
+	if nobody_standing():
+		_begin_deer()
 
 
-func lost_shown() -> bool:
-	return _lost_label.visible
+## The ash thickens and the white deer (foraging.monster, the id in disaster.monster) comes.
+func _begin_deer() -> void:
+	var monster: Dictionary = Content.mountain(GameState.game_id)["foraging"]["monster"]
+	if String(monster["id"]) != String(config["monster"]):
+		push_error("disaster.monster '%s' is not foraging.monster '%s'" % [config["monster"], monster["id"]])
+	var from_pos := camera.position
+	var from_look: Vector3 = _camera_look if cutscene == null else cutscene.last_look
+	deer_ending = DeerEnding.new(scene_cfg["ending"], monster, {
+		"host": self, "view": body_view, "camera": camera, "anchor": traveler.position, "gore": gore,
+		"camera_from_pos": from_pos, "camera_from_look": from_look,
+		"camera_pos": _camera_home, "camera_look": _camera_look,
+	})
+	state = "deer"
+	_refresh()
+	deer_started.emit()
+
+
+## True from the fatal landing on: a cutscene, a slump or the deer (no pause, no input).
+func is_ending() -> bool:
+	return state == "cutscene" or state == "slump" or state == "deer"
 
 
 ## True while the bomb is on screen.
@@ -812,7 +933,6 @@ func _refresh() -> void:
 	_tray_row.visible = playing
 	_count_label.text = String(ui["count_text"]) % [count, words_to_win()]
 	_win_label.visible = state == "won"
-	_lost_label.visible = state == "lost"
 	var slot := 0
 	var sizes := syllable_sizes(letters_word())
 	for b in sizes.size():
@@ -842,7 +962,7 @@ func _update_bar() -> void:
 
 ## Esc / Options: opens the pause menu and pauses the tree (the bar, the bomb and the intro stop).
 func open_pause_menu() -> bool:
-	if restarting or not pause_menu.open(true):
+	if restarting or is_ending() or not pause_menu.open(true):
 		return false
 	_stop_repeat()
 	pause_hud.refresh()
