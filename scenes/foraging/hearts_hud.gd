@@ -15,6 +15,10 @@ var outline_color := Color(0.95, 0.9, 0.9)
 
 var _panel: PanelContainer
 var _hearts: Dictionary = {}  # traveler -> Array of Heart
+var _names: Dictionary = {}  # traveler -> the name Label
+var _greyed: Dictionary = {}  # traveler -> true while shown greyed (a dead traveler, D4)
+var _grey_outline := Color(0.38, 0.38, 0.4)
+var _grey_name := Color(0.5, 0.5, 0.52)
 
 
 ## One heart: state 0 = empty, 1 = half, 2 = full.
@@ -89,6 +93,7 @@ func setup(config: Dictionary) -> void:
 		label.custom_minimum_size.x = 90.0
 		label.add_theme_font_size_override("font_size", NAME_FONT_SIZE)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_names[id] = label
 		row.add_child(label)
 		var box := HBoxContainer.new()
 		box.name = "Hearts"
@@ -123,9 +128,40 @@ func _on_hearts_changed(_traveler: String, _units: int) -> void:
 ## Redraws every heart from GameState.
 func refresh() -> void:
 	for id in GameState.TRAVELERS:
-		var states := states_for(int(GameState.heart_units.get(id, 0)))
+		var grey := bool(_greyed.get(id, false))
+		var states := states_for(0 if grey else int(GameState.heart_units.get(id, 0)))
 		for i in states.size():
-			_hearts[id][i].state = states[i]
+			var heart: Heart = _hearts[id][i]
+			heart.outline = _grey_outline if grey else outline_color
+			heart.state = states[i]
+			heart.queue_redraw()
+		if grey:
+			_names[id].add_theme_color_override("font_color", _grey_name)
+		else:
+			_names[id].remove_theme_color_override("font_color")
+
+
+## Shows a traveler's hearts greyed and empty (a dead traveler, whose hearts GameState still
+## holds) or back as they are. `outline` / `name_color` are the greys (disaster.scene.coop.hearts_greyed).
+func set_greyed(traveler: String, greyed: bool, outline := Color(0.38, 0.38, 0.4), name_color := Color(0.5, 0.5, 0.52)) -> void:
+	_grey_outline = outline
+	_grey_name = name_color
+	_greyed[traveler] = greyed
+	refresh()
+
+
+func is_greyed(traveler: String) -> bool:
+	return bool(_greyed.get(traveler, false))
+
+
+## Moves the panel from the top right to the top middle, `top` px from the top (the co-op disaster
+## scene, where each half of the screen has its own lane).
+func place_top_center(top: float) -> void:
+	_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_panel.offset_left = 0.0
+	_panel.offset_right = 0.0
+	_panel.offset_top = top
 
 
 ## The state of each heart (0 empty, 1 half, 2 full) for a unit count.

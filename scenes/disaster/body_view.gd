@@ -245,6 +245,11 @@ func slump() -> void:
 		_slump_t = 0.0
 
 
+## A revived body stands up again (D4): the slump is undone, the lost parts stay lost.
+func unslump() -> void:
+	_slump_t = -1.0
+
+
 func slump_seconds() -> float:
 	return float(cfg["slump"]["seconds"])
 

@@ -1,5 +1,5 @@
 extends Node3D
-## The disaster scene (D2, solo): the mountain's `disaster` block (data/mountains/<id>.json) drives
+## The disaster scene: the mountain's `disaster` block (data/mountains/<id>.json) drives
 ## everything. A rumble intro, then word after word: the English prompt, a time bar, answer slots
 ## that form syllable blocks as tiles land in them, and a tray of shuffled tiles. A lava bomb
 ## flies from the crater and lands on the traveler when the time runs out; spelled right in time,
@@ -8,20 +8,44 @@ extends Node3D
 ## 1 heart and splatters blood (D3a).
 ##
 ## D3b: a traveler is "up", "downed" (0 hearts from ordinary hits: the body slumps, alive, revivable
-## later in D4) or "dead" (a fatal word missed: never revivable). A fatal word plays the death
+## in co-op) or "dead" (a fatal word missed: never revivable). A fatal word plays the death
 ## cutscene its data entry names (cutscene.gd: input locked, the camera pushes in); a downing plays
 ## the slump (no cutscene). Once nobody is left standing (in solo, at once) the ash thickens and the
 ## white deer eats the traveler (deer_ending.gd), the screen dims and the scene restarts:
 ## GameState.restart_scene() (the hearts the scene began with) and a reload, which builds a whole
-## body again. Esc / Options does nothing from the fatal landing on. The count reaching
+## body again. Esc / Options does nothing from the fatal landing on (solo). The count reaching
 ## words_to_win ends it (placeholder text).
 ##
-## Keys: p1_left / p1_right (and select_left / select_right, for the arrows) move the tray cursor,
-## p1_pick places its tile, tray_back takes back the last placed tile; a held direction repeats
-## with the backpack list's timings. Mouse: a tile places it; a placed letter takes it back with
-## everything after it. Esc / Options: the pause menu, which pauses the bar, the bomb and the intro.
+## D4: one Lane (lane.gd) per traveler. Solo has one lane, the controlled traveler, and plays as it
+## always did (7 words); the scene's old single-traveler fields (word, count, tiles, state, ...)
+## are that first lane's. Co-op (GameState.two_player, or the launch argument --coop) has two: P1
+## (the controlled traveler) at the left of the rim, P2 (the partner) at the right, the camera
+## framing both, each with its own body, hearts, word, rolled time, tray, bomb and count, on its own
+## half of the screen. Each needs words_to_win.coop words (a gamble counts 2 for its speller); one
+## who gets there is safe: no more words or bombs. The scene is won when every traveler who is not
+## dead has got there and nobody is downed. A downed traveler gets no words or bombs; the partner
+## revives them with the give action (scenes/foraging/revive.gd: 쌍화탕 or 공진단, a channel during
+## which the reviver's own bar and bomb keep running and their tray is locked). A fatal miss plays
+## that traveler's cutscene while the other lane's bar and bomb freeze.
 ##
-## Launch arguments (after --): --seed=N, --difficulty=easy|so_so|hard.
+## D4-ii: a downed traveler starts a countdown (downed_countdown_s, a big number over the body; a
+## revive cancels it; it waits while the scene is paused and during a cutscene). Reaching 0, or a
+## fatal word missed while fatal_kills_partner is on (once its cutscene is over), while the partner
+## still stands, runs the partner ending: bombs and words stop for everyone, input is locked, the
+## ash thickens, the white deer eats the downed or dead traveler, then turns on the standing one and
+## tears them apart limb by limb, the head last (deer_ending.gd), then the death beat and the
+## restart. With fatal_kills_partner off the partner plays on after a fatal miss (D4). Nobody
+## standing (all downed or dead) is the plain deer, which eats every body. Solo has no countdown.
+##
+## Keys (solo): p1_left / p1_right (and select_left / select_right, for the arrows) move the tray
+## cursor, p1_pick places its tile, tray_back takes back the last placed tile. Co-op: P1 p1_left /
+## p1_right / p1_pick / tray_back (A D Space Backspace, pad 0) and give (G, R2); P2 p2_left /
+## p2_right / p2_pick / p2_tray_back / p2_give (arrows, Enter, `.`, `,`, pad 1; R2 on its own pad).
+## select_* is not used in co-op (it holds both players' keys). A held direction repeats with the
+## backpack list's timings. Mouse: a tile places it in its own tray; a placed letter takes it back
+## with everything after it. Esc / Options: the pause menu, which pauses everything.
+##
+## Launch arguments (after --): --seed=N, --difficulty=easy|so_so|hard, --coop.
 
 const BodyState := preload("res://scenes/disaster/body_state.gd")
 const WordDraw := preload("res://scenes/disaster/word_draw.gd")
@@ -30,21 +54,23 @@ const Tray := preload("res://scenes/disaster/tray.gd")
 const BodyView := preload("res://scenes/disaster/body_view.gd")
 const Cutscene := preload("res://scenes/disaster/cutscene.gd")
 const DeerEnding := preload("res://scenes/disaster/deer_ending.gd")
+const Lane := preload("res://scenes/disaster/lane.gd")
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
 const HitFx := preload("res://scenes/foraging/hit_fx.gd")
 const PauseMenu := preload("res://scenes/foraging/pause_menu.gd")
 const PauseMenuHud := preload("res://scenes/foraging/pause_menu_hud.gd")
 const FloatLabel := preload("res://scenes/foraging/float_label.gd")
+const Revive := preload("res://scenes/foraging/revive.gd")
 const Crossing := preload("res://scenes/animals/crossing.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const DIFFICULTY_ARG := "--difficulty="
-const MODE := "solo"  ## D2 is solo only; co-op is D4
+const COOP_ARG_DEFAULT := "--coop"  ## used when the data does not name one
 const UP := "up"  ## a traveler's state: standing,
-const DOWNED := "downed"  ## 0 hearts from ordinary hits: slumped, alive, revivable (D4),
+const DOWNED := "downed"  ## 0 hearts from ordinary hits: slumped, alive, revivable (co-op),
 const DEAD := "dead"  ## a fatal word missed: never revivable
-const DIRECTIONS := {"left": ["p1_left", "select_left"], "right": ["p1_right", "select_right"]}
+const DIRECTIONS := {"left": ["p1_left", "select_left"], "right": ["p1_right", "select_right"]}  ## solo
 
 signal word_started(entry: Dictionary)
 signal word_resolved(entry: Dictionary, result: String)  ## result: "correct", "wrong" or "timeout"
@@ -54,6 +80,7 @@ signal cutscene_started(kind: String)
 signal deer_started  ## the ash thickens: the white deer is coming
 signal death_beat_started  ## the deer has eaten: the screen dims
 signal restarted
+signal partner_ending_started(victim_id: String, live_id: String)  ## D4-ii: the deer will tear `live_id` apart
 
 ## Tests: merged over the disaster block (top-level keys), a pinned seed (-1 = none) and a
 ## difficulty ("" = none). Set before the scene enters the tree.
@@ -67,76 +94,150 @@ var manual_step := false
 var config: Dictionary = {}
 var scene_cfg: Dictionary = {}
 var ui: Dictionary = {}
+var coop_cfg: Dictionary = {}  ## scene.coop
 var rng := RandomNumberGenerator.new()
 var seed_used := 0
 var difficulty := "so_so"
-var body: RefCounted
 var draw: RefCounted
 var timing: RefCounted
 var tray: RefCounted
-var traveler: Node3D
-var body_view: Node3D
 var hearts_hud: CanvasLayer
 var gore: Dictionary = {}  ## foraging.gore_placeholder, for hit_fx.blood
-var pools: Array[MeshInstance3D] = []
 var camera: Camera3D
-var bomb: MeshInstance3D
-var bomb_launches := 0
 var pause_menu
 var pause_hud: CanvasLayer
 var restarting := false
 
-## "intro", "word", "gap", "won", "cutscene" (a death cutscene), "slump" (a downed body), "deer"
-## (the ash, the white deer, the dim).
-var state := "intro"
-## Each traveler in play: UP, DOWNED or DEAD (solo: only the controlled one).
-var traveler_states: Dictionary = {}
-var cutscene: RefCounted
-var deer_ending: RefCounted
-var cutscene_kinds: Array[String] = []  ## every cutscene started, in order
-var state_left := 0.0
-var count := 0
-var word: Dictionary = {}
-var word_seconds := 0.0
-var time_left := 0.0
-var letters: Array[String] = []  ## the answer, in order
-var tiles: Array[String] = []  ## the tray, shuffled
-var used: Array[bool] = []
-var placed: Array[int] = []  ## tray indices, in slot order
-var cursor := 0
-var last_result := ""
-var last_float := ""
-var hits: Array = []  ## what body.hit() returned, oldest first
-var bar_ratio := 1.0
+## True in co-op: two lanes. `mode` is the words_to_win key, "solo" or "coop".
+var coop := false
+var mode := "solo"
+## One lane per traveler in play (solo: the controlled one). The first is P1.
+var lanes: Array[Lane] = []
+## Revives (co-op only): scenes/foraging/revive.gd, one channel at a time.
+var revive: RefCounted
+var revive_lane: Lane  ## whose half of the screen shows the revive note
 
-var _last_word: Dictionary = {}
-var _bomb_mode := ""  ## "arc", "veer", "drop", "splash" or ""
-var _bomb_from := Vector3.ZERO
-var _bomb_to := Vector3.ZERO
-var _bomb_t := 0.0
-var _bomb_total := 0.0
-var _arc_m := 0.0
-var _flash_left := 0.0
+## "intro", "play" (the lanes run), "won" or "deer" (the ash, the white deer, the dim).
+var _phase := "intro"
+var _intro_left := 0.0
+## Each traveler in play: UP, DOWNED or DEAD.
+var traveler_states: Dictionary = {}
+var deer_ending: RefCounted
+## D4-ii: "" (no ending yet), "deer" (the deer eats the body or bodies) or "partner" (it then tears
+## the standing traveler apart); who was eaten first and who stood.
+var ending_kind := ""
+var partner_victim := ""
+var partner_live := ""
+var cutscene_kinds: Array[String] = []  ## every cutscene started, in order
+var _lane_ui: Dictionary = {}  ## scene.ui, with scene.coop.ui over it in co-op
+
 var _elapsed := 0.0
 var _camera_home := Vector3.ZERO
 var _camera_look := Vector3.ZERO
-var _hold := {}
-var _hold_left := 0.0
+var _look_now := Vector3.ZERO  ## where the camera looks now (a cutscene moves it)
+var _camera_back: Dictionary = {}  ## co-op: the camera easing home after a cutscene
 var _repeat_delay := 0.35
 var _repeat_interval := 0.1
 
-var _prompt: Label
-var _bar: Control
-var _bar_fill: ColorRect
-var _count_label: Label
-var _slots_row: HBoxContainer
-var _tray_row: HBoxContainer
 var _win_label: Label
-var _flash: ColorRect
-var _blocks: Array[Label] = []
-var _slot_buttons: Array[Button] = []
-var _tile_buttons: Array[Button] = []
 var _style := {}
+
+# ---- The first lane's fields (solo, and the older tests) ----
+
+var word: Dictionary:
+	get: return lanes[0].word
+	set(value): lanes[0].word = value
+var word_seconds: float:
+	get: return lanes[0].word_seconds
+	set(value): lanes[0].word_seconds = value
+var time_left: float:
+	get: return lanes[0].time_left
+	set(value): lanes[0].time_left = value
+var letters: Array[String]:
+	get: return lanes[0].letters
+	set(value): lanes[0].letters = value
+var tiles: Array[String]:
+	get: return lanes[0].tiles
+	set(value): lanes[0].tiles = value
+var used: Array[bool]:
+	get: return lanes[0].used
+	set(value): lanes[0].used = value
+var placed: Array[int]:
+	get: return lanes[0].placed
+	set(value): lanes[0].placed = value
+var cursor: int:
+	get: return lanes[0].cursor
+	set(value): lanes[0].cursor = value
+var count: int:
+	get: return lanes[0].count
+	set(value): lanes[0].count = value
+var last_result: String:
+	get: return lanes[0].last_result
+	set(value): lanes[0].last_result = value
+var last_float: String:
+	get: return lanes[0].last_float
+	set(value): lanes[0].last_float = value
+var hits: Array:
+	get: return lanes[0].hits
+	set(value): lanes[0].hits = value
+var bar_ratio: float:
+	get: return lanes[0].bar_ratio
+	set(value): lanes[0].bar_ratio = value
+var bomb_launches: int:
+	get: return lanes[0].bomb_launches
+	set(value): lanes[0].bomb_launches = value
+var pools: Array[MeshInstance3D]:
+	get: return lanes[0].pools
+	set(value): lanes[0].pools = value
+var body: RefCounted:
+	get: return lanes[0].body
+	set(value): lanes[0].body = value
+var traveler: Node3D:
+	get: return lanes[0].traveler
+	set(value): lanes[0].traveler = value
+var body_view: Node3D:
+	get: return lanes[0].body_view
+	set(value): lanes[0].body_view = value
+var bomb: MeshInstance3D:
+	get: return lanes[0].bomb
+	set(value): lanes[0].bomb = value
+var cutscene: RefCounted:
+	get: return lanes[0].cutscene
+	set(value): lanes[0].cutscene = value
+var _prompt: Label:
+	get: return lanes[0].prompt
+var _bar: Control:
+	get: return lanes[0].bar
+var _bar_fill: ColorRect:
+	get: return lanes[0].bar_fill
+var _count_label: Label:
+	get: return lanes[0].count_label
+var _slots_row: Container:
+	get: return lanes[0].slots_row
+var _tray_row: Container:
+	get: return lanes[0].tray_row
+var _flash: ColorRect:
+	get: return lanes[0].flash
+
+## Solo: what the scene is doing, "intro", "word", "gap", "won", "cutscene" (a death cutscene),
+## "slump" (a downed body), "deer". Co-op: "intro", "play", "won" or "deer" (each lane has its own
+## phase).
+var state: String:
+	get: return _state_name()
+## Solo: the seconds left in the intro, the hold after a cutscene or a slump (the first lane's).
+var state_left: float:
+	get: return _intro_left if _phase == "intro" else lanes[0].hold_left
+	set(value):
+		if _phase == "intro":
+			_intro_left = value
+		else:
+			lanes[0].hold_left = value
+
+
+func _state_name() -> String:
+	if coop or _phase == "won" or _phase == "deer":
+		return _phase
+	return "intro" if lanes[0].phase == "wait" else lanes[0].phase
 
 
 func _ready() -> void:
@@ -146,15 +247,21 @@ func _ready() -> void:
 	gore = mountain["foraging"]["gore_placeholder"]
 	scene_cfg = config["scene"]
 	ui = scene_cfg["ui"]
+	coop_cfg = scene_cfg.get("coop", {})
 	var backpack_ui: Dictionary = mountain.get("foraging", {}).get("backpack_hud", {})
 	_repeat_delay = float(backpack_ui.get("repeat_delay", _repeat_delay))
 	_repeat_interval = float(backpack_ui.get("repeat_interval", _repeat_interval))
 	if GameState.heart_units.is_empty():  # launched with no hike running
 		GameState.new_hike()
+	coop = _choose_coop()
+	mode = "coop" if coop else "solo"
+	_lane_ui = ui.duplicate()
+	if coop:
+		_lane_ui.merge(coop_cfg["ui"], true)
+		_grant_launch_items()
 	GameState.begin_scene(String(config["scene_id"]))
 	_choose_seed()
 	difficulty = _choose_difficulty()
-	body = BodyState.new(config, rng)
 	draw = WordDraw.new(config, rng)
 	timing = Timing.new(config, rng)
 	tray = Tray.new(config, rng)
@@ -163,15 +270,20 @@ func _ready() -> void:
 	hearts_hud = HeartsHud.new()
 	add_child(hearts_hud)
 	hearts_hud.setup(mountain["foraging"]["hearts_hud"])
+	if coop:
+		hearts_hud.place_top_center(float(coop_cfg["hearts_top_px"]))
+		var revive_cfg: Dictionary = Content.rules["revive"].duplicate()
+		revive_cfg.merge(coop_cfg["revive"], true)
+		revive = Revive.new(revive_cfg)
 	pause_menu = PauseMenu.new()
 	pause_hud = PauseMenuHud.new()
 	add_child(pause_hud)
 	pause_hud.setup(pause_menu, mountain["foraging"]["pause_menu"])
 	pause_hud.chosen.connect(_on_pause_chosen)
-	for id in _travelers_in_play():
-		traveler_states[id] = UP
-	state = "intro"
-	state_left = float(scene_cfg["intro_s"])
+	for lane in lanes:
+		traveler_states[lane.id] = UP
+	_phase = "intro"
+	_intro_left = float(scene_cfg["intro_s"])
 	_refresh()
 
 
@@ -180,55 +292,109 @@ func _process(delta: float) -> void:
 		step(delta)
 
 
-## Advances the scene by `delta` seconds (the intro, the bar, the bomb, the gap, the flash and a
-## held direction). Nothing moves while the tree is paused: _process does not run then.
+## Advances the scene by `delta` seconds (the intro, every lane's bar, bomb and gap, the revive
+## channel, the flash and a held direction). Nothing moves while the tree is paused: _process does
+## not run then. While a lane plays its death cutscene the other lane's bar, bomb and gap wait.
 func step(delta: float) -> void:
 	_elapsed += delta
-	match state:
+	var playing := _phase == "play"
+	match _phase:
 		"intro":
-			state_left -= delta
+			_intro_left -= delta
 			_shake()
-			if state_left <= 0.0:
+			if _intro_left <= 0.0:
 				camera.position = _camera_home
-				_start_word()
-		"word":
-			time_left = maxf(time_left - delta, 0.0)
-			if time_left <= 0.0:
-				_bomb_place(1.0)
-				_resolve("timeout")
-			else:
-				_bomb_place(1.0 - time_left / word_seconds)
-		"gap":
-			state_left -= delta
-			if state_left <= 0.0:
-				_start_word()
-		"cutscene":
-			if not cutscene.is_done:
-				cutscene.tick(delta)
-			else:
-				state_left -= delta  # the hold after it
-				if state_left <= 0.0:
-					_visual_over()
-		"slump":
-			state_left -= delta
-			if state_left <= 0.0:
-				_visual_over()
+				_phase = "play"
+				for lane in lanes:
+					_start_word(lane)
 		"deer":
 			for event in deer_ending.tick(delta):
 				if event == "beat":
 					death_beat_started.emit()
 				elif event == "restart":
 					_restart()
-	body_view.advance(delta)
-	_step_bomb(delta)
-	if _flash_left > 0.0:
-		_flash_left = maxf(_flash_left - delta, 0.0)
-		_flash.color.a = float(ui["flash_alpha"]) * _flash_left / float(ui["flash_s"])
-	_advance_repeat(delta)
-	_update_bar()
+				elif event == "dead" and partner_live != "":
+					_set_traveler_state(partner_live, DEAD)
+	if playing:
+		_step_revive(delta)
+		_step_countdowns(delta)
+		_step_camera_back(delta)
+	for lane in lanes:
+		var frozen := _frozen(lane)
+		if playing and not frozen:
+			_step_lane(lane, delta)
+		lane.body_view.advance(delta)
+		if not frozen:
+			_step_bomb(lane, delta)
+		if lane.flash_left > 0.0:
+			lane.flash_left = maxf(lane.flash_left - delta, 0.0)
+			lane.flash.color.a = float(ui["flash_alpha"]) * lane.flash_left / float(ui["flash_s"])
+		_advance_repeat(lane, delta)
+		_update_bar(lane)
+		_update_extras(lane)
+
+
+## One lane's phase: the bar running down, the gap, the cutscene, the slump.
+func _step_lane(lane: Lane, delta: float) -> void:
+	match lane.phase:
+		"word":
+			lane.time_left = maxf(lane.time_left - delta, 0.0)
+			if lane.time_left <= 0.0:
+				_bomb_place(lane, 1.0)
+				_resolve(lane, "timeout")
+			else:
+				_bomb_place(lane, 1.0 - lane.time_left / lane.word_seconds)
+		"gap":
+			lane.hold_left -= delta
+			if lane.hold_left <= 0.0:
+				_start_word(lane)
+		"cutscene":
+			if not lane.cutscene.is_done:
+				lane.cutscene.tick(delta)
+				_look_now = lane.cutscene.last_look
+			else:
+				lane.hold_left -= delta  # the hold after it
+				if lane.hold_left <= 0.0:
+					_visual_over(lane)
+		"slump":
+			lane.hold_left -= delta
+			if lane.hold_left <= 0.0:
+				_visual_over(lane)
+
+
+## True while another lane plays its death cutscene: this lane's bar, bomb and gap wait.
+func _frozen(lane: Lane) -> bool:
+	if lane.phase == "cutscene":
+		return false
+	for other in lanes:
+		if other != lane and other.phase == "cutscene":
+			return true
+	return false
+
+
+func is_frozen(lane: Lane = null) -> bool:
+	return _frozen(_l(lane))
 
 
 # ---- Setup ----
+
+## Co-op when GameState.two_player is set, or the launch argument is given (which sets it).
+func _choose_coop(args: PackedStringArray = OS.get_cmdline_user_args()) -> bool:
+	if args.has(String(coop_cfg.get("launch_arg", COOP_ARG_DEFAULT))):
+		GameState.two_player = true
+	return GameState.two_player
+
+
+## Launched directly with the co-op argument and no healing item in the backpack: hands out
+## scene.coop.launch_items, so a revive can be tried. Before the scene-start snapshot, so a restart
+## keeps them.
+func _grant_launch_items(args: PackedStringArray = OS.get_cmdline_user_args()) -> void:
+	if not args.has(String(coop_cfg.get("launch_arg", COOP_ARG_DEFAULT))) or Revive.next_item() != "":
+		return
+	var items: Dictionary = coop_cfg["launch_items"]
+	for item in items:
+		GameState.inventory.add(String(item), int(items[item]))
+
 
 func _choose_seed() -> void:
 	if seed_override >= 0:
@@ -303,27 +469,12 @@ func _build_world() -> void:
 	glow.omni_range = float(crater_cfg["light_range_m"])
 	glow.position = crater.position + Vector3.UP * float(crater_cfg["light_height_m"])
 	add_child(glow)
-	var traveler_cfg: Dictionary = scene_cfg["traveler"]
-	traveler = Traveler.new()
-	traveler.setup(GameState.controlled, _color(traveler_cfg["colors"][GameState.controlled]))
-	add_child(traveler)
-	traveler.position = _vec3(traveler_cfg["position"])
-	traveler.rotation_degrees.y = 180.0  # the nose box (-z) faces the camera
-	traveler.get_node("Pivot").visible = false  # the capsule: the mannequin replaces it
-	body_view = BodyView.new()
-	body_view.setup(scene_cfg["body"], _color(traveler_cfg["colors"][GameState.controlled]))
-	traveler.add_child(body_view)
-	var bomb_cfg: Dictionary = scene_cfg["bomb"]
-	var sphere := SphereMesh.new()
-	sphere.radius = float(bomb_cfg["radius_m"])
-	sphere.height = 2.0 * float(bomb_cfg["radius_m"])
-	bomb = MeshInstance3D.new()
-	bomb.name = "LavaBomb"
-	bomb.mesh = sphere
-	bomb.material_override = _glow(_color(bomb_cfg["color"]), float(bomb_cfg["emission_energy"]))
-	bomb.visible = false
-	add_child(bomb)
-	var cam_cfg: Dictionary = scene_cfg["camera"]
+	var ids: Array[String] = [GameState.controlled]
+	if coop:
+		ids.append(GameState.partner_of(GameState.controlled))
+	for i in ids.size():
+		lanes.append(_make_lane(ids[i], i))
+	var cam_cfg: Dictionary = coop_cfg["camera"] if coop else scene_cfg["camera"]
 	camera = Camera3D.new()
 	camera.fov = float(cam_cfg["fov"])
 	add_child(camera)
@@ -331,6 +482,41 @@ func _build_world() -> void:
 	camera.current = true
 	_camera_home = camera.position
 	_camera_look = _vec3(cam_cfg["look_at"])
+	_look_now = _camera_look
+
+
+## The lane of traveler `id`: its body, its mannequin on the rim (P1 left, P2 right in co-op) and
+## its bomb.
+func _make_lane(id: String, index: int) -> Lane:
+	var lane := Lane.new()
+	lane.id = id
+	lane.index = index
+	lane.side = (-1.0 if index == 0 else 1.0) if coop else 1.0
+	lane.body = BodyState.new(config, rng)
+	var traveler_cfg: Dictionary = scene_cfg["traveler"]
+	var color := _color(traveler_cfg["colors"][id])
+	lane.traveler = Traveler.new()
+	lane.traveler.setup(id, color)
+	add_child(lane.traveler)
+	var offset := Vector3(lane.side * float(coop_cfg["spacing_m"]), 0.0, 0.0) if coop else Vector3.ZERO
+	lane.traveler.position = _vec3(traveler_cfg["position"]) + offset
+	lane.traveler.rotation_degrees.y = 180.0  # the nose box (-z) faces the camera
+	lane.traveler.get_node("Pivot").visible = false  # the capsule: the mannequin replaces it
+	lane.body_view = BodyView.new()
+	lane.body_view.setup(scene_cfg["body"], color)
+	lane.traveler.add_child(lane.body_view)
+	var bomb_cfg: Dictionary = scene_cfg["bomb"]
+	var sphere := SphereMesh.new()
+	sphere.radius = float(bomb_cfg["radius_m"])
+	sphere.height = 2.0 * float(bomb_cfg["radius_m"])
+	lane.bomb = MeshInstance3D.new()
+	lane.bomb.name = "LavaBomb" if index == 0 else "LavaBomb%d" % (index + 1)
+	lane.bomb.mesh = sphere
+	lane.bomb.material_override = _glow(_color(bomb_cfg["color"]), float(bomb_cfg["emission_energy"]))
+	lane.bomb.visible = false
+	add_child(lane.bomb)
+	lane.directions = DIRECTIONS if not coop else {"left": ["p%d_left" % (index + 1)], "right": ["p%d_right" % (index + 1)]}
+	return lane
 
 
 func _build_ui() -> void:
@@ -341,54 +527,8 @@ func _build_ui() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
-	_flash = ColorRect.new()
-	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_flash.color = _color(ui["flash_color"], 0.0)
-	root.add_child(_flash)
-	var top := VBoxContainer.new()
-	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_top = float(ui["prompt_top_px"])
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(top)
-	_prompt = _label(int(ui["prompt_font_size"]), _color(ui["prompt_color"]))
-	top.add_child(_prompt)
-	var bar_size := _vec2(ui["bar_size"])
-	_bar = Control.new()
-	_bar.custom_minimum_size = bar_size
-	_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(_bar)
-	var bar_back := ColorRect.new()
-	bar_back.color = _color(ui["bar_back_color"])
-	bar_back.size = bar_size
-	bar_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar.add_child(bar_back)
-	_bar_fill = ColorRect.new()
-	_bar_fill.color = _color(ui["bar_color"])
-	_bar_fill.size = bar_size
-	_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar.add_child(_bar_fill)
-	_count_label = _label(int(ui["count_font_size"]), _color(ui["text_color"]))
-	top.add_child(_count_label)
-	var bottom := VBoxContainer.new()
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	bottom.offset_bottom = -float(ui["bottom_px"])
-	bottom.add_theme_constant_override("separation", int(ui["row_gap_px"]))
-	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(bottom)
-	_slots_row = HBoxContainer.new()
-	_slots_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_slots_row.add_theme_constant_override("separation", int(ui["tile_gap_px"]))
-	_slots_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom.add_child(_slots_row)
-	_tray_row = HBoxContainer.new()
-	_tray_row.name = "Tray"
-	_tray_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_tray_row.add_theme_constant_override("separation", int(ui["tile_gap_px"]))
-	_tray_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom.add_child(_tray_row)
+	for lane in lanes:
+		_build_lane_ui(lane, root)
 	_win_label = _label(int(ui["win_font_size"]), _color(ui["prompt_color"]))
 	_win_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_win_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -403,134 +543,302 @@ func _build_ui() -> void:
 	_style["slot"] = _box(_color(ui["slot_color"]), Color.TRANSPARENT, 0)
 
 
+## A lane's part of the screen: all of it in solo, its half in co-op. The prompt, bar and count at
+## the top; the slots and the tray at the bottom.
+func _build_lane_ui(lane: Lane, root: Control) -> void:
+	var u := _lane_ui
+	lane.panel = Control.new()
+	lane.panel.name = "Lane%d" % (lane.index + 1)
+	lane.panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(lane.panel)
+	if coop:
+		# (the far sides first: an anchor is held at the opposite one while that is still 0)
+		lane.panel.set_anchor_and_offset(SIDE_RIGHT, 0.5 * (lane.index + 1), 0.0)
+		lane.panel.set_anchor_and_offset(SIDE_LEFT, 0.5 * lane.index, 0.0)
+		lane.panel.set_anchor_and_offset(SIDE_BOTTOM, 1.0, 0.0)
+		lane.panel.set_anchor_and_offset(SIDE_TOP, 0.0, 0.0)
+	else:
+		lane.panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lane.flash = ColorRect.new()
+	lane.flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lane.flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lane.flash.color = _color(u["flash_color"], 0.0)
+	lane.panel.add_child(lane.flash)
+	var top := VBoxContainer.new()
+	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.offset_top = float(u["prompt_top_px"])
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lane.panel.add_child(top)
+	if coop:
+		lane.name_label = _label(int(u["name_font_size"]), _color(traveler_color_of(lane.id)))
+		lane.name_label.text = String(coop_cfg["texts"]["name"]) % [lane.index + 1, lane.id.capitalize()]
+		top.add_child(lane.name_label)
+	lane.prompt = _label(int(u["prompt_font_size"]), _color(u["prompt_color"]))
+	top.add_child(lane.prompt)
+	var bar_size := _vec2(u["bar_size"])
+	lane.bar = Control.new()
+	lane.bar.custom_minimum_size = bar_size
+	lane.bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	lane.bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(lane.bar)
+	var bar_back := ColorRect.new()
+	bar_back.color = _color(u["bar_back_color"])
+	bar_back.size = bar_size
+	bar_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lane.bar.add_child(bar_back)
+	lane.bar_fill = ColorRect.new()
+	lane.bar_fill.color = _color(u["bar_color"])
+	lane.bar_fill.size = bar_size
+	lane.bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lane.bar.add_child(lane.bar_fill)
+	lane.count_label = _label(int(u["count_font_size"]), _color(u["text_color"]))
+	top.add_child(lane.count_label)
+	if coop:
+		var revive_size := Vector2(bar_size.x, maxf(bar_size.y * 0.6, 6.0))
+		lane.revive_bar = Control.new()
+		lane.revive_bar.custom_minimum_size = revive_size
+		lane.revive_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		lane.revive_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lane.revive_bar.visible = false
+		top.add_child(lane.revive_bar)
+		var revive_back := ColorRect.new()
+		revive_back.color = _color(u["bar_back_color"])
+		revive_back.size = revive_size
+		revive_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lane.revive_bar.add_child(revive_back)
+		lane.revive_fill = ColorRect.new()
+		lane.revive_fill.color = _color(u["revive_bar_color"])
+		lane.revive_fill.size = Vector2(0.0, revive_size.y)
+		lane.revive_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lane.revive_bar.add_child(lane.revive_fill)
+		lane.note_label = _label(int(u["note_font_size"]), _color(u["note_color"]))
+		lane.note_label.visible = false
+		top.add_child(lane.note_label)
+	var bottom := VBoxContainer.new()
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bottom.offset_bottom = -float(u["bottom_px"])
+	bottom.add_theme_constant_override("separation", int(u["row_gap_px"]))
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lane.panel.add_child(bottom)
+	lane.slots_row = HBoxContainer.new()
+	(lane.slots_row as HBoxContainer).alignment = BoxContainer.ALIGNMENT_CENTER
+	lane.slots_row.add_theme_constant_override("separation", int(u["tile_gap_px"]))
+	lane.slots_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_child(lane.slots_row)
+	if coop:  # a long word's tray wraps inside the half
+		var flow := HFlowContainer.new()
+		flow.alignment = FlowContainer.ALIGNMENT_CENTER
+		flow.add_theme_constant_override("h_separation", int(u["tile_gap_px"]))
+		flow.add_theme_constant_override("v_separation", int(u["tile_gap_px"]))
+		lane.tray_row = flow
+	else:
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", int(u["tile_gap_px"]))
+		lane.tray_row = row
+	lane.tray_row.name = "Tray"
+	lane.tray_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_child(lane.tray_row)
+
+
+func traveler_color_of(id: String) -> Array:
+	return scene_cfg["traveler"]["colors"][id]
+
+
+# ---- Lanes ----
+
+## `lane`, or the first one when null (what the solo scene and the older tests mean).
+func _l(lane: Lane) -> Lane:
+	return lane if lane != null else lanes[0]
+
+
+func lane_of(id: String) -> Lane:
+	for lane in lanes:
+		if lane.id == id:
+			return lane
+	return null
+
+
+func other_lane(lane: Lane) -> Lane:
+	for other in lanes:
+		if other != lane:
+			return other
+	return null
+
+
 # ---- The word loop ----
 
-func _start_word() -> void:
-	word = draw.next_word(body, _last_word)
-	_last_word = word
-	word_seconds = timing.roll(word, difficulty)
-	time_left = word_seconds
-	var built: Dictionary = tray.build(word)
-	letters.assign(built["letters"])
-	tiles.assign(built["tiles"])
-	used.clear()
-	used.resize(tiles.size())
-	used.fill(false)
-	placed.clear()
-	cursor = 0
-	last_result = ""
-	_launch_bomb()
-	state = "word"
-	_build_word_ui()
-	_refresh()
-	word_started.emit(word)
+func _start_word(lane: Lane) -> void:
+	lane.word = draw.next_word(lane.body, lane.last_word)
+	lane.last_word = lane.word
+	lane.word_seconds = timing.roll(lane.word, difficulty)
+	lane.time_left = lane.word_seconds
+	var built: Dictionary = tray.build(lane.word)
+	lane.letters.assign(built["letters"])
+	lane.tiles.assign(built["tiles"])
+	lane.used.clear()
+	lane.used.resize(lane.tiles.size())
+	lane.used.fill(false)
+	lane.placed.clear()
+	lane.cursor = 0
+	lane.last_result = ""
+	_launch_bomb(lane)
+	lane.phase = "word"
+	_build_word_ui(lane)
+	_refresh_lane(lane)
+	word_started.emit(lane.word)
 
 
-## The word is over: "correct", "wrong" (every slot filled, not the word) or "timeout".
-func _resolve(result: String) -> void:
-	last_result = result
+## The word is over: "correct", "wrong" (every slot filled, not the word) or "timeout". A traveler
+## who now has words_to_win is done (co-op: safe; solo: the scene is won).
+func _resolve(lane: Lane, result: String) -> void:
+	lane.last_result = result
 	var correct := result == "correct"
-	var gained: int = draw.count_for(word, correct)
-	count += gained
+	var gained: int = draw.count_for(lane.word, correct)
+	lane.count += gained
 	if correct:
-		_say(String(ui["plus_text"]) % gained, false)
-		_bomb_go("veer", _vec3(scene_cfg["bomb"]["veer_to"]), float(scene_cfg["bomb"]["veer_s"]), float(scene_cfg["bomb"]["veer_arc_m"]))
+		_say(String(ui["plus_text"]) % gained, false, lane)
+		var bomb_cfg: Dictionary = scene_cfg["bomb"]
+		var veer := _vec3(bomb_cfg["veer_to"])
+		veer.x *= lane.side
+		_bomb_go(lane, "veer", veer, float(bomb_cfg["veer_s"]), float(bomb_cfg["veer_arc_m"]))
 	elif result != "timeout":
-		_bomb_go("drop", _bomb_target(), float(scene_cfg["bomb"]["miss_drop_s"]), 0.0)
-	_stop_repeat()
-	if draw.is_done(count, MODE):
-		state = "won"
-		_refresh()
-		word_resolved.emit(word, result)
-		won.emit()
+		_bomb_go(lane, "drop", _bomb_target(lane), float(scene_cfg["bomb"]["miss_drop_s"]), 0.0)
+	_stop_repeat(lane)
+	if draw.is_done(lane.count, mode):
+		lane.phase = "done"
+		if coop:
+			_refresh_lane(lane)
+			word_resolved.emit(lane.word, result)
+			_check_win()
+		else:
+			_phase = "won"
+			_refresh()
+			word_resolved.emit(lane.word, result)
+			won.emit()
 		return
-	state = "gap"
-	state_left = float(scene_cfg["gap_s"])
-	_refresh()
+	lane.phase = "gap"
+	lane.hold_left = float(scene_cfg["gap_s"])
+	_refresh_lane(lane)
 	if result == "timeout":
-		_land_on_traveler()  # at once; a wrong word lands when its bomb has dropped (_step_bomb)
-	word_resolved.emit(word, result)
+		_land_on_traveler(lane)  # at once; a wrong word lands when its bomb has dropped (_step_bomb)
+	word_resolved.emit(lane.word, result)
 
 
 func is_won() -> bool:
-	return state == "won"
+	return _phase == "won"
 
 
 func words_to_win() -> int:
-	return draw.words_to_win(MODE)
+	return draw.words_to_win(mode)
+
+
+## Co-op: true when every traveler who is not dead has words_to_win and nobody is downed (a dead
+## traveler is left out); false while a cutscene or slump is still playing, and when everybody is dead.
+func win_condition_met() -> bool:
+	var any_left := false
+	for lane in lanes:
+		match traveler_state(lane.id):
+			DEAD:
+				continue
+			DOWNED:
+				return false
+		if lane.phase == "cutscene" or lane.phase == "slump" or not draw.is_done(lane.count, mode):
+			return false
+		any_left = true
+	return any_left
+
+
+func _check_win() -> void:
+	if _phase == "play" and win_condition_met():
+		_phase = "won"
+		_refresh()
+		won.emit()
 
 
 # ---- Tray input (the keys and the mouse end up here) ----
 
-## A tray key: "left", "right", "place" or "back". Only while a word is up.
-func press(action: String) -> void:
-	if state != "word":
+## A tray key: "left", "right", "place" or "back". Only while a word is up (the reviver's tiles are
+## locked, but not the cursor).
+func press(action: String, lane: Lane = null) -> void:
+	lane = _l(lane)
+	if lane.phase != "word":
 		return
 	match action:
 		"left", "right":
-			cursor = _next_free(cursor, -1 if action == "left" else 1)
-			_refresh()
+			lane.cursor = _next_free(lane, lane.cursor, -1 if action == "left" else 1)
+			_refresh_lane(lane)
 		"place":
-			if place_tile(cursor):
-				if used[cursor] and state == "word":
-					cursor = _next_free(cursor, 1)
-				_refresh()
+			if place_tile(lane.cursor, lane):
+				if lane.used[lane.cursor] and lane.phase == "word":
+					lane.cursor = _next_free(lane, lane.cursor, 1)
+				_refresh_lane(lane)
 		"back":
-			take_back_last()
+			take_back_last(lane)
 
 
-## Puts tray tile `index` in the next empty slot. False if it cannot go (used, no word, full).
-## The last slot filled checks the word at once.
-func place_tile(index: int) -> bool:
-	if state != "word" or index < 0 or index >= tiles.size() or used[index] or placed.size() >= letters.size():
+## True while this lane's traveler is reviving the partner: their tiles are locked.
+func is_reviving(lane: Lane = null) -> bool:
+	lane = _l(lane)
+	return revive != null and revive.is_channeling() and revive.rescuer == lane.id
+
+
+## Puts tray tile `index` in the next empty slot. False if it cannot go (used, no word, full,
+## the lane is reviving). The last slot filled checks the word at once.
+func place_tile(index: int, lane: Lane = null) -> bool:
+	lane = _l(lane)
+	if lane.phase != "word" or is_reviving(lane) or index < 0 or index >= lane.tiles.size() or lane.used[index] or lane.placed.size() >= lane.letters.size():
 		return false
-	used[index] = true
-	placed.append(index)
-	if placed.size() == letters.size():
+	lane.used[index] = true
+	lane.placed.append(index)
+	if lane.placed.size() == lane.letters.size():
 		var spelled: Array[String] = []
-		for i in placed:
-			spelled.append(tiles[i])
-		_resolve("correct" if spelled == letters else "wrong")
+		for i in lane.placed:
+			spelled.append(lane.tiles[i])
+		_resolve(lane, "correct" if spelled == lane.letters else "wrong")
 	else:
-		_refresh()
+		_refresh_lane(lane)
 	return true
 
 
 ## Takes back the last placed tile. False if none.
-func take_back_last() -> bool:
-	if state != "word" or placed.is_empty():
+func take_back_last(lane: Lane = null) -> bool:
+	lane = _l(lane)
+	if lane.phase != "word" or is_reviving(lane) or lane.placed.is_empty():
 		return false
-	used[placed.pop_back()] = false
-	_refresh()
+	lane.used[lane.placed.pop_back()] = false
+	_refresh_lane(lane)
 	return true
 
 
 ## Takes back the tile in slot `slot` and every tile after it. False if that slot is empty.
-func take_back_from(slot: int) -> bool:
-	if state != "word" or slot < 0 or slot >= placed.size():
+func take_back_from(slot: int, lane: Lane = null) -> bool:
+	lane = _l(lane)
+	if lane.phase != "word" or is_reviving(lane) or slot < 0 or slot >= lane.placed.size():
 		return false
-	while placed.size() > slot:
-		used[placed.pop_back()] = false
-	_refresh()
+	while lane.placed.size() > slot:
+		lane.used[lane.placed.pop_back()] = false
+	_refresh_lane(lane)
 	return true
 
 
-## The mouse on tray tile `index`.
-func click_tile(index: int) -> void:
-	place_tile(index)
+## The mouse on tray tile `index` (of `lane`'s tray).
+func click_tile(index: int, lane: Lane = null) -> void:
+	place_tile(index, lane)
 
 
-## The mouse on answer slot `slot`.
-func click_slot(slot: int) -> void:
-	take_back_from(slot)
+## The mouse on answer slot `slot` (of `lane`'s answer).
+func click_slot(slot: int, lane: Lane = null) -> void:
+	take_back_from(slot, lane)
 
 
 ## The next unused tile from `from` in direction `step` (wrapping); `from` itself if all are used.
-func _next_free(from: int, step: int) -> int:
-	var n := tiles.size()
+func _next_free(lane: Lane, from: int, step: int) -> int:
+	var n := lane.tiles.size()
 	for k in range(1, n + 1):
 		var i := posmod(from + step * k, n)
-		if not used[i]:
+		if not lane.used[i]:
 			return i
 	return from
 
@@ -540,17 +848,66 @@ func _unhandled_input(event: InputEvent) -> void:
 		open_pause_menu()
 		get_viewport().set_input_as_handled()
 		return
+	if coop:
+		_coop_input(event)
+		return
 	var action := tray_action(event)
 	if action == "":
 		return
 	get_viewport().set_input_as_handled()
 	press(action)
 	if DIRECTIONS.has(action):
-		_hold = {"action": action}
-		_hold_left = _repeat_delay
+		_start_repeat(lanes[0], action)
 
 
-## The tray action `event` presses: "left", "right", "place", "back" or "".
+## Co-op: each player's own actions reach their own lane only (select_* is not used: it holds both
+## players' keys). The give action: G and R2 of pad 0 are P1's, R2 of pad 1 and `p2_give` P2's.
+func _coop_input(event: InputEvent) -> void:
+	for lane in lanes:
+		var action := coop_action(event, lane)
+		if action == "":
+			continue
+		get_viewport().set_input_as_handled()
+		press(action, lane)
+		if action == "left" or action == "right":
+			_start_repeat(lane, action)
+		return
+	var giver := give_lane(event)
+	if giver != null:
+		get_viewport().set_input_as_handled()
+		press_give(giver)
+
+
+## The tray action of `lane`'s player that `event` presses: "left", "right", "place", "back" or "".
+func coop_action(event: InputEvent, lane: Lane) -> String:
+	var p := "p%d_" % (lane.index + 1)
+	if InputPrompts.pressed(event, p + "left"):
+		return "left"
+	if InputPrompts.pressed(event, p + "right"):
+		return "right"
+	if event.is_action_pressed(p + "pick"):
+		return "place"
+	if event.is_action_pressed("tray_back" if lane.index == 0 else "p2_tray_back"):
+		return "back"
+	return ""
+
+
+## The lane whose player `event` gives with: G is P1's, `p2_give` P2's; an R2 pull belongs to the
+## player whose pad it came from (pad 1 is P2's, any other P1's). Null if it is no give.
+func give_lane(event: InputEvent) -> Lane:
+	if lanes.size() < 2:
+		return null
+	if event is InputEventKey:
+		if event.is_action_pressed("p2_give"):
+			return lanes[1]
+		if event.is_action_pressed("give"):
+			return lanes[0]
+	elif event is InputEventJoypadMotion and InputPrompts.pressed(event, "give"):
+		return lanes[1] if event.device == 1 else lanes[0]
+	return null
+
+
+## The tray action `event` presses in solo: "left", "right", "place", "back" or "".
 static func tray_action(event: InputEvent) -> String:
 	for direction in DIRECTIONS:
 		for name in DIRECTIONS[direction]:
@@ -563,144 +920,153 @@ static func tray_action(event: InputEvent) -> String:
 	return ""
 
 
+func _start_repeat(lane: Lane, action: String) -> void:
+	lane.hold = {"action": action}
+	lane.hold_repeat_left = _repeat_delay
+
+
 ## A held direction steps again after the backpack list's repeat_delay, then every repeat_interval;
 ## it ends when none of its actions is held.
-func _advance_repeat(delta: float) -> void:
-	if _hold.is_empty():
+func _advance_repeat(lane: Lane, delta: float) -> void:
+	if lane.hold.is_empty():
 		return
 	var held := false
-	for name in DIRECTIONS[_hold["action"]]:
+	for name in lane.directions[lane.hold["action"]]:
 		held = held or Input.is_action_pressed(name)
-	if not held or state != "word":
-		_stop_repeat()
+	if not held or lane.phase != "word":
+		_stop_repeat(lane)
 		return
-	_hold_left -= delta
-	if _hold_left > 0.00001:
+	lane.hold_repeat_left -= delta
+	if lane.hold_repeat_left > 0.00001:
 		return
-	_hold_left = maxf(_hold_left + _repeat_interval, 0.0)
-	press(_hold["action"])
+	lane.hold_repeat_left = maxf(lane.hold_repeat_left + _repeat_interval, 0.0)
+	press(lane.hold["action"], lane)
 
 
-func _stop_repeat() -> void:
-	_hold = {}
+func _stop_repeat(lane: Lane) -> void:
+	lane.hold = {}
 
 
-func repeating() -> bool:
-	return not _hold.is_empty()
+func repeating(lane: Lane = null) -> bool:
+	return not _l(lane).hold.is_empty()
 
 
 # ---- The lava bomb ----
 
-func _bomb_target() -> Vector3:
-	return traveler.position + Vector3.UP * float(scene_cfg["bomb"]["target_height_m"])
+func _bomb_target(lane: Lane = null) -> Vector3:
+	lane = _l(lane)
+	return lane.traveler.position + Vector3.UP * float(scene_cfg["bomb"]["target_height_m"])
 
 
-func _launch_bomb() -> void:
-	bomb_launches += 1
-	bomb.visible = true
-	bomb.scale = Vector3.ONE
-	_bomb_mode = "arc"
-	_bomb_from = _vec3(scene_cfg["bomb"]["from"])
-	_bomb_to = _bomb_target()
-	_arc_m = float(scene_cfg["bomb"]["arc_height_m"])
-	_bomb_place(0.0)
+func _launch_bomb(lane: Lane) -> void:
+	lane.bomb_launches += 1
+	lane.bomb.visible = true
+	lane.bomb.scale = Vector3.ONE
+	lane.bomb_mode = "arc"
+	lane.bomb_from = _vec3(scene_cfg["bomb"]["from"])
+	lane.bomb_to = _bomb_target(lane)
+	lane.arc_m = float(scene_cfg["bomb"]["arc_height_m"])
+	_bomb_place(lane, 0.0)
 
 
-## Puts the bomb at `u` (0..1) along its flight.
-func _bomb_place(u: float) -> void:
-	bomb.position = _bomb_from.lerp(_bomb_to, u) + Vector3.UP * _arc_m * 4.0 * u * (1.0 - u)
+## Puts the lane's bomb at `u` (0..1) along its flight.
+func _bomb_place(lane: Lane, u: float) -> void:
+	lane.bomb.position = lane.bomb_from.lerp(lane.bomb_to, u) + Vector3.UP * lane.arc_m * 4.0 * u * (1.0 - u)
 
 
-func _bomb_go(mode: String, to: Vector3, seconds: float, arc: float) -> void:
-	_bomb_mode = mode
-	_bomb_from = bomb.position
-	_bomb_to = to
-	_arc_m = arc
-	_bomb_t = 0.0
-	_bomb_total = maxf(seconds, 0.001)
+func _bomb_go(lane: Lane, bomb_mode: String, to: Vector3, seconds: float, arc: float) -> void:
+	lane.bomb_mode = bomb_mode
+	lane.bomb_from = lane.bomb.position
+	lane.bomb_to = to
+	lane.arc_m = arc
+	lane.bomb_t = 0.0
+	lane.bomb_total = maxf(seconds, 0.001)
 
 
 ## The bomb's own flights after the word: veering aside, dropping on the traveler, splashing.
-func _step_bomb(delta: float) -> void:
-	if _bomb_mode == "" or _bomb_mode == "arc":
+func _step_bomb(lane: Lane, delta: float) -> void:
+	if lane.bomb_mode == "" or lane.bomb_mode == "arc":
 		return
-	_bomb_t += delta
-	var u := minf(_bomb_t / _bomb_total, 1.0)
-	if _bomb_mode == "splash":
-		bomb.scale = Vector3.ONE * lerpf(1.0, float(scene_cfg["bomb"]["splash_scale"]), u)
+	lane.bomb_t += delta
+	var u := minf(lane.bomb_t / lane.bomb_total, 1.0)
+	if lane.bomb_mode == "splash":
+		lane.bomb.scale = Vector3.ONE * lerpf(1.0, float(scene_cfg["bomb"]["splash_scale"]), u)
 		if u >= 1.0:
-			bomb.visible = false
-			_bomb_mode = ""
+			lane.bomb.visible = false
+			lane.bomb_mode = ""
 		return
-	_bomb_place(u)
+	_bomb_place(lane, u)
 	if u < 1.0:
 		return
-	if _bomb_mode == "drop":
-		_land_on_traveler()
+	if lane.bomb_mode == "drop":
+		_land_on_traveler(lane)
 	else:
-		_splash()
+		_splash(lane)
 
 
-func _splash() -> void:
-	_bomb_mode = "splash"
-	_bomb_t = 0.0
-	_bomb_total = float(scene_cfg["bomb"]["splash_s"])
+func _splash(lane: Lane) -> void:
+	lane.bomb_mode = "splash"
+	lane.bomb_t = 0.0
+	lane.bomb_total = float(scene_cfg["bomb"]["splash_s"])
 
 
 ## The bomb hits: the red flash, the body's flash and the cost of the miss (_apply_miss).
-func _land_on_traveler() -> void:
-	bomb.position = _bomb_target()
-	_splash()
-	_flash_left = float(ui["flash_s"])
-	_flash.color.a = float(ui["flash_alpha"])
-	body_view.flash(_color(scene_cfg["traveler"]["hit_tint"]), float(scene_cfg["traveler"]["hit_flash_s"]))
-	_apply_miss(word)
+func _land_on_traveler(lane: Lane) -> void:
+	lane.bomb.position = _bomb_target(lane)
+	_splash(lane)
+	lane.flash_left = float(ui["flash_s"])
+	lane.flash.color.a = float(ui["flash_alpha"])
+	lane.body_view.flash(_color(scene_cfg["traveler"]["hit_tint"]), float(scene_cfg["traveler"]["hit_flash_s"]))
+	_apply_miss(lane.word, lane)
 
 
-## What a miss of `entry` costs. A body-part word: 1 heart, then body_state.hit(): every piece it
-## took is hidden, a stump caps the part that was hit, with a blood burst and a pool. A gamble:
-## its miss_hearts and a blood patch on the body, no piece. Then "-1 ♥" floats up. A fatal part
-## makes the traveler dead (its cutscene takes the piece, not the body view here), 0 hearts makes
-## it downed (the slump); once nobody is left standing the deer comes (_visual_over). Nothing
-## happens once the scene is won or the ending has begun.
-func _apply_miss(entry: Dictionary) -> void:
-	if entry.is_empty() or state == "won" or is_ending():
+## What a miss of `entry` costs `lane`'s traveler. A body-part word: 1 heart, then body_state.hit():
+## every piece it took is hidden, a stump caps the part that was hit, with a blood burst and a pool.
+## A gamble: its miss_hearts and a blood patch on the body, no piece. Then "-1 ♥" floats up. A fatal
+## part makes the traveler dead (its cutscene takes the piece, not the body view here), 0 hearts
+## makes it downed (the slump); once nobody is left standing the deer comes (_visual_over). Nothing
+## happens once the scene is won or the ending has begun, or to a lane that is already done,
+## downed or dead.
+func _apply_miss(entry: Dictionary, lane: Lane = null) -> void:
+	lane = _l(lane)
+	if entry.is_empty() or _phase == "won" or _phase == "deer" or ["cutscene", "slump", "downed", "dead", "done"].has(lane.phase):
 		return
 	var fx: Dictionary = scene_cfg["body"]["fx"]
 	var hearts := 1
 	var fatal := false
 	if draw.is_gamble(entry):
 		hearts = int(entry.get("miss_hearts", 1))
-		var patch: MeshInstance3D = body_view.splatter()
+		var patch: MeshInstance3D = lane.body_view.splatter()
 		HitFx.blood(self, gore, patch.global_position, float(fx["gamble_blood"]))
 	else:
-		var result: Dictionary = body.hit(String(entry["part"]))
-		hits.append(result)
+		var result: Dictionary = lane.body.hit(String(entry["part"]))
+		lane.hits.append(result)
 		fatal = bool(result["dead"])
 		var removed: Array = result["removed"]
 		if not fatal:
 			for r in removed:
-				body_view.remove_part(String(r["part"]), String(r["side"]))
+				lane.body_view.remove_part(String(r["part"]), String(r["side"]))
 			if not removed.is_empty():
-				for piece_name in body_view.pieces_for(String(removed[0]["part"]), String(removed[0]["side"])):
-					body_view.add_stump(piece_name)
-					var at: Vector3 = body_view.joint_world(piece_name)
+				for piece_name in lane.body_view.pieces_for(String(removed[0]["part"]), String(removed[0]["side"])):
+					lane.body_view.add_stump(piece_name)
+					var at: Vector3 = lane.body_view.joint_world(piece_name)
 					HitFx.blood(self, gore, at, float(fx["part_blood"]))
-					_add_pool(at)
-	var id := GameState.controlled
+					_add_pool(at, lane)
+	var id := lane.id
 	GameState.damage_units(id, hearts * GameState.units_per_heart(), String(entry.get("en", "")))
-	_say(String(ui["hit_float_text"]), true)
-	_stop_repeat()
+	_say(String(ui["hit_float_text"]), true, lane)
+	_stop_repeat(lane)
 	if fatal:
 		_set_traveler_state(id, DEAD)
-		_begin_cutscene(cutscene_for(String(entry["part"])))
+		_begin_cutscene(cutscene_for(String(entry["part"])), lane)
 	elif GameState.is_downed(id):
 		_set_traveler_state(id, DOWNED)
-		_begin_slump()
+		_begin_slump(lane)
+		_start_countdown(lane)
 
 
 ## A small blood pool on the rock under world position `at`.
-func _add_pool(at: Vector3) -> void:
+func _add_pool(at: Vector3, lane: Lane) -> void:
 	var pool_cfg: Dictionary = scene_cfg["body"]["pool"]
 	var disc := CylinderMesh.new()
 	disc.top_radius = float(pool_cfg["radius_m"])
@@ -709,15 +1075,18 @@ func _add_pool(at: Vector3) -> void:
 	var pool := Traveler.gray_mesh(disc, _color(pool_cfg["color"]))
 	pool.name = "BloodPool"
 	add_child(pool)
-	pool.global_position = Vector3(at.x, traveler.position.y + float(pool_cfg["lift_m"]), traveler.position.z + float(pool_cfg["z_offset_m"]))
-	pools.append(pool)
+	pool.global_position = Vector3(at.x, lane.traveler.position.y + float(pool_cfg["lift_m"]), lane.traveler.position.z + float(pool_cfg["z_offset_m"]))
+	lane.pools.append(pool)
 
 
 # ---- Down, dead and the deer (D3b) ----
 
-## The travelers this scene plays (solo: the one the player controls). D4 adds the partner.
+## The travelers this scene plays (solo: the one the player controls; co-op: both).
 func _travelers_in_play() -> Array[String]:
-	return [GameState.controlled]
+	var ids: Array[String] = []
+	for lane in lanes:
+		ids.append(lane.id)
+	return ids
 
 
 func traveler_state(id: String) -> String:
@@ -732,9 +1101,9 @@ func is_traveler_dead(id: String) -> bool:
 	return traveler_state(id) == DEAD
 
 
-## Only a downed traveler can be revived (D4); a dead one never.
+## Only a downed traveler can be revived (the data's revive_allowed, in co-op); a dead one never.
 func can_revive(id: String) -> bool:
-	return traveler_state(id) == DOWNED
+	return traveler_state(id) == DOWNED and bool(config.get("revive_allowed", true))
 
 
 ## True when no traveler in play is still standing.
@@ -747,6 +1116,9 @@ func nobody_standing() -> bool:
 
 func _set_traveler_state(id: String, new_state: String) -> void:
 	traveler_states[id] = new_state
+	if coop and hearts_hud != null and new_state == DEAD:  # GameState still holds a dead traveler's hearts
+		var grey: Dictionary = coop_cfg["hearts_greyed"]
+		hearts_hud.set_greyed(id, true, _color(grey["outline_color"]), _color(grey["name_color"]))
 	traveler_state_changed.emit(id, new_state)
 
 
@@ -758,74 +1130,161 @@ func cutscene_for(part: String) -> String:
 	return ""
 
 
-## The fatal word's cutscene: input and bombs are over, the camera pushes in (cutscene.gd).
-func _begin_cutscene(kind: String) -> void:
+## The fatal word's cutscene: input and bombs of this lane are over, the camera pushes in
+## (cutscene.gd); in co-op the other lane's bar and bomb wait until it is over.
+func _begin_cutscene(kind: String, lane: Lane = null) -> void:
+	lane = _l(lane)
 	var cutscenes: Dictionary = scene_cfg["cutscenes"]
 	if not cutscenes["kinds"].has(kind):
 		push_error("fatal word with no cutscene kind '%s': slumping instead" % kind)
-		_begin_slump()
+		_begin_slump(lane)
 		return
 	var crater_cfg: Dictionary = scene_cfg["crater"]
-	cutscene = Cutscene.new(kind, cutscenes, {
-		"host": self, "view": body_view, "camera": camera, "camera_pos": _camera_home, "camera_look": _camera_look,
-		"anchor": traveler.position, "gore": gore, "rng": rng,
+	_camera_back = {}
+	lane.cutscene = Cutscene.new(kind, cutscenes, {
+		"host": self, "view": lane.body_view, "camera": camera, "camera_pos": _camera_home, "camera_look": _camera_look,
+		"anchor": lane.traveler.position, "gore": gore, "rng": rng,
 		"crater_center": _vec3(crater_cfg["center"]), "crater_radius": float(crater_cfg["radius"]),
 	})
 	cutscene_kinds.append(kind)
-	state = "cutscene"
-	state_left = float(scene_cfg["ending"]["cutscene_hold_s"])
+	_leave_intro()
+	lane.phase = "cutscene"
+	lane.hold_left = float(scene_cfg["ending"]["cutscene_hold_s"])
 	_refresh()
 	cutscene_started.emit(kind)
 
 
 ## A downed traveler's body slumps, alive.
-func _begin_slump() -> void:
-	body_view.slump()
-	state = "slump"
-	state_left = body_view.slump_seconds() + float(scene_cfg["ending"]["slump_hold_s"])
+func _begin_slump(lane: Lane = null) -> void:
+	lane = _l(lane)
+	lane.body_view.slump()
+	_leave_intro()
+	lane.phase = "slump"
+	lane.hold_left = lane.body_view.slump_seconds() + float(scene_cfg["ending"]["slump_hold_s"])
 	_refresh()
 
 
-## The cutscene or the slump is over. Nobody left standing (always, in solo): the deer. D4 adds
-## the co-op case where the partner still stands and the scene goes on.
-func _visual_over() -> void:
+## A miss landed before the intro was over (tests): the ending goes on from here, the intro does not.
+func _leave_intro() -> void:
+	if _phase == "intro":
+		_phase = "play"
+
+
+## The lane's cutscene or slump is over. Nobody left standing (always, in solo): the deer. In
+## co-op the partner may still stand: the lane then lies downed (waiting for a revive) or dead, the
+## camera eases home and the scene goes on (or is won).
+func _visual_over(lane: Lane) -> void:
+	if _phase != "play":
+		return
+	lane.phase = "dead" if traveler_state(lane.id) == DEAD else "downed"
 	if nobody_standing():
-		_begin_deer()
+		_begin_deer(lane)
+		return
+	var other := other_lane(lane)
+	if traveler_state(lane.id) == DEAD and fatal_kills_partner() and other != null and traveler_state(other.id) == UP:
+		_begin_partner_ending(lane, other)
+		return
+	_refresh_lane(lane)
+	if lane.cutscene != null:
+		_camera_back = {"t": 0.0, "from_pos": camera.position, "from_look": _look_now}
+	_check_win()
 
 
-## The ash thickens and the white deer (foraging.monster, the id in disaster.monster) comes.
-func _begin_deer() -> void:
+## Co-op: after a cutscene the camera eases from its close view back home over ending.camera_back_s.
+func _step_camera_back(delta: float) -> void:
+	if _camera_back.is_empty():
+		return
+	for lane in lanes:
+		if lane.phase == "cutscene":
+			_camera_back = {}
+			return
+	_camera_back["t"] += delta
+	var u := smoothstep(0.0, 1.0, float(_camera_back["t"]) / maxf(float(scene_cfg["ending"]["camera_back_s"]), 0.001))
+	_look_now = (_camera_back["from_look"] as Vector3).lerp(_camera_look, u)
+	camera.look_at_from_position((_camera_back["from_pos"] as Vector3).lerp(_camera_home, u), _look_now)
+	if u >= 1.0:
+		_camera_back = {}
+
+
+## The ash thickens and the white deer (foraging.monster, the id in disaster.monster) comes for
+## `lane`'s traveler (the last to go down); in co-op it eats the other body too (nobody stands).
+func _begin_deer(lane: Lane = null) -> void:
+	lane = _l(lane)
+	ending_kind = "deer"
+	_start_ending(lane, null)
+
+
+## D4-ii: the deer eats `victim` (downed or dead), then turns on `live` (standing) and tears them
+## apart.
+func _begin_partner_ending(victim: Lane, live: Lane) -> void:
+	ending_kind = "partner"
+	partner_victim = victim.id
+	partner_live = live.id
+	live.phase = "ending"  # no words, no input
+	_start_ending(victim, live)
+	partner_ending_started.emit(victim.id, live.id)
+
+
+func _start_ending(lane: Lane, live: Lane) -> void:
 	var monster: Dictionary = Content.mountain(GameState.game_id)["foraging"]["monster"]
 	if String(monster["id"]) != String(config["monster"]):
 		push_error("disaster.monster '%s' is not foraging.monster '%s'" % [config["monster"], monster["id"]])
-	var from_pos := camera.position
-	var from_look: Vector3 = _camera_look if cutscene == null else cutscene.last_look
-	deer_ending = DeerEnding.new(scene_cfg["ending"], monster, {
-		"host": self, "view": body_view, "camera": camera, "anchor": traveler.position, "gore": gore,
-		"camera_from_pos": from_pos, "camera_from_look": from_look,
+	var ctx := {
+		"host": self, "view": lane.body_view, "camera": camera, "anchor": lane.traveler.position, "gore": gore,
+		"camera_from_pos": camera.position, "camera_from_look": _look_now,
 		"camera_pos": _camera_home, "camera_look": _camera_look,
-	})
-	state = "deer"
+	}
+	if coop:
+		ctx["mirror"] = -lane.side  # the deer comes from the outer side of whom it eats
+		_silence_lanes()
+		if live != null:
+			ctx["live"] = {"view": live.body_view, "anchor": live.traveler.position, "pool": _add_pool.bind(live)}
+		else:
+			var extra: Array = []
+			for other in lanes:
+				if other != lane and other.body_view.root.visible:
+					extra.append({"view": other.body_view, "anchor": other.traveler.position})
+			ctx["extra"] = extra
+	deer_ending = DeerEnding.new(scene_cfg["ending"], monster, ctx)
+	_camera_back = {}
+	_phase = "deer"
 	_refresh()
 	deer_started.emit()
 
 
-## True from the fatal landing on: a cutscene, a slump or the deer (no pause, no input).
+## Co-op ending: bombs, words, countdowns, the revive channel and held directions all stop.
+func _silence_lanes() -> void:
+	if revive != null:
+		revive.cancel()
+	for lane in lanes:
+		_stop_repeat(lane)
+		_clear_countdown(lane)
+		lane.bomb.visible = false
+		lane.bomb_mode = ""
+
+
+func fatal_kills_partner() -> bool:
+	return bool(config.get("fatal_kills_partner", true))
+
+
+## True from the fatal landing on in solo (a cutscene, a slump or the deer: no pause, no input). In
+## co-op only the deer: the other traveler plays on, and the pause is shared.
 func is_ending() -> bool:
 	return state == "cutscene" or state == "slump" or state == "deer"
 
 
-## True while the bomb is on screen.
-func bomb_flying() -> bool:
-	return bomb.visible
+## True while a lane's bomb is on screen (the first lane's, or `lane`'s).
+func bomb_flying(lane: Lane = null) -> bool:
+	return _l(lane).bomb.visible
 
 
-func _say(text: String, is_hit: bool) -> void:
-	last_float = text
+func _say(text: String, is_hit: bool, lane: Lane = null) -> void:
+	lane = _l(lane)
+	lane.last_float = text
 	var cfg: Dictionary = scene_cfg["float"].duplicate()
 	if is_hit:
 		cfg["color"] = cfg["hit_color"]
-	FloatLabel.make(self, text, traveler.position + Vector3.UP * float(cfg["height_m"]), cfg)
+	FloatLabel.make(self, text, lane.traveler.position + Vector3.UP * float(cfg["height_m"]), cfg)
 
 
 func _shake() -> void:
@@ -834,46 +1293,198 @@ func _shake() -> void:
 	camera.position = _camera_home + Vector3(sin(_elapsed * hz * TAU), cos(_elapsed * hz * 1.3 * TAU), 0.0) * amp
 
 
+# ---- Reviving (co-op) ----
+
+## Where each traveler stands over (x, z), for the revive's reach.
+func _positions() -> Dictionary:
+	var positions := {}
+	for lane in lanes:
+		positions[lane.id] = Vector2(lane.traveler.position.x, lane.traveler.position.z)
+	return positions
+
+
+## Whether `lane`'s traveler can give now: standing, and not in the middle of going down or dying.
+func can_give(lane: Lane) -> bool:
+	return coop and _phase == "play" and traveler_state(lane.id) == UP and ["word", "gap", "done"].has(lane.phase)
+
+
+## The give action of `lane`'s player: starts the revive channel on the downed partner with a
+## 쌍화탕 or 공진단 from the backpack (Revive.press), or shows the "No 쌍화탕 or 공진단 to revive."
+## note on their half. Returns what Revive.press returns: "started", "busy", "no_item" or "none"
+## (nobody downed to give to, or revive_allowed is off).
+func press_give(lane: Lane = null) -> String:
+	lane = _l(lane)
+	var other := other_lane(lane)
+	if not can_give(lane) or other == null or not can_revive(other.id):
+		return "none"
+	var result: String = revive.press(lane.id, _positions())
+	if result == "no_item":
+		revive_lane = lane
+	elif result == "started":
+		revive_lane = lane
+		_stop_repeat(lane)
+	return result
+
+
+## The channel's countdown and its outcome (Revive.tick). Waits while a cutscene plays.
+func _step_revive(delta: float) -> void:
+	if revive == null:
+		return
+	var rescuer: String = revive.rescuer if revive.is_channeling() else ""
+	for event in revive.tick(0.0 if _cutscene_playing() else delta, rescuer, _positions()):
+		match String(event["event"]):
+			"revived":
+				_on_revived(lane_of(String(event["id"])))
+			"cancelled":
+				if String(event["why"]) != "gone":
+					revive.note = String(coop_cfg["texts"]["interrupted"])
+					revive.note_left = revive.note_s
+
+
+## A downed traveler stands up again (hearts and the elixir were taken in Revive.tick): the body
+## rises, their own count goes on with a new word after the gap.
+func _on_revived(lane: Lane) -> void:
+	if lane == null:
+		return
+	traveler_states[lane.id] = UP
+	_clear_countdown(lane)
+	lane.body_view.unslump()
+	lane.phase = "gap"
+	lane.hold_left = float(scene_cfg["gap_s"])
+	_refresh()
+	traveler_state_changed.emit(lane.id, UP)
+
+
+# ---- The downed countdown (co-op, D4-ii) ----
+
+## A traveler is downed: downed_countdown_s starts (0 or less = off) with its big number over the body.
+func _start_countdown(lane: Lane) -> void:
+	var seconds := float(config.get("downed_countdown_s", 0.0))
+	if not coop or seconds <= 0.0:
+		return
+	lane.downed_left = seconds
+	if lane.countdown_label == null:
+		var look: Dictionary = coop_cfg["countdown"]
+		var label := Label3D.new()
+		label.name = "DownedCountdown"
+		label.font = FONT
+		label.font_size = int(look["font_size"])
+		label.pixel_size = float(look["pixel_size"])
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.shaded = false
+		label.no_depth_test = true
+		label.render_priority = int(look["render_priority"])
+		label.outline_render_priority = int(look["render_priority"]) - 1
+		label.outline_size = 24
+		label.outline_modulate = Color(0.08, 0.06, 0.1)
+		label.modulate = _color(look["color"])
+		add_child(label)
+		label.global_position = lane.traveler.position + Vector3.UP * float(look["height_m"])
+		lane.countdown_label = label
+	lane.countdown_label.visible = true
+	_show_countdown(lane)
+
+
+func _clear_countdown(lane: Lane) -> void:
+	lane.downed_left = -1.0
+	if lane.countdown_label != null:
+		lane.countdown_label.visible = false
+
+
+func _show_countdown(lane: Lane) -> void:
+	lane.countdown_label.text = String(coop_cfg["texts"]["countdown"]) % maxi(ceili(lane.downed_left), 0)
+
+
+## The seconds left of `lane`'s downed countdown (-1: none running).
+func countdown_left(lane: Lane = null) -> float:
+	return _l(lane).downed_left
+
+
+## Counts down every downed lane (not while a cutscene plays); at 0 the ending begins: the partner
+## ending if the other traveler still stands, else the deer for the bodies.
+func _step_countdowns(delta: float) -> void:
+	if _cutscene_playing():
+		return
+	for lane in lanes:
+		if lane.downed_left < 0.0 or traveler_state(lane.id) != DOWNED:
+			continue
+		lane.downed_left = maxf(lane.downed_left - delta, 0.0)
+		_show_countdown(lane)
+		if lane.downed_left > 0.0:
+			continue
+		var other := other_lane(lane)
+		if other != null and traveler_state(other.id) == UP:
+			_begin_partner_ending(lane, other)
+		else:
+			_begin_deer(lane)
+		return
+
+
+func _cutscene_playing() -> bool:
+	for lane in lanes:
+		if lane.phase == "cutscene":
+			return true
+	return false
+
+
+## The revive bar and the note on a lane's half.
+func _update_extras(lane: Lane) -> void:
+	if lane.revive_bar == null:
+		return
+	var channeling := is_reviving(lane)
+	lane.revive_bar.visible = channeling
+	if channeling:
+		lane.revive_fill.size.x = lane.revive_bar.custom_minimum_size.x * revive.progress()
+	var text := ""
+	if channeling:
+		text = String(coop_cfg["texts"]["reviving"])
+	elif revive != null and revive_lane == lane and revive.note != "":
+		text = revive.note
+	lane.note_label.text = text
+	lane.note_label.visible = text != ""
+
+
 # ---- The HUD ----
 
-func _build_word_ui() -> void:
-	for child in _slots_row.get_children() + _tray_row.get_children():
+func _build_word_ui(lane: Lane) -> void:
+	var u := _lane_ui
+	for child in lane.slots_row.get_children() + lane.tray_row.get_children():
 		child.get_parent().remove_child(child)
 		child.queue_free()
-	_blocks.clear()
-	_slot_buttons.clear()
-	_tile_buttons.clear()
+	lane.blocks.clear()
+	lane.slot_buttons.clear()
+	lane.tile_buttons.clear()
 	var slot := 0
-	for size in syllable_sizes(letters_word()):
+	for size in syllable_sizes(String(lane.word.get("ko", ""))):
 		var column := VBoxContainer.new()
 		column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_slots_row.add_child(column)
-		var block := _label(int(ui["block_font_size"]), _color(ui["text_color"]))
-		block.custom_minimum_size = _vec2(ui["block_size"])
+		lane.slots_row.add_child(column)
+		var block := _label(int(u["block_font_size"]), _color(u["text_color"]))
+		block.custom_minimum_size = _vec2(u["block_size"])
 		block.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		column.add_child(block)
-		_blocks.append(block)
+		lane.blocks.append(block)
 		var row := HBoxContainer.new()
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		column.add_child(row)
 		for k in size:
-			var button := _button(int(ui["slot_font_size"]), _vec2(ui["slot_size"]))
-			button.pressed.connect(click_slot.bind(slot))
+			var button := _button(int(u["slot_font_size"]), _vec2(u["slot_size"]))
+			button.pressed.connect(click_slot.bind(slot, lane))
 			row.add_child(button)
-			_slot_buttons.append(button)
+			lane.slot_buttons.append(button)
 			slot += 1
-	for i in tiles.size():
-		var tile := _button(int(ui["tile_font_size"]), _vec2(ui["tile_size"]))
-		tile.text = tiles[i]
-		tile.pressed.connect(click_tile.bind(i))
-		_tray_row.add_child(tile)
-		_tile_buttons.append(tile)
+	for i in lane.tiles.size():
+		var tile := _button(int(u["tile_font_size"]), _vec2(u["tile_size"]))
+		tile.text = lane.tiles[i]
+		tile.pressed.connect(click_tile.bind(i, lane))
+		lane.tray_row.add_child(tile)
+		lane.tile_buttons.append(tile)
 
 
-## The Korean of the word up now.
-func letters_word() -> String:
-	return String(word.get("ko", ""))
+## The Korean of the word up now (the first lane's, or `lane`'s).
+func letters_word(lane: Lane = null) -> String:
+	return String(_l(lane).word.get("ko", ""))
 
 
 ## Letters per syllable block of `ko` (2 or 3: a final is one tile).
@@ -905,66 +1516,89 @@ static func block_text(parts: Array) -> String:
 
 
 ## The block texts now on screen (tests).
-func block_texts() -> Array[String]:
+func block_texts(lane: Lane = null) -> Array[String]:
 	var texts: Array[String] = []
-	for block in _blocks:
+	for block in _l(lane).blocks:
 		texts.append(block.text)
 	return texts
 
 
-func tile_buttons() -> Array[Button]:
-	return _tile_buttons
+func tile_buttons(lane: Lane = null) -> Array[Button]:
+	return _l(lane).tile_buttons
 
 
-func slot_buttons() -> Array[Button]:
-	return _slot_buttons
+func slot_buttons(lane: Lane = null) -> Array[Button]:
+	return _l(lane).slot_buttons
 
 
 func win_shown() -> bool:
 	return _win_label.visible
 
 
+## What a lane's half says when it has no word: SAFE, DOWN or DEAD (co-op only).
+func status_text(lane: Lane) -> String:
+	if not coop or _phase != "play":
+		return ""
+	var texts: Dictionary = coop_cfg["texts"]
+	match lane.phase:
+		"done":
+			return String(texts["safe"])
+		"downed":
+			return String(texts["down"])
+		"dead":
+			return String(texts["dead"])
+	return ""
+
+
 func _refresh() -> void:
-	var playing := state == "word" or state == "gap"
-	_prompt.text = String(word.get("en", "")) if playing else ""
-	_prompt.visible = playing
-	_bar.visible = playing
-	_slots_row.visible = playing
-	_tray_row.visible = playing
-	_count_label.text = String(ui["count_text"]) % [count, words_to_win()]
-	_win_label.visible = state == "won"
+	for lane in lanes:
+		_refresh_lane(lane)
+	_win_label.visible = _phase == "won"
+
+
+func _refresh_lane(lane: Lane) -> void:
+	var playing := _phase == "play" and (lane.phase == "word" or lane.phase == "gap")
+	var status := status_text(lane)
+	lane.prompt.text = String(lane.word.get("en", "")) if playing else status
+	lane.prompt.visible = playing or status != ""
+	lane.bar.visible = playing
+	lane.slots_row.visible = playing
+	lane.tray_row.visible = playing
+	lane.count_label.text = String(ui["count_text"]) % [lane.count, words_to_win()]
+	_win_label.visible = _phase == "won"
 	var slot := 0
-	var sizes := syllable_sizes(letters_word())
+	var sizes := syllable_sizes(String(lane.word.get("ko", "")))
 	for b in sizes.size():
 		var parts: Array[String] = []
 		for k in sizes[b]:
-			if slot + k < placed.size():
-				parts.append(tiles[placed[slot + k]])
-		_blocks[b].text = block_text(parts)
+			if slot + k < lane.placed.size():
+				parts.append(lane.tiles[lane.placed[slot + k]])
+		lane.blocks[b].text = block_text(parts)
 		slot += sizes[b]
-	for k in _slot_buttons.size():
-		_slot_buttons[k].text = tiles[placed[k]] if k < placed.size() else ""
-		_set_style(_slot_buttons[k], _style["slot"])
-	for i in _tile_buttons.size():
-		var on_cursor := i == cursor and state == "word"
-		var key := ("used_cursor" if on_cursor else "used") if used[i] else ("cursor" if on_cursor else "tile")
-		_set_style(_tile_buttons[i], _style[key])
-		_tile_buttons[i].add_theme_color_override("font_color", _color(ui["used_text_color"] if used[i] else ui["text_color"]))
-	_update_bar()
+	for k in lane.slot_buttons.size():
+		lane.slot_buttons[k].text = lane.tiles[lane.placed[k]] if k < lane.placed.size() else ""
+		_set_style(lane.slot_buttons[k], _style["slot"])
+	for i in lane.tile_buttons.size():
+		var on_cursor := i == lane.cursor and lane.phase == "word"
+		var key := ("used_cursor" if on_cursor else "used") if lane.used[i] else ("cursor" if on_cursor else "tile")
+		_set_style(lane.tile_buttons[i], _style[key])
+		lane.tile_buttons[i].add_theme_color_override("font_color", _color(ui["used_text_color"] if lane.used[i] else ui["text_color"]))
+	_update_bar(lane)
 
 
-func _update_bar() -> void:
-	bar_ratio = clampf(time_left / word_seconds, 0.0, 1.0) if word_seconds > 0.0 else 1.0
-	_bar_fill.size.x = _bar.custom_minimum_size.x * bar_ratio
+func _update_bar(lane: Lane) -> void:
+	lane.bar_ratio = clampf(lane.time_left / lane.word_seconds, 0.0, 1.0) if lane.word_seconds > 0.0 else 1.0
+	lane.bar_fill.size.x = lane.bar.custom_minimum_size.x * lane.bar_ratio
 
 
 # ---- The pause menu ----
 
-## Esc / Options: opens the pause menu and pauses the tree (the bar, the bomb and the intro stop).
+## Esc / Options: opens the pause menu and pauses the tree (every bar, bomb and the intro stop).
 func open_pause_menu() -> bool:
-	if restarting or is_ending() or not pause_menu.open(true):
+	if restarting or is_ending() or _phase == "deer" or not pause_menu.open(true):
 		return false
-	_stop_repeat()
+	for lane in lanes:
+		_stop_repeat(lane)
 	pause_hud.refresh()
 	get_tree().paused = true
 	return true

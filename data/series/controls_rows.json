@@ -169,6 +169,22 @@
       "device": 0
     },
     {
+      "action": "p2_tray_back",
+      "label": "Player 2 take back a letter",
+      "slots": [
+        "key"
+      ],
+      "device": 1
+    },
+    {
+      "action": "p2_give",
+      "label": "Player 2 give",
+      "slots": [
+        "key"
+      ],
+      "device": 1
+    },
+    {
       "action": "backpack_p1",
       "label": "Backpack",
       "slots": [

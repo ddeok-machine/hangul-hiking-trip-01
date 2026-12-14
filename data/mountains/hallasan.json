@@ -866,6 +866,8 @@
     "next_id": "cutscene_eruption_to_cooking",
     "monster": "white_deer",
     "revive_allowed": true,
+    "fatal_kills_partner": true,
+    "downed_countdown_s": 30.0,
     "words_to_win": {"solo": 7, "coop": 5},
     "word_count": 1,
     "gamble_chance": 0.2,
@@ -1020,7 +1022,19 @@
         "ash": {"color": [0.5, 0.46, 0.43], "alpha": 0.55, "seconds": 1.6, "layer": 2},
         "smoke": {"color": [0.55, 0.52, 0.5, 0.85], "amount": 30, "lifetime": 2.2, "radius_m": 0.5, "rise": 0.6, "speed": [0.4, 1.2], "spread": 70.0, "scale": [1.5, 3.2]},
         "deer_from": [-3.4, 0.0, -2.2], "emerge_back": [-1.4, 0.0, -1.2], "deer_at_s": 1.0, "emerge_s": 0.9,
-        "chew_deg": 18.0, "chew_hz": 5.0, "bite_height_m": 0.9
+        "chew_deg": 18.0, "chew_hz": 5.0, "bite_height_m": 0.9,
+        "partner": {
+          "_note": "D4-ii: the co-op partner ending (when a downed traveler's countdown runs out, or a fatal word was missed and fatal_kills_partner is on, while the partner still stands). The ash and the deer come as above and it eats the dead or downed traveler; each deer then comes from the outer side of the one it eats. Then it turns on the live traveler over turn_s (its head still chewing), lunges over lunge_s (an arc lunge_arc_m high) to lunge_standoff_m from them on the side of the eaten one, and tears them apart: one tear every tear_s seconds, in the order of tears (part, side, with: nested parts that go with it; a piece already lost is skipped and costs no time). A tear hides the pieces, caps the cut with a stump, bursts tear_blood of blood and leaves a pool; the deer's head dips tear_dip_deg at each. After the last tear (the head) the body falls, drop_hold_s after it has fallen the death beat starts. All numbers are placeholders.",
+          "turn_s": 0.5, "lunge_s": 0.35, "lunge_standoff_m": 0.9, "lunge_arc_m": 0.8,
+          "tear_s": 0.4, "tear_blood": 1.2, "tear_dip_deg": 25.0, "drop_hold_s": 0.5,
+          "tears": [
+            {"part": "arm", "side": "left", "with": ["hand"]},
+            {"part": "arm", "side": "right", "with": ["hand"]},
+            {"part": "leg", "side": "left", "with": ["foot"]},
+            {"part": "leg", "side": "right", "with": ["foot"]},
+            {"part": "head", "side": "", "with": ["forehead", "ear", "eye", "nose", "cheek", "mouth", "tooth", "tongue", "jaw"]}
+          ]
+        }
       },
       "ui": {
         "prompt_font_size": 64, "prompt_top_px": 24, "prompt_color": [1.0, 0.93, 0.8],
@@ -1034,7 +1048,26 @@
         "win_text": "The eruption settles… (placeholder)", "win_font_size": 52,
         "plus_text": "+%d", "hit_float_text": "-1 ♥"
       },
-      "float": {"font_size": 96, "pixel_size": 0.01, "render_priority": 10, "color": [1.0, 0.95, 0.55], "hit_color": [1.0, 0.3, 0.25], "rise": 1.2, "seconds": 1.1, "height_m": 2.3}
+      "float": {"font_size": 96, "pixel_size": 0.01, "render_priority": 10, "color": [1.0, 0.95, 0.55], "hit_color": [1.0, 0.3, 0.25], "rise": 1.2, "seconds": 1.1, "height_m": 2.3},
+      "coop": {
+        "_note": "D4: co-op in the disaster scene. On when GameState.two_player is set, or when the scene is launched with launch_arg (which sets it). P1 is the controlled traveler, P2 the partner; they stand spacing_m either side of the middle (P1 left), the camera frames both, and each has a lane on its half of the screen: the English prompt, time bar, answer slots and tray. ui is merged over scene.ui for those lanes (smaller, so a tray fits half the screen; hearts_top_px keeps the shared hearts panel clear of the lanes, which start below it). texts: name (player number and traveler), safe (reached words_to_win), down (waits for a revive), dead, reviving (the channel runs), interrupted (a hit or a death ended it). revive: merged over rules.json revive for the channel (radius_m reaches across the rim; bleed_out_s 0 = no downed countdown). launch_items: handed to the backpack once, only when the scene is launched directly with launch_arg and no healing item is held, so the revive can be tried (the scene-start snapshot keeps them over a restart). hearts_greyed: a dead traveler's hearts and name in the shared hearts panel. All numbers and texts are placeholders.",
+        "launch_arg": "--coop",
+        "spacing_m": 0.9,
+        "camera": {"position": [0.0, 2.5, 8.6], "look_at": [0.0, 1.3, -2.0], "fov": 55.0},
+        "revive": {"radius_m": 3.0, "bleed_out_s": 0.0},
+        "countdown": {"font_size": 220, "pixel_size": 0.01, "height_m": 1.9, "render_priority": 10, "color": [1.0, 0.85, 0.3]},
+        "launch_items": {"ssanghwatang": 2, "gongjindan": 1},
+        "hearts_top_px": 10,
+        "ui": {
+          "prompt_font_size": 40, "prompt_top_px": 108, "bar_size": [440, 16], "count_font_size": 24,
+          "block_font_size": 52, "block_size": [84, 76], "slot_font_size": 18, "slot_size": [34, 34],
+          "tile_font_size": 30, "tile_size": [50, 50], "tile_gap_px": 6, "bottom_px": 28, "row_gap_px": 10,
+          "name_font_size": 26, "note_font_size": 22, "note_color": [1.0, 0.9, 0.6],
+          "revive_bar_color": [0.5, 1.0, 0.65]
+        },
+        "texts": {"name": "P%d  %s", "safe": "SAFE", "down": "DOWN: wait for a revive", "dead": "DEAD", "reviving": "Reviving...", "interrupted": "Revive interrupted", "countdown": "%d"},
+        "hearts_greyed": {"outline_color": [0.38, 0.38, 0.4], "name_color": [0.5, 0.5, 0.52]}
+      }
     },
     "timing": {
       "syllable_seconds": {"2": [3, 4, 5, 6], "3": [5, 6, 7, 8], "4": [5, 6, 7, 8]},
