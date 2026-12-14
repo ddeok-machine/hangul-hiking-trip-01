@@ -14,7 +14,7 @@ extends Node3D
 ## white deer eats the traveler (deer_ending.gd), the screen dims and the scene restarts:
 ## GameState.restart_scene() (the hearts the scene began with) and a reload, which builds a whole
 ## body again. Esc / Options does nothing from the fatal landing on (solo). The count reaching
-## words_to_win ends it (placeholder text).
+## words_to_win wins (D5: the win sequence, below).
 ##
 ## D4: one Lane (lane.gd) per traveler. Solo has one lane, the controlled traveler, and plays as it
 ## always did (7 words); the scene's old single-traveler fields (word, count, tiles, state, ...)
@@ -45,7 +45,19 @@ extends Node3D
 ## backpack list's timings. Mouse: a tile places it in its own tray; a placed letter takes it back
 ## with everything after it. Esc / Options: the pause menu, which pauses everything.
 ##
-## Launch arguments (after --): --seed=N, --difficulty=easy|so_so|hard, --coop.
+## D5: the scene is entered from the animal scene (its exit stores GameState's pending bank for this
+## scene's id, disaster.scene_id; _ready calls GameState.begin_scene with it, which applies it:
+## hearts, backpack and tools). Launched directly it starts as before. The eruption has phases
+## (eruption.gd; scene.eruption): the sky, ash, crater glow, ash density and camera shake follow the
+## share of words done, blended over blend_s (look only: no timing changes). The win (win_sequence.gd;
+## scene.win) stops the bombs, settles the look over settle_s, glints a key on the rock, takes it
+## into the backpack (hotel_key, not droppable), stores the pending bank for disaster.next_id and
+## fades to black (the hold line "next: ... (not built)" when no scene is mapped). Restart from the
+## hold throws the bank away. Audio: MusicPlayer (Music bus, stream path in scene.music, none yet) and
+## the hiss of a death cutscene (SFX bus).
+##
+## Launch arguments (after --): --seed=N, --difficulty=easy|so_so|hard, --coop, --debug-kit (in
+## co-op: the elixirs in scene.coop.debug_items).
 
 const BodyState := preload("res://scenes/disaster/body_state.gd")
 const WordDraw := preload("res://scenes/disaster/word_draw.gd")
@@ -55,6 +67,10 @@ const BodyView := preload("res://scenes/disaster/body_view.gd")
 const Cutscene := preload("res://scenes/disaster/cutscene.gd")
 const DeerEnding := preload("res://scenes/disaster/deer_ending.gd")
 const Lane := preload("res://scenes/disaster/lane.gd")
+const Eruption := preload("res://scenes/disaster/eruption.gd")
+const WinSequence := preload("res://scenes/disaster/win_sequence.gd")
+const KeyProp := preload("res://scenes/disaster/key_prop.gd")
+const EndingHud := preload("res://scenes/foraging/ending_hud.gd")
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
 const HitFx := preload("res://scenes/foraging/hit_fx.gd")
@@ -67,6 +83,7 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const DIFFICULTY_ARG := "--difficulty="
 const COOP_ARG_DEFAULT := "--coop"  ## used when the data does not name one
+const DEBUG_KIT_ARG_DEFAULT := "--debug-kit"  ## likewise
 const UP := "up"  ## a traveler's state: standing,
 const DOWNED := "downed"  ## 0 hearts from ordinary hits: slumped, alive, revivable (co-op),
 const DEAD := "dead"  ## a fatal word missed: never revivable
@@ -81,6 +98,10 @@ signal deer_started  ## the ash thickens: the white deer is coming
 signal death_beat_started  ## the deer has eaten: the screen dims
 signal restarted
 signal partner_ending_started(victim_id: String, live_id: String)  ## D4-ii: the deer will tear `live_id` apart
+signal key_shown  ## D5: the key glints on the rock
+signal key_taken  ## D5: the key is in the backpack
+signal win_fade_started  ## D5: the screen starts to go black; the bank is stored
+signal win_handoff(target_id: String, path: String)  ## D5: black; the next scene (`path`) is about to load
 
 ## Tests: merged over the disaster block (top-level keys), a pinned seed (-1 = none) and a
 ## difficulty ("" = none). Set before the scene enters the tree.
@@ -139,8 +160,25 @@ var _camera_back: Dictionary = {}  ## co-op: the camera easing home after a cuts
 var _repeat_delay := 0.35
 var _repeat_interval := 0.1
 
-var _win_label: Label
 var _style := {}
+
+# ---- D5: the eruption, the win and the audio ----
+var eruption: RefCounted  ## Eruption: the phases and the look now
+var win_cfg: Dictionary = {}  ## scene.win
+var win: RefCounted  ## WinSequence, once the scene is won
+var key_node: Node3D  ## the glinting key (null before and after it)
+var key_given := 0  ## how many hotel keys the win has put in the backpack
+var ending_hud: CanvasLayer  ## the black of the fade (foraging's EndingHud)
+var win_state := ""  ## "" | "settle" | "glint" | "wait" | "fade" | "hold" | "handed_off"
+var music_player: AudioStreamPlayer  ## on the Music bus
+var ash: GPUParticles3D
+var sky_environment: Environment
+var _ash_material: StandardMaterial3D
+var _crater_material: StandardMaterial3D
+var _glow_light: OmniLight3D
+var _crater_energy := 1.0  ## crater.emission_energy and light_energy: what glow 1.0 means
+var _crater_light_energy := 1.0
+var _last_progress := 0.0
 
 # ---- The first lane's fields (solo, and the older tests) ----
 
@@ -258,15 +296,23 @@ func _ready() -> void:
 	_lane_ui = ui.duplicate()
 	if coop:
 		_lane_ui.merge(coop_cfg["ui"], true)
-		_grant_launch_items()
-	GameState.begin_scene(String(config["scene_id"]))
+	GameState.begin_scene(String(config["scene_id"]))  # applies the bank the animal scene's exit stored for this id
+	if coop and _grant_debug_items():
+		GameState.begin_scene(String(config["scene_id"]))  # again, so the scene-start snapshot (a restart) holds them
+	win_cfg = scene_cfg["win"]
+	eruption = Eruption.new(scene_cfg["eruption"])
 	_choose_seed()
 	difficulty = _choose_difficulty()
 	draw = WordDraw.new(config, rng)
 	timing = Timing.new(config, rng)
 	tray = Tray.new(config, rng)
 	_build_world()
+	_build_ash()
+	_build_audio()
 	_build_ui()
+	ending_hud = EndingHud.new()
+	add_child(ending_hud)
+	ending_hud.setup(win_cfg)
 	hearts_hud = HeartsHud.new()
 	add_child(hearts_hud)
 	hearts_hud.setup(mountain["foraging"]["hearts_hud"])
@@ -284,6 +330,7 @@ func _ready() -> void:
 		traveler_states[lane.id] = UP
 	_phase = "intro"
 	_intro_left = float(scene_cfg["intro_s"])
+	_apply_look()
 	_refresh()
 
 
@@ -301,9 +348,7 @@ func step(delta: float) -> void:
 	match _phase:
 		"intro":
 			_intro_left -= delta
-			_shake()
 			if _intro_left <= 0.0:
-				camera.position = _camera_home
 				_phase = "play"
 				for lane in lanes:
 					_start_word(lane)
@@ -315,10 +360,16 @@ func step(delta: float) -> void:
 					_restart()
 				elif event == "dead" and partner_live != "":
 					_set_traveler_state(partner_live, DEAD)
+		"won":
+			_step_win(delta)
+	if _phase == "intro" or _phase == "play":
+		eruption.update(eruption_progress(), delta)
 	if playing:
 		_step_revive(delta)
 		_step_countdowns(delta)
 		_step_camera_back(delta)
+	elif _phase == "won":
+		_step_camera_back(delta)  # co-op: the camera comes home from a cutscene before the key glints
 	for lane in lanes:
 		var frozen := _frozen(lane)
 		if playing and not frozen:
@@ -332,6 +383,9 @@ func step(delta: float) -> void:
 		_advance_repeat(lane, delta)
 		_update_bar(lane)
 		_update_extras(lane)
+	_apply_look()
+	if _shake_allowed():
+		_shake()
 
 
 ## One lane's phase: the bar running down, the gap, the cutscene, the slump.
@@ -385,15 +439,16 @@ func _choose_coop(args: PackedStringArray = OS.get_cmdline_user_args()) -> bool:
 	return GameState.two_player
 
 
-## Launched directly with the co-op argument and no healing item in the backpack: hands out
-## scene.coop.launch_items, so a revive can be tried. Before the scene-start snapshot, so a restart
-## keeps them.
-func _grant_launch_items(args: PackedStringArray = OS.get_cmdline_user_args()) -> void:
-	if not args.has(String(coop_cfg.get("launch_arg", COOP_ARG_DEFAULT))) or Revive.next_item() != "":
-		return
-	var items: Dictionary = coop_cfg["launch_items"]
+## Launched with the debug-kit argument (--debug-kit) in co-op and no healing item in the backpack:
+## hands out scene.coop.debug_items, so a revive can be tried (--coop alone gives nothing). _ready
+## re-takes the scene-start snapshot after it, so a restart keeps them. True if it gave them.
+func _grant_debug_items(args: PackedStringArray = OS.get_cmdline_user_args()) -> bool:
+	if not args.has(String(coop_cfg.get("debug_kit_arg", DEBUG_KIT_ARG_DEFAULT))) or Revive.next_item() != "":
+		return false
+	var items: Dictionary = coop_cfg["debug_items"]
 	for item in items:
 		GameState.inventory.add(String(item), int(items[item]))
+	return true
 
 
 func _choose_seed() -> void:
@@ -428,14 +483,14 @@ func _choose_difficulty() -> String:
 
 
 func _build_world() -> void:
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = _color(scene_cfg["sky_color"])
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = _color(scene_cfg["ambient_color"])
-	environment.ambient_light_energy = float(scene_cfg["ambient_energy"])
+	sky_environment = Environment.new()
+	sky_environment.background_mode = Environment.BG_COLOR
+	sky_environment.background_color = eruption.look["sky"]
+	sky_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	sky_environment.ambient_light_color = _color(scene_cfg["ambient_color"])
+	sky_environment.ambient_light_energy = float(scene_cfg["ambient_energy"])
 	var world := WorldEnvironment.new()
-	world.environment = environment
+	world.environment = sky_environment
 	add_child(world)
 	var sun_cfg: Dictionary = scene_cfg["sun"]
 	var sun := DirectionalLight3D.new()
@@ -460,7 +515,8 @@ func _build_world() -> void:
 	var crater := MeshInstance3D.new()
 	crater.name = "Crater"
 	crater.mesh = crater_mesh
-	crater.material_override = _glow(_color(crater_cfg["color"]), float(crater_cfg["emission_energy"]))
+	_crater_material = _glow(_color(crater_cfg["color"]), float(crater_cfg["emission_energy"]))
+	crater.material_override = _crater_material
 	crater.position = _vec3(crater_cfg["center"])
 	add_child(crater)
 	var glow := OmniLight3D.new()
@@ -469,6 +525,9 @@ func _build_world() -> void:
 	glow.omni_range = float(crater_cfg["light_range_m"])
 	glow.position = crater.position + Vector3.UP * float(crater_cfg["light_height_m"])
 	add_child(glow)
+	_glow_light = glow
+	_crater_energy = float(crater_cfg["emission_energy"])
+	_crater_light_energy = float(crater_cfg["light_energy"])
 	var ids: Array[String] = [GameState.controlled]
 	if coop:
 		ids.append(GameState.partner_of(GameState.controlled))
@@ -529,13 +588,6 @@ func _build_ui() -> void:
 	layer.add_child(root)
 	for lane in lanes:
 		_build_lane_ui(lane, root)
-	_win_label = _label(int(ui["win_font_size"]), _color(ui["prompt_color"]))
-	_win_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_win_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_win_label.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_win_label.text = String(ui["win_text"])
-	_win_label.visible = false
-	root.add_child(_win_label)
 	_style["tile"] = _box(_color(ui["tile_color"]), Color.TRANSPARENT, 0)
 	_style["cursor"] = _box(_color(ui["tile_color"]), _color(ui["cursor_color"]), int(ui["cursor_border_px"]))
 	_style["used"] = _box(_color(ui["tile_used_color"]), Color.TRANSPARENT, 0)
@@ -713,7 +765,7 @@ func _resolve(lane: Lane, result: String) -> void:
 			word_resolved.emit(lane.word, result)
 			_check_win()
 		else:
-			_phase = "won"
+			_set_won()
 			_refresh()
 			word_resolved.emit(lane.word, result)
 			won.emit()
@@ -752,7 +804,7 @@ func win_condition_met() -> bool:
 
 func _check_win() -> void:
 	if _phase == "play" and win_condition_met():
-		_phase = "won"
+		_set_won()
 		_refresh()
 		won.emit()
 
@@ -1287,10 +1339,182 @@ func _say(text: String, is_hit: bool, lane: Lane = null) -> void:
 	FloatLabel.make(self, text, lane.traveler.position + Vector3.UP * float(cfg["height_m"]), cfg)
 
 
+## The camera shakes by the strength of the eruption phase now (shake_m of the look; 0 = still).
 func _shake() -> void:
-	var amp := float(scene_cfg["shake_m"])
+	var amp := float(eruption.look["shake_m"])
 	var hz := float(scene_cfg["shake_hz"])
 	camera.position = _camera_home + Vector3(sin(_elapsed * hz * TAU), cos(_elapsed * hz * 1.3 * TAU), 0.0) * amp
+
+
+## The camera is at home and free to shake: not in a cutscene, not easing home from one, not
+## under the deer.
+func _shake_allowed() -> bool:
+	return (_phase == "intro" or _phase == "play" or _phase == "won") and _camera_back.is_empty() and not _cutscene_playing()
+
+
+# ---- The eruption's look (D5) ----
+
+## The share of words done, 0..1: solo the traveler's count over words_to_win; co-op the average of
+## that over the travelers who are not dead. If nobody is left alive, the last value.
+func eruption_progress() -> float:
+	var total := 0.0
+	var alive := 0
+	var needed := float(words_to_win())
+	for lane in lanes:
+		if traveler_state(lane.id) == DEAD:
+			continue
+		total += clampf(float(lane.count) / needed, 0.0, 1.0)
+		alive += 1
+	if alive > 0:
+		_last_progress = total / float(alive)
+	return _last_progress
+
+
+## Puts the eruption's look on the sky, the ash, the crater and its light.
+func _apply_look() -> void:
+	var look: Dictionary = eruption.look
+	sky_environment.background_color = look["sky"]
+	_ash_material.albedo_color = look["ash"]
+	var density := clampf(float(look["ash_density"]), 0.0, 1.0)
+	ash.amount_ratio = density
+	if ash.emitting != (density > 0.0):
+		ash.emitting = density > 0.0
+	var glow := float(look["glow"])
+	_crater_material.emission_energy_multiplier = _crater_energy * glow
+	_glow_light.light_energy = _crater_light_energy * glow
+
+
+## The falling ash: a box of flecks over the scene (scene.ash), shown by the look's ash_density.
+func _build_ash() -> void:
+	var cfg: Dictionary = scene_cfg["ash"]
+	_ash_material = StandardMaterial3D.new()
+	_ash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ash_material.albedo_color = eruption.look["ash"]
+	var fleck := SphereMesh.new()
+	fleck.radius = float(cfg["fleck_m"]) / 2.0
+	fleck.height = float(cfg["fleck_m"])
+	fleck.radial_segments = 6
+	fleck.rings = 3
+	fleck.material = _ash_material
+	var process := ParticleProcessMaterial.new()
+	var size := _vec3(cfg["size"])
+	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	process.emission_box_extents = size / 2.0
+	process.direction = Vector3.DOWN
+	process.spread = 25.0
+	process.initial_velocity_min = float(cfg["fall_mps"]) * 0.7
+	process.initial_velocity_max = float(cfg["fall_mps"]) * 1.3
+	process.gravity = Vector3(float(cfg["drift_mps"]), 0.0, 0.0)
+	ash = GPUParticles3D.new()
+	ash.name = "Ash"
+	ash.amount = int(cfg["amount"])
+	ash.lifetime = float(cfg["lifetime_s"])
+	ash.preprocess = float(cfg["lifetime_s"])
+	ash.process_material = process
+	ash.draw_pass_1 = fleck
+	ash.visibility_aabb = AABB(-size / 2.0 - Vector3.ONE, size + Vector3.ONE * 2.0)
+	ash.emitting = false
+	add_child(ash)
+	ash.position = _vec3(cfg["center"])
+
+
+## The music player (scene.music): on the Music bus, no stream while the data names none.
+func _build_audio() -> void:
+	var cfg: Dictionary = scene_cfg["music"]
+	music_player = AudioStreamPlayer.new()
+	music_player.name = "MusicPlayer"
+	music_player.bus = Settings.BUS_MUSIC
+	music_player.volume_db = float(cfg["volume_db"])
+	add_child(music_player)
+	var path := String(cfg["stream"])
+	if path == "":
+		return
+	if not ResourceLoader.exists(path):
+		push_error("disaster music '%s' does not exist: playing none" % path)
+		return
+	music_player.stream = load(path) as AudioStream
+	if music_player.stream != null and DisplayServer.get_name() != "headless":
+		music_player.play()
+
+
+# ---- The win (D5) ----
+
+## The scene is won: no more bombs, the look settles, and the sequence (win_sequence.gd) begins.
+func _set_won() -> void:
+	if _phase == "won":
+		return
+	_phase = "won"
+	win = WinSequence.new(win_cfg)
+	win_state = win.phase
+	eruption.settle_to(Eruption.look_from(win_cfg["settle"]), win.settle_seconds())
+	for lane in lanes:
+		_stop_repeat(lane)
+		if lane.bomb_mode == "arc":  # one still on its way to a traveler: gone (a veer or a splash plays out)
+			lane.bomb.visible = false
+			lane.bomb_mode = ""
+
+
+func _step_win(delta: float) -> void:
+	eruption.advance(delta)
+	if key_node != null:
+		key_node.advance(delta)
+	for event in win.tick(delta):
+		match event:
+			"key_shown":
+				_show_key()
+			"key_taken":
+				_take_key()
+			"fade_started":
+				GameState.store_pending_bank(String(config["next_id"]))
+				win_fade_started.emit()
+			"faded":
+				_win_faded()
+	if win.phase != WinSequence.BLACK:
+		win_state = win.phase
+	if win.phase == WinSequence.FADE or win.phase == WinSequence.BLACK:
+		ending_hud.set_alpha(win.fade_alpha())
+
+
+## The key lies on the rock at the rim's edge, glinting.
+func _show_key() -> void:
+	var cfg: Dictionary = win_cfg["key"]
+	key_node = KeyProp.new()
+	key_node.setup(cfg)
+	add_child(key_node)
+	key_node.position = _vec3(cfg["at"])
+	key_shown.emit()
+
+
+## The glint is over: the key goes into the backpack by itself ("+1 열쇠" floats up). Never twice.
+func _take_key() -> void:
+	var cfg: Dictionary = win_cfg["key"]
+	var at := _vec3(cfg["at"])
+	if key_node != null:
+		at = key_node.position
+		remove_child(key_node)
+		key_node.queue_free()
+		key_node = null
+	var item := String(cfg["item"])
+	if GameState.inventory.count(item) < 1 and GameState.inventory.add(item):
+		key_given += 1
+		var float_cfg: Dictionary = scene_cfg["float"]
+		FloatLabel.make(self, String(cfg["pickup_text"]), at + Vector3.UP * float(cfg["float_lift_m"]), float_cfg)
+	key_taken.emit()
+
+
+## The screen is black: the next scene, or the hold line if none is built.
+func _win_faded() -> void:
+	ending_hud.set_alpha(1.0)
+	var target := String(config["next_id"])
+	var path: String = win.scene_path(target)
+	if path == "":
+		win_state = "hold"
+		ending_hud.show_line(win.hold_text(target))
+		return
+	win_state = "handed_off"
+	win_handoff.emit(target, path)
+	if get_tree().current_scene == self:
+		get_tree().change_scene_to_file(path)
 
 
 # ---- Reviving (co-op) ----
@@ -1531,8 +1755,9 @@ func slot_buttons(lane: Lane = null) -> Array[Button]:
 	return _l(lane).slot_buttons
 
 
+## True from the win on (D5: there is no win text any more; the sequence is the win).
 func win_shown() -> bool:
-	return _win_label.visible
+	return _phase == "won"
 
 
 ## What a lane's half says when it has no word: SAFE, DOWN or DEAD (co-op only).
@@ -1553,7 +1778,6 @@ func status_text(lane: Lane) -> String:
 func _refresh() -> void:
 	for lane in lanes:
 		_refresh_lane(lane)
-	_win_label.visible = _phase == "won"
 
 
 func _refresh_lane(lane: Lane) -> void:
@@ -1565,7 +1789,6 @@ func _refresh_lane(lane: Lane) -> void:
 	lane.slots_row.visible = playing
 	lane.tray_row.visible = playing
 	lane.count_label.text = String(ui["count_text"]) % [lane.count, words_to_win()]
-	_win_label.visible = _phase == "won"
 	var slot := 0
 	var sizes := syllable_sizes(String(lane.word.get("ko", "")))
 	for b in sizes.size():
@@ -1617,6 +1840,7 @@ func _on_pause_chosen(result: String) -> void:
 
 func _restart() -> void:
 	restarting = true
+	GameState.discard_pending_bank()  # a restart from the hold (or the fade) throws away what the win stored
 	GameState.restart_scene()
 	restarted.emit()
 	if get_tree().current_scene == self:

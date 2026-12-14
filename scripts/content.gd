@@ -134,6 +134,8 @@ static func item_problem(entry: Variant, known: Dictionary) -> String:
 			return tool_issue
 	if entry.has("icon") and (not entry["icon"] is String or entry["icon"] == ""):
 		return "Item '%s' has an icon that is not a name" % id
+	if entry.has("droppable") and not entry["droppable"] is bool:
+		return "Item '%s' has a droppable that is not true or false" % id
 	return ""
 
 

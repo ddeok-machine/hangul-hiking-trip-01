@@ -142,9 +142,12 @@ static func tool_uid(item_id: String) -> int:
 	return int(item_id.substr(5)) if is_tool_row(item_id) else 0
 
 
-## Everything selectable can be dropped but the notebook.
+## Everything selectable can be dropped but the notebook and an item whose data says
+## "droppable": false (the hotel key).
 static func is_droppable(item_id: String) -> bool:
-	return is_selectable(item_id) and not is_notebook(item_id)
+	if not is_selectable(item_id) or is_notebook(item_id):
+		return false
+	return is_tool_row(item_id) or bool(Content.item(item_id).get("droppable", true))
 
 
 ## True if the drop key may act on the selected row now.

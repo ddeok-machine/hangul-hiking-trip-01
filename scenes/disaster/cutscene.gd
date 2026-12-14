@@ -440,12 +440,19 @@ static func steam(parent: Node3D, at: Vector3, recipe: Dictionary, continuous: b
 static func play_hiss(host: Node) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var player := AudioStreamPlayer.new()
-	player.stream = SteamSound.make()
-	player.bus = Settings.BUS_SFX
+	var player := hiss_player()
 	player.finished.connect(player.queue_free)
 	host.add_child(player)
 	player.play()
+
+
+## The hiss's player, on the SFX bus (not yet in the tree).
+static func hiss_player() -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.name = "HissPlayer"
+	player.stream = SteamSound.make()
+	player.bus = Settings.BUS_SFX
+	return player
 
 
 static func glow_material(color: Color, energy: float) -> StandardMaterial3D:

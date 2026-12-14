@@ -217,6 +217,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_d3b_scene",
 	"test_disaster_d4_coop",
 	"test_disaster_d4b_coop",
+	"test_disaster_d5",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -281,6 +282,7 @@ const HEADINGS := {
 	"test_disaster_d3b_scene": "Disaster scene: death cutscenes, downed and dead, the white deer (Prompt D3b)",
 	"test_disaster_d4_coop": "Disaster scene: co-op, two lanes, revive, deaths with a partner (Prompt D4)",
 	"test_disaster_d4b_coop": "Disaster scene: co-op downed countdown, a fatal miss kills both, the partner ending (Prompt D4-ii)",
+	"test_disaster_d5": "Disaster scene: hand-off in, eruption phases, the win with the key, hand-off out (Prompt D5)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -295,7 +297,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6468
+const MIN_CHECKS := 6583
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -5462,8 +5464,8 @@ const KO_FONT_FILE := "NotoSansKR-VariableFont_wght.ttf"
 
 func test_items_data() -> void:
 	var file: Array = Content.load_json(Content.ITEMS_PATH).get("items", [])
-	check(file.size() == 29 and Content.items.size() == 36, "items.json lists twenty-nine items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i and the 도토리 and 고구마 of Prompt 9g-iii among them) and all of them loaded, plus the seven notes registered from data/notes")
-	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
+	check(file.size() == 30 and Content.items.size() == 37, "items.json lists thirty items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i, the 도토리 and 고구마 of Prompt 9g-iii and the hotel key of D5 among them) and all of them loaded, plus the seven notes registered from data/notes")
+	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "hotel_key", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
 	for id in Content.items:
 		var item: Dictionary = Content.item(id)
 		check(item["id"] == id and Content.ITEM_KINDS.has(item["kind"]), "%s has its id and a valid kind" % id)
@@ -15403,7 +15405,8 @@ func test_predators9d_scene() -> void:
 
 const EXIT2_DOC := "res://docs/production/hallasan-exit-note-2-v0.1.md"
 const EXIT2_ID := "hallasan_exit_2"
-const BEAST_ID := "cutscene_animals_to_baengnokdam"
+const BEAST_ID := "hallasan_eruption"  ## (D5: the animal exit now leads to the disaster scene)
+const BEAST_PATH := "res://scenes/disaster/disaster.tscn"
 const SceneTimerScript := preload("res://scenes/animals/scene_timer.gd")
 const BearRoarScript := preload("res://scenes/animals/bear_roar.gd")
 const CairnScript := preload("res://scenes/animals/cairn.gd")
@@ -15460,9 +15463,9 @@ func test_exit9e_data() -> void:
 	check(Color(look["color"][0], look["color"][1], look["color"][2]) != Color(Content.notebook["page_text_color"][0], Content.notebook["page_text_color"][1], Content.notebook["page_text_color"][2]) and float(look["alpha"]) < 1.0 and float(look["skew"]) != 0.0 and float(look["font_scale"]) > 1.0, "the handwritten look differs from the page text: colour, a lower alpha, a slant and a bigger size")
 	# The ending's data.
 	var ending: Dictionary = cfg["ending"]
-	check(ending["next"] == BEAST_ID and ending["scene_paths"][BEAST_ID] == "res://scenes/common/to_be_continued.tscn", "animals.ending.next is the Baengnokdam cutscene, mapped to the placeholder scene")
+	check(ending["next"] == BEAST_ID and ending["scene_paths"][BEAST_ID] == BEAST_PATH and ending["next"] == _disaster_cfg()["scene_id"], "animals.ending.next is the disaster scene's id (hallasan_eruption), mapped to the disaster scene")
 	check(ResourceLoader.exists(String(ending["scene_paths"][BEAST_ID])), "...which exists")
-	check(ending["note"]["item"] == EXIT2_ID and EndingScript.new(ending).scene_path(BEAST_ID) == "res://scenes/common/to_be_continued.tscn", "the exit note is hallasan_exit_2, and the Ending rules resolve the scene")
+	check(ending["note"]["item"] == EXIT2_ID and EndingScript.new(ending).scene_path(BEAST_ID) == BEAST_PATH, "the exit note is hallasan_exit_2, and the Ending rules resolve the scene")
 	# The cairn's geometry.
 	var cairn: Dictionary = cfg["cairn"]
 	var width := float(cfg["stage"]["width"])
@@ -15855,7 +15858,7 @@ func test_exit9e_scene() -> void:
 	check(_xz(map.player) == frozen_at and not map.picks_allowed() and not map.open_backpack() and not map.open_notebook("notebook_p1") and not map.click(Vector2(100.0, 100.0)), "input is blocked in the fade")
 	check(map.ending_hud.alpha() > 0.2 and map.ending_hud.alpha() < 0.8, "a quarter of a second in, the screen is part black")
 	map.step(Vector2.ZERO, 0.8)
-	check(map.exit_flow.exit_state == "handed_off" and is_equal_approx(map.ending_hud.alpha(), 1.0) and handoff == [[BEAST_ID, "res://scenes/common/to_be_continued.tscn"]], "after fade_s it is black and handed off to the placeholder scene")
+	check(map.exit_flow.exit_state == "handed_off" and is_equal_approx(map.ending_hud.alpha(), 1.0) and handoff == [[BEAST_ID, BEAST_PATH]], "after fade_s it is black and handed off to the disaster scene")
 	check(map.exit_flow.logic.scene_path(BEAST_ID) != "" and map.ending_hud.line_text() == "", "(the scene exists, so there is no hold text)")
 	# The next scene starts from the bank.
 	var bank := GameState.pending_bank.duplicate(true)
@@ -18668,7 +18671,7 @@ func test_drop_backpack() -> void:
 	# ---- What can be dropped ----
 	for id in Content.items:
 		var kind := String(Content.item(id).get("kind", ""))
-		check(BackpackScript.is_droppable(id) == not (kind in ["currency", "trophy", "note", "notebook"]), "'%s' (kind %s): droppable unless currency, trophy, note or the 수첩" % [id, kind])
+		check(BackpackScript.is_droppable(id) == not (kind in ["currency", "trophy", "note", "notebook"] or id == "hotel_key"), "'%s' (kind %s): droppable unless currency, trophy, note, the 수첩 or the hotel key (D5)" % [id, kind])
 	check(BackpackScript.is_droppable("tool:2") and not BackpackScript.is_droppable(_dogam_page()) and not BackpackScript.is_droppable(""), "a tool row can be dropped; a 도감 page and no row can't")
 	check(Content.item("sucheop")["name_ko"] == "수첩", "(setup) the 수첩 is the notebook item")
 
@@ -20746,7 +20749,7 @@ func test_disaster_d2_scene() -> void:
 	for i in 7:
 		_d2_next_word(map)
 		_d2_spell(map)
-	check(map.count == 7 and map.is_won() and won[0] and map.win_shown() and map._win_label.text == String(scene_cfg["ui"]["win_text"]), "seven correct words: 7 / 7 and the win placeholder" + s)
+	check(map.count == 7 and map.is_won() and won[0] and map.win_shown() and not scene_cfg["ui"].has("win_text"), "seven correct words: 7 / 7 and the win (D5: no placeholder text any more)" + s)
 	check(map._count_label.text == "7 / 7" and not map._tray_row.visible and not map._prompt.visible, "the word, bar and tray are gone" + s)
 	var launches: int = map.bomb_launches
 	for i in 50:
@@ -20963,7 +20966,7 @@ func test_disaster_d3a_scene() -> void:
 	view = map.body_view
 	_d2_next_word(map)
 	map.step(map.time_left + 0.01)
-	check(_d3_units() == 10 - heart and not view.hidden_pieces().is_empty() and map.last_float == "-1 ♥", "a word timing out: the bomb lands, 1 heart, a piece gone" + s)
+	check(_d3_units() == 10 - heart and (not view.hidden_pieces().is_empty() or map.is_ending()) and map.last_float == "-1 ♥", "a word timing out: the bomb lands, 1 heart, a piece gone (a fatal word has its cutscene take the piece instead)" + s)
 	var gone: int = view.hidden_pieces().size()
 	if not map.is_ending():
 		_d2_next_word(map)
@@ -21483,7 +21486,7 @@ func test_disaster_d4_coop() -> void:
 	var no_item := ReviveScriptD4.no_item_text()
 	# Data and the new actions.
 	check(int(cfg["words_to_win"]["coop"]) == 5 and int(cfg["words_to_win"]["solo"]) == 7 and bool(cfg["revive_allowed"]), "the data: 5 words each in co-op, 7 in solo, revive allowed")
-	var have_keys: bool = ["launch_arg", "spacing_m", "camera", "revive", "launch_items", "ui", "texts", "hearts_greyed", "hearts_top_px"].all(func(k: String) -> bool: return coop_cfg.has(k))
+	var have_keys: bool = ["launch_arg", "spacing_m", "camera", "revive", "debug_kit_arg", "debug_items", "ui", "texts", "hearts_greyed", "hearts_top_px"].all(func(k: String) -> bool: return coop_cfg.has(k))
 	check(have_keys and String(coop_cfg["launch_arg"]) == "--coop" and float(coop_cfg["revive"]["bleed_out_s"]) == 0.0, "scene.coop holds the co-op numbers and texts (launch argument, spacing, camera, revive, items, ui, greys); no downed countdown")
 	check(InputMap.has_action("p2_tray_back") and _has_key("p2_tray_back", KEY_PERIOD) and _has_pad_button("p2_tray_back", JOY_BUTTON_B, 1), "p2_tray_back: the period key and Circle on player 2's pad")
 	check(InputMap.has_action("p2_give") and _has_key("p2_give", KEY_COMMA), "p2_give: the comma key")
@@ -21524,12 +21527,10 @@ func test_disaster_d4_coop() -> void:
 	check(map._choose_coop(PackedStringArray([])) == false and not GameState.two_player, "without --coop (and no flag) it is solo")
 	check(map._choose_coop(PackedStringArray(["--coop"])) and GameState.two_player, "--coop sets GameState.two_player, the game's existing co-op flag")
 	GameState.inventory.clear()
-	map._grant_launch_items(PackedStringArray([]))
-	check(GameState.inventory.count("ssanghwatang") == 0 and GameState.inventory.count("gongjindan") == 0, "no --coop: no launch items")
-	map._grant_launch_items(PackedStringArray(["--coop"]))
-	check(GameState.inventory.count("ssanghwatang") == int(coop_cfg["launch_items"]["ssanghwatang"]) and GameState.inventory.count("gongjindan") == int(coop_cfg["launch_items"]["gongjindan"]), "--coop with no healing item held: the launch items are handed out")
-	map._grant_launch_items(PackedStringArray(["--coop"]))
-	check(GameState.inventory.count("ssanghwatang") == int(coop_cfg["launch_items"]["ssanghwatang"]), "...and only once")
+	check(not map._grant_debug_items(PackedStringArray([])) and GameState.inventory.count("ssanghwatang") == 0 and GameState.inventory.count("gongjindan") == 0, "no --debug-kit: no items")
+	check(not map._grant_debug_items(PackedStringArray(["--coop"])) and GameState.inventory.count("ssanghwatang") == 0 and GameState.inventory.count("gongjindan") == 0, "plain --coop gives no items (D5)")
+	check(map._grant_debug_items(PackedStringArray(["--coop", "--debug-kit"])) and GameState.inventory.count("ssanghwatang") == int(coop_cfg["debug_items"]["ssanghwatang"]) and GameState.inventory.count("gongjindan") == int(coop_cfg["debug_items"]["gongjindan"]), "--debug-kit with no healing item held: the elixirs are handed out")
+	check(not map._grant_debug_items(PackedStringArray(["--coop", "--debug-kit"])) and GameState.inventory.count("ssanghwatang") == int(coop_cfg["debug_items"]["ssanghwatang"]), "...and only once")
 	map.free()
 	# Each player's input reaches only their own tray.
 	map = await _d4_map(_d4_slow({"words": _d4_long_words()}))
@@ -21783,7 +21784,7 @@ func test_disaster_d4_coop() -> void:
 	map.step(0.5)
 	check(p2.time_left < t_before - 0.4 and p2.bomb.position != bomb_before, "P2's bar and bomb run again" + s)
 	map.step(float(cfg["scene"]["ending"]["camera_back_s"]) + 0.2)
-	check(map.camera.position.distance_to(map._camera_home) < 0.01, "the camera eases back to frame the partner" + s)
+	check(map.camera.position.distance_to(map._camera_home) <= float(map.eruption.look["shake_m"]) * 1.5 + 0.01, "the camera eases back to frame the partner (D5: it then shakes by the phase's strength)" + s)
 	check(map.hearts_hud.is_greyed(id1) and map.hearts_hud.drawn_states(id1) == [0, 0, 0, 0, 0] and not map.hearts_hud.is_greyed(id2) and map.hearts_hud.drawn_states(id2) == [2, 2, 2, 2, 2] and GameState.heart_units[id1] == 4 * heart, "the dead traveler's hearts are greyed and empty in the panel (GameState still holds 4), the partner's are full" + s)
 	check(p1.prompt.text == String(coop_cfg["texts"]["dead"]) and not p1.tray_row.visible, "P1's half says DEAD" + s)
 	_d4_spell(map, p2)
@@ -22165,6 +22166,334 @@ func test_disaster_d4b_coop() -> void:
 	_d2_reset()
 	_bare_hike()
 	_section_done("test_disaster_d4b_coop")
+
+
+# --- Disaster D5: the hand-off in, the eruption phases, the win with the key, the hand-off out ---
+
+const EruptionScript := preload("res://scenes/disaster/eruption.gd")
+const WinSequenceScript := preload("res://scenes/disaster/win_sequence.gd")
+const DisasterCutsceneScript := preload("res://scenes/disaster/cutscene.gd")
+
+
+## Steps `map` by `seconds`, in slices of at most `dt`.
+func _d5_step(map: Node3D, seconds: float, dt := 0.05) -> void:
+	var left := seconds
+	while left > 0.0:
+		var slice := minf(dt, left)
+		map.step(slice)
+		left -= slice
+
+
+## Every traveler in play gets its words_to_win, by spelling them.
+func _d5_win(map: Node3D) -> void:
+	for lane in map.lanes:
+		_d4_score(map, lane, map.words_to_win())
+
+
+## A "+1 열쇠"-style floating label under `map` with this text, or null.
+func _d5_float(map: Node3D, text: String) -> Label3D:
+	for child in map.get_children():
+		if child is Label3D and (child as Label3D).text == text:
+			return child
+	return null
+
+
+## Runs a scene that has just been won through its whole ending, checking every beat. `who` labels
+## the checks (solo or co-op).
+func _d5_check_ending(map: Node3D, who: String) -> void:
+	var cfg := _disaster_cfg()
+	var win_cfg: Dictionary = cfg["scene"]["win"]
+	var key_cfg: Dictionary = win_cfg["key"]
+	var key_id := String(key_cfg["item"])
+	var next_id := String(cfg["next_id"])
+	var s := " (seed %d)" % map.seed_used
+	var launches: Array = map.lanes.map(func(l) -> int: return l.bomb_launches)
+	var crater_energy := float(cfg["scene"]["crater"]["emission_energy"])
+	check(map.is_won() and map.state == "won" and map.win_state == "settle" and map.win != null, who + ": won; the settle begins" + s)
+	check(GameState.inventory.count(key_id) == 0 and map.key_node == null and not GameState.has_pending_bank(), who + ": no key yet and nothing banked" + s)
+	var shake_before := float(map.eruption.look["shake_m"])
+	var glow_before := float(map.eruption.look["glow"])
+	_d5_step(map, float(win_cfg["settle_s"]) / 2.0)
+	var shake_mid := float(map.eruption.look["shake_m"])
+	check(shake_mid > 0.0 and shake_mid < shake_before and float(map.eruption.look["glow"]) < glow_before, who + ": halfway through the settle the shaking and the glow are weaker (%.3f < %.3f)" % [shake_mid, shake_before] + s)
+	check(map.lanes.all(func(l) -> bool: return not l.bomb.visible) and map.lanes.map(func(l) -> int: return l.bomb_launches) == launches, who + ": the bombs have stopped: none on screen, none launched since the win" + s)
+	_d5_step(map, float(win_cfg["settle_s"]) / 2.0 + 0.05)
+	var settle: Dictionary = win_cfg["settle"]
+	check(map.win_state == "glint" and is_zero_approx(float(map.eruption.look["shake_m"])) and map.camera.position.is_equal_approx(map._camera_home), who + ": the shaking has faded out and the camera is still" + s)
+	check(is_equal_approx(map.ash.amount_ratio, float(settle["ash_density"])) and not map.ash.emitting and is_equal_approx(map._crater_material.emission_energy_multiplier, crater_energy * float(settle["glow"])), who + ": the ash has thinned out and the glow dimmed to the settle's" + s)
+	check(map.key_node != null and map.key_node.position.is_equal_approx(Vector3(key_cfg["at"][0], key_cfg["at"][1], key_cfg["at"][2])) and map.camera.is_position_in_frustum(map.key_node.global_position), who + ": the key glints on the rock, in view" + s)
+	var energy_a := float(map.key_node.energy)
+	_d5_step(map, 0.1)
+	check(not is_equal_approx(energy_a, float(map.key_node.energy)) and float(map.key_node.energy) >= float(key_cfg["energy_low"]) - 0.001 and float(map.key_node.energy) <= float(key_cfg["energy_high"]) + 0.001, who + ": its glow pulses" + s)
+	_d5_step(map, 0.3)
+	check(GameState.inventory.count(key_id) == 0 and map.key_node != null, who + ": 0.4 s into the glint it is still there" + s)
+	_d5_step(map, 0.65)
+	check(GameState.inventory.count(key_id) == 1 and map.key_given == 1 and map.key_node == null and map.win_state == "wait", who + ": after about a second it is taken by itself: 1 hotel_key in the backpack" + s)
+	check(_d5_float(map, String(key_cfg["pickup_text"])) != null and String(key_cfg["pickup_text"]) == "+1 열쇠", who + ": '+1 열쇠' floats up" + s)
+	check(not GameState.has_pending_bank(), who + ": the bank is not stored before the fade" + s)
+	map._take_key()
+	check(GameState.inventory.count(key_id) == 1 and map.key_given == 1, who + ": the key is added once (a second take adds none)" + s)
+	_d5_step(map, float(win_cfg["after_take_s"]))
+	check(map.win_state == "fade" and GameState.has_pending_bank() and GameState.pending_bank["target"] == next_id and next_id == "cutscene_eruption_to_cooking", who + ": the fade starts and the bank is stored for disaster.next_id" + s)
+	check(int(GameState.pending_bank["inventory"].get(key_id, 0)) == 1 and GameState.pending_bank["units"] == GameState.heart_units and GameState.pending_bank["inventory"] == GameState.inventory.snapshot(), who + ": the bank holds the key, the hearts and the backpack" + s)
+	_d5_step(map, float(win_cfg["fade_s"]) / 2.0)
+	check(map.ending_hud.alpha() > 0.2 and map.ending_hud.alpha() < 0.9, who + ": halfway through the fade the screen is part black (%.2f)" % map.ending_hud.alpha() + s)
+	var handoffs := []
+	map.win_handoff.connect(func(target: String, path: String) -> void: handoffs.append([target, path]))
+	_d5_step(map, float(win_cfg["fade_s"]) / 2.0 + 0.1)
+	check(map.win_state == "hold" and is_equal_approx(map.ending_hud.alpha(), 1.0) and handoffs.is_empty(), who + ": black, and holding (no scene is mapped)" + s)
+	check(map.ending_hud.line_text() == "next: cutscene_eruption_to_cooking (not built)", who + ": the hold line reads 'next: cutscene_eruption_to_cooking (not built)'" + s)
+	_d5_step(map, 5.0)
+	check(GameState.inventory.count(key_id) == 1 and GameState.has_pending_bank() and map.win_state == "hold" and map.lanes.map(func(l) -> int: return l.bomb_launches) == launches, who + ": it stays so: one key, the bank kept, no bomb" + s)
+	check(map.open_pause_menu() and map.pause_hud.layer > map.ending_hud.layer, who + ": Esc opens the pause menu over the black" + s)
+	var restarted := [0]
+	map.restarted.connect(func() -> void: restarted[0] += 1)
+	map._on_pause_chosen("restart")
+	check(restarted[0] == 1 and not GameState.has_pending_bank() and not get_tree().paused, who + ": Restart from the hold discards the pending bank" + s)
+	check(GameState.inventory.count(key_id) == 0, who + ": ...and the scene-start backpack comes back: no key" + s)
+
+
+func test_disaster_d5() -> void:
+	var cfg := _disaster_cfg()
+	var scene_cfg: Dictionary = cfg["scene"]
+	var win_cfg: Dictionary = scene_cfg["win"]
+	var key_id := String(win_cfg["key"]["item"])
+	var heart := GameState.units_per_heart()
+	# ---- The item: the hotel key.
+	var item: Dictionary = Content.item("hotel_key")
+	check(key_id == "hotel_key" and Content.has_item("hotel_key"), "the data's key is the item hotel_key")
+	check(item["name_ko"] == "열쇠" and item["name_en"] == "Hotel key" and item["description_en"] == "_todo", "hotel_key: 열쇠, 'Hotel key', flavour '_todo' (to be written)")
+	check(BackpackScript.is_selectable("hotel_key") and not BackpackScript.is_droppable("hotel_key") and not BackpackScript.is_notebook("hotel_key"), "the key can be selected in the backpack but not dropped (like the 수첩)")
+	check(not BackpackScript.is_droppable("sucheop") and BackpackScript.is_droppable("ssanghwatang") and BackpackScript.is_droppable("tool:7"), "the 수첩 still cannot be dropped; an elixir and a tool row still can")
+	check(Content.item_problem({"id": "k", "kind": "souvenir", "droppable": "no"}, {}).contains("droppable") and Content.item_problem({"id": "k", "kind": "souvenir", "droppable": false}, {}) == "", "item data: droppable must be true or false")
+	# ---- The data.
+	check(String(cfg["scene_id"]) == "hallasan_eruption" and String(_animals_config()["ending"]["next"]) == String(cfg["scene_id"]), "the animal exit's target is the disaster scene's own id, hallasan_eruption")
+	check(_animals_config()["ending"]["scene_paths"] == {"hallasan_eruption": "res://scenes/disaster/disaster.tscn"} and ResourceLoader.exists("res://scenes/disaster/disaster.tscn"), "...mapped through scene_paths to the disaster scene, which exists")
+	check(EndingScript.new(_animals_config()["ending"]).scene_path(String(cfg["scene_id"])) == "res://scenes/disaster/disaster.tscn", "the Ending rules resolve it (no 'not built' hold)")
+	check(String(cfg["next_id"]) == "cutscene_eruption_to_cooking" and win_cfg["scene_paths"] == {}, "disaster.next_id is cutscene_eruption_to_cooking and no scene is mapped for it yet")
+	check(is_equal_approx(float(win_cfg["settle_s"]), 3.0) and is_equal_approx(float(win_cfg["key"]["glint_s"]), 1.0) and win_cfg["key"]["pickup_text"] == "+1 열쇠", "the data: a 3 s settle, a 1 s glint, '+1 열쇠'")
+	var phases: Array = scene_cfg["eruption"]["phases"]
+	var ids: Array = phases.map(func(p) -> String: return String(p["id"]))
+	var froms: Array = phases.map(func(p) -> float: return float(p["from"]))
+	check(ids == ["rumble", "bombs", "flows", "ash"] and froms == [0.0, 0.25, 0.5, 0.8] and is_equal_approx(float(scene_cfg["eruption"]["blend_s"]), 1.5), "the data's phases: rumble 0, bombs 0.25, flows 0.5, ash 0.8, blended over 1.5 s")
+	var grows := true
+	for i in range(1, phases.size()):
+		grows = grows and float(phases[i]["ash_density"]) >= float(phases[i - 1]["ash_density"]) and float(phases[i]["shake_m"]) >= float(phases[i - 1]["shake_m"]) and float(phases[i]["glow"]) >= float(phases[i - 1]["glow"]) - 0.5
+	check(grows and float(phases[0]["ash_density"]) == 0.0 and float(phases[3]["ash_density"]) == 1.0, "the ash and the shaking grow phase by phase, from no ash to all of it")
+	check(not scene_cfg.has("sky_color") and not scene_cfg.has("shake_m") and not scene_cfg["ui"].has("win_text"), "the sky and the shake strength live in the phases; the win text is gone")
+	# ---- Eruption (pure): the phase for a progress, blending, settling.
+	var eruption = EruptionScript.new(scene_cfg["eruption"])
+	var at_froms: Array = [0.0, 0.1, 0.24, 0.25, 0.49, 0.5, 0.79, 0.8, 1.0].map(func(p: float) -> int: return eruption.index_for(p))
+	check(at_froms == [0, 0, 0, 1, 1, 2, 2, 3, 3], "the phase for a progress: the last whose 'from' is reached")
+	check(eruption.phase_id() == "rumble" and (eruption.look["sky"] as Color).is_equal_approx(Color(phases[0]["sky"][0], phases[0]["sky"][1], phases[0]["sky"][2])) and not eruption.blending(), "it starts in the first phase's look, not blending")
+	eruption.update(0.3, 0.75)
+	var bombs_look: Dictionary = EruptionScript.look_from(phases[1])
+	var rumble_look: Dictionary = EruptionScript.look_from(phases[0])
+	check(eruption.phase_id() == "bombs" and eruption.blending() and (eruption.look["sky"] as Color).is_equal_approx((rumble_look["sky"] as Color).lerp(bombs_look["sky"], 0.5)) and is_equal_approx(float(eruption.look["glow"]), lerpf(float(rumble_look["glow"]), float(bombs_look["glow"]), 0.5)), "0.75 s into a 1.5 s blend the look is halfway between the phases")
+	eruption.update(0.3, 0.75)
+	check(not eruption.blending() and (eruption.look["sky"] as Color).is_equal_approx(bombs_look["sky"]) and is_equal_approx(float(eruption.look["shake_m"]), float(phases[1]["shake_m"])), "then it has arrived")
+	eruption.update(0.1, 0.1)
+	check(eruption.phase_id() == "rumble" and eruption.blending(), "progress can go back (a co-op partner dying lowers the average): it blends back")
+	eruption.settle_to(EruptionScript.look_from(win_cfg["settle"]), 3.0)
+	eruption.update(1.0, 3.0)
+	check(eruption.settled and not eruption.blending() and is_zero_approx(float(eruption.look["shake_m"])) and eruption.phase_id() == "rumble", "settle_to: the phases no longer pick the target; the look reaches the settle's")
+	# ---- The win clock (pure).
+	var clock = WinSequenceScript.new(win_cfg)
+	var events: Array[String] = []
+	for i in 120:
+		events.append_array(clock.tick(0.1))
+	check(events == ["key_shown", "key_taken", "fade_started", "faded"] and clock.phase == "black" and is_equal_approx(clock.fade_alpha(), 1.0), "the clock: key shown, key taken, fade started, faded, once each and in that order")
+	clock = WinSequenceScript.new(win_cfg)
+	check(clock.tick(100.0) == ["key_shown", "key_taken", "fade_started", "faded"], "...even in one long tick")
+	check(clock.hold_text("x") == "next: x (not built)" and clock.scene_path("cutscene_eruption_to_cooking") == "", "the hold line, and no scene for the next id")
+	# ---- Hand-off in: the animal scene's bank is applied by the disaster scene's begin_scene.
+	GameState.new_hike()  # (not _bare_hike: the 수첩 is in the backpack, as in a real hike)
+	GameState.two_player = true
+	GameState.heart_units["fernanda"] = 7
+	GameState.heart_units["nestor"] = 4
+	GameState.inventory.add("ssanghwatang", 2)
+	GameState.inventory.add("dotori", 1)
+	GameState.tools.add("jipge")
+	GameState.store_pending_bank(String(_animals_config()["ending"]["next"]))
+	var bank := GameState.pending_bank.duplicate(true)
+	GameState.heart_units["fernanda"] = 1  # (what the scene before did not bank)
+	var map: Node3D = await _d2_map(_d4_slow())
+	var s := " (seed %d)" % map.seed_used
+	check(GameState.heart_units == bank["units"] and GameState.heart_units["fernanda"] == 7 and GameState.heart_units["nestor"] == 4, "the disaster scene starts with the hearts the animal scene banked (7 and 4 half hearts)" + s)
+	check(GameState.inventory.snapshot() == bank["inventory"] and GameState.inventory.count("ssanghwatang") == 2 and GameState.inventory.count("dotori") == 1 and GameState.inventory.count("sucheop") == 1 and GameState.tools.snapshot() == bank["tools"] and GameState.tools.count("jipge") == 1, "...and the backpack and tools" + s)
+	check(not GameState.has_pending_bank() and GameState.current_scene == "hallasan_eruption", "the bank is used up by begin_scene('hallasan_eruption')" + s)
+	check(map.coop and map.lanes.size() == 2 and GameState.two_player, "co-op is read from GameState.two_player (no --coop argument)" + s)
+	check(map.hearts_hud.drawn_states("fernanda") == [2, 2, 2, 1, 0] and map.hearts_hud.drawn_states("nestor") == [2, 2, 0, 0, 0], "the hearts panel shows them: 3.5 and 2 hearts" + s)
+	GameState.heart_units["fernanda"] = 2
+	GameState.inventory.remove("ssanghwatang", 2)
+	GameState.restart_scene()
+	check(GameState.heart_units["fernanda"] == 7 and GameState.inventory.count("ssanghwatang") == 2, "a restart goes back to what the animal scene handed over" + s)
+	check(GameState.inventory.count("ssanghwatang") == 2 and GameState.inventory.count("gongjindan") == 0, "plain co-op adds no free elixirs (no --debug-kit)" + s)
+	map.free()
+	# A bank for another scene is left alone.
+	_bare_hike()
+	GameState.store_pending_bank("somewhere_else")
+	map = await _d2_map(_d4_slow())
+	check(GameState.has_pending_bank() and GameState.pending_bank["target"] == "somewhere_else", "launched with a bank for another scene: it is not taken" + s)
+	map.free()
+	# Launched directly: as before.
+	_bare_hike()
+	GameState.two_player = false
+	map = await _d2_map(_d4_slow())
+	check(not map.coop and map.lanes.size() == 1 and GameState.heart_units["fernanda"] == 10 and map.win == null and map.state == "intro", "launched directly (no bank): a solo scene with the hike's full hearts" + s)
+	# ---- --debug-kit gives the elixirs; --coop alone does not.
+	GameState.two_player = true
+	var coop_cfg: Dictionary = scene_cfg["coop"]
+	check(int(coop_cfg["debug_items"]["ssanghwatang"]) == 2 and int(coop_cfg["debug_items"]["gongjindan"]) == 1 and coop_cfg["debug_items"].size() == 2 and coop_cfg["debug_kit_arg"] == "--debug-kit" and not coop_cfg.has("launch_items"), "the data: --debug-kit gives 쌍화탕 x2 and 공진단 x1 (no launch_items any more)")
+	GameState.inventory.clear()
+	check(not map._grant_debug_items(PackedStringArray(["--coop"])) and GameState.inventory.count("ssanghwatang") == 0 and GameState.inventory.count("gongjindan") == 0, "-- --coop: no elixirs")
+	check(map._grant_debug_items(PackedStringArray(["--coop", "--debug-kit"])) and GameState.inventory.count("ssanghwatang") == 2 and GameState.inventory.count("gongjindan") == 1, "-- --coop --debug-kit: 2 쌍화탕 and 1 공진단")
+	map.free()
+	# ---- The phases follow the progress (solo, from the data).
+	_bare_hike()
+	GameState.two_player = false
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	var lane = map.lanes[0]
+	var home: Vector3 = map._camera_home
+	check(map.eruption.phase_id() == "rumble" and is_zero_approx(map.eruption_progress()) and map.sky_environment.background_color.is_equal_approx(Color(phases[0]["sky"][0], phases[0]["sky"][1], phases[0]["sky"][2])), "0 words: the rumble, with its sky" + s)
+	check(is_equal_approx(map.ash.amount_ratio, 0.0) and not map.ash.emitting and is_equal_approx(map._crater_material.emission_energy_multiplier, float(scene_cfg["crater"]["emission_energy"])) and is_equal_approx(map._glow_light.light_energy, float(scene_cfg["crater"]["light_energy"])), "...no ash, the crater at its own glow" + s)
+	check(map.camera.position.distance_to(home) <= float(phases[0]["shake_m"]) * 1.5 + 0.0001, "...the camera shakes by the rumble's strength at most (%.3f m)" % map.camera.position.distance_to(home) + s)
+	var seconds_before: float = lane.time_left
+	map.step(1.0)
+	check(is_equal_approx(lane.time_left, seconds_before - 1.0), "(the word's time runs 1:1 in the rumble)" + s)
+	lane.count = 2  # 2 / 7 = 0.29
+	map.step(0.05)
+	check(map.eruption.phase_id() == "bombs" and map.eruption.blending(), "2 of 7 words: the bombs phase begins and blends" + s)
+	_d5_step(map, 1.6)
+	check(not map.eruption.blending() and map.sky_environment.background_color.is_equal_approx(Color(phases[1]["sky"][0], phases[1]["sky"][1], phases[1]["sky"][2])) and is_equal_approx(map.ash.amount_ratio, float(phases[1]["ash_density"])) and map.ash.emitting and is_equal_approx(map._crater_material.emission_energy_multiplier, float(scene_cfg["crater"]["emission_energy"]) * float(phases[1]["glow"])), "...and arrives: the bombs sky, ash %.1f, a brighter crater" % float(phases[1]["ash_density"]) + s)
+	lane.count = 4  # 0.57
+	_d5_step(map, 1.7)
+	check(map.eruption.phase_id() == "flows" and is_equal_approx(map.ash.amount_ratio, float(phases[2]["ash_density"])) and is_equal_approx(float(map.eruption.look["shake_m"]), float(phases[2]["shake_m"])), "4 of 7: the flows phase, its ash and its shaking" + s)
+	lane.count = 6  # 0.86
+	var seconds_late: float = lane.time_left
+	_d5_step(map, 1.7)
+	check(map.eruption.phase_id() == "ash" and is_equal_approx(map.ash.amount_ratio, 1.0) and map.sky_environment.background_color.is_equal_approx(Color(phases[3]["sky"][0], phases[3]["sky"][1], phases[3]["sky"][2])) and (map._ash_material.albedo_color as Color).is_equal_approx(Color(phases[3]["ash"][0], phases[3]["ash"][1], phases[3]["ash"][2])), "6 of 7: the ash phase: full ash, its sky and its ash colour" + s)
+	check(is_equal_approx(lane.time_left, seconds_late - 1.7) or lane.phase != "word", "(the word's time still runs 1:1: the phases change no timing)" + s)
+	check(map.camera.position.distance_to(home) <= float(phases[3]["shake_m"]) * 1.5 + 0.0001 and float(map.eruption.look["shake_m"]) > float(phases[0]["shake_m"]), "the shaking is stronger now (up to %.2f m)" % float(phases[3]["shake_m"]) + s)
+	map.free()
+	# The phases are read from the data (an override with other numbers).
+	var scene_override: Dictionary = scene_cfg.duplicate(true)
+	scene_override["eruption"]["phases"] = [
+		{"id": "calm", "from": 0.0, "sky": [0.1, 0.2, 0.3], "ash": [0.4, 0.5, 0.6], "glow": 0.5, "ash_density": 0.0, "shake_m": 0.01},
+		{"id": "wild", "from": 0.3, "sky": [0.9, 0.8, 0.7], "ash": [0.2, 0.1, 0.0], "glow": 3.0, "ash_density": 0.75, "shake_m": 0.3}]
+	scene_override["eruption"]["blend_s"] = 1.0
+	_bare_hike()
+	map = await _d2_map(_d4_slow({"scene": scene_override}))
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	check(map.eruption.phase_id() == "calm" and map.sky_environment.background_color.is_equal_approx(Color(0.1, 0.2, 0.3)) and is_equal_approx(map._crater_material.emission_energy_multiplier, float(scene_cfg["crater"]["emission_energy"]) * 0.5), "other data, other look: the calm phase's sky and glow" + s)
+	map.lanes[0].count = 3  # 0.43 >= 0.3
+	map.step(0.5)
+	check(map.sky_environment.background_color.is_equal_approx(Color(0.5, 0.5, 0.5)) and is_equal_approx(map._glow_light.light_energy, float(scene_cfg["crater"]["light_energy"]) * 1.75), "half a second into a 1 s blend: halfway (sky 0.5 grey, glow 1.75x)" + s)
+	map.step(0.6)
+	check(map.sky_environment.background_color.is_equal_approx(Color(0.9, 0.8, 0.7)) and is_equal_approx(map.ash.amount_ratio, 0.75) and map.camera.position.distance_to(home) <= 0.3 * 1.5 + 0.0001, "then the wild phase: its sky, 75% of the ash, its shaking" + s)
+	map.free()
+	# Co-op: the average over the travelers who are still alive.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	var p1 = map.lanes[0]
+	var p2 = map.lanes[1]
+	p1.count = 2
+	p2.count = 4
+	map.step(0.05)
+	check(is_equal_approx(map.eruption_progress(), 0.6) and map.eruption.phase_id() == "flows", "co-op: 2 and 4 words of 5 average 0.6: the flows phase" + s)
+	p1.count = 5
+	p2.count = 0
+	check(is_equal_approx(map.eruption_progress(), 0.5), "5 and 0 average 0.5" + s)
+	map._set_traveler_state(p2.id, "dead")
+	check(is_equal_approx(map.eruption_progress(), 1.0), "...a dead traveler is left out of the average: 1.0" + s)
+	map.step(0.05)
+	check(map.eruption.phase_id() == "ash", "...so the ash phase" + s)
+	map._set_traveler_state(p1.id, "dead")
+	check(is_equal_approx(map.eruption_progress(), 1.0), "nobody alive: the last value stays" + s)
+	map.free()
+	# ---- Audio: every player and its bus.
+	_bare_hike()
+	GameState.two_player = false
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	var players: Array[Node] = _all_nodes(map).filter(func(n: Node) -> bool: return n is AudioStreamPlayer)
+	check(map.music_player != null and map.music_player.bus == &"Music" and map.music_player.bus == Settings.BUS_MUSIC and AudioServer.get_bus_index("Music") >= 0, "the music player is on the Music bus" + s)
+	check(String(scene_cfg["music"]["stream"]) == "" and map.music_player.stream == null and not map.music_player.playing, "...its stream path is in the data, and empty: silence" + s)
+	check(players.size() == 1 and players[0] == map.music_player, "the scene has one audio player, the music's" + s)
+	var routed := 0
+	var made := 0
+	for file_name in DirAccess.get_files_at("res://scenes/disaster/"):
+		if file_name.ends_with(".gd"):
+			var text := FileAccess.get_file_as_string("res://scenes/disaster/" + file_name)
+			made += text.count("AudioStreamPlayer.new()")
+			routed += text.count("bus = Settings.BUS_")
+	check(made == 2 and routed == 2, "the disaster scripts make two players (the music, the hiss) and both set a bus (%d / %d)" % [made, routed])
+	var hiss = DisasterCutsceneScript.hiss_player()
+	check(hiss.bus == &"SFX" and hiss.bus == Settings.BUS_SFX and AudioServer.get_bus_index("SFX") >= 0, "the hiss (death cutscene) is on the SFX bus")
+	hiss.free()
+	map.free()
+	# ---- A loss never gives the key.
+	_bare_hike()
+	GameState.two_player = false
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	map._apply_miss(_d3_entry("neck"), map.lanes[0])
+	_d3_to_restart(map, 80.0)
+	check(map.restarting and map.win == null and map.win_state == "" and map.key_node == null and map.key_given == 0 and GameState.inventory.count(key_id) == 0 and not GameState.has_pending_bank(), "solo: a fatal word, the deer, the restart: no key, no win, no bank" + s)
+	map.free()
+	_bare_hike()
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	_d4_down(map, map.lanes[0])
+	_d3_to_restart(map, 80.0)
+	check(map.restarting and map.key_given == 0 and GameState.inventory.count(key_id) == 0 and not GameState.has_pending_bank(), "solo: downed, the deer, the restart: no key" + s)
+	map.free()
+	GameState.two_player = true
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	_d4_down(map, map.lanes[0])
+	_d4_play(map, func() -> bool: return map.lanes[0].phase == "downed", 10.0)
+	_d4_down(map, map.lanes[1])
+	_d3_to_restart(map, 80.0)
+	check(map.restarting and map.win == null and map.key_given == 0 and GameState.inventory.count(key_id) == 0 and not GameState.has_pending_bank(), "co-op: both downed, the deer, the restart: no key" + s)
+	map.free()
+	GameState.two_player = true
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	map._apply_miss(_d3_entry("head"), map.lanes[0])
+	_d3_to_restart(map, 80.0)
+	check(map.restarting and map.win == null and map.key_given == 0 and GameState.inventory.count(key_id) == 0, "co-op: a fatal word kills both: no key" + s)
+	map.free()
+	# ---- Win, solo.
+	_bare_hike()
+	GameState.two_player = false
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	check(GameState.inventory.count(key_id) == 0 and map.key_node == null and map.win == null, "before the win: no key in the backpack" + s)
+	_d5_win(map)
+	check(map.count == 7 and map.lanes.size() == 1, "(setup) seven words" + s)
+	_d5_check_ending(map, "solo")
+	map.free()
+	# ---- Win, co-op: the same ending.
+	GameState.two_player = true
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	check(GameState.inventory.count(key_id) == 0, "co-op, before the win: no key" + s)
+	_d5_win(map)
+	check(map.is_won() and map.lanes.size() == 2 and map.lanes.all(func(l) -> bool: return l.count == 5), "(setup) five words each" + s)
+	_d5_check_ending(map, "co-op")
+	map.free()
+	GameState.two_player = false
+	_d2_reset()
+	get_tree().paused = false
+	_bare_hike()
+	_section_done("test_disaster_d5")
 
 
 ## The piece names of `part` on `side` in the data's mapping (a way to check the data, not the scene).

@@ -380,8 +380,8 @@
       "note_delay_s": 1.5,
       "flight_s": 5.0,
       "fade_s": 1.0,
-      "next": "cutscene_animals_to_baengnokdam",
-      "scene_paths": {"cutscene_animals_to_baengnokdam": "res://scenes/common/to_be_continued.tscn"},
+      "next": "hallasan_eruption",
+      "scene_paths": {"hallasan_eruption": "res://scenes/disaster/disaster.tscn"},
       "hold_text": "next: %s (not built)",
       "hold_font_size": 18,
       "hold_color": [0.62, 0.62, 0.66],
@@ -907,14 +907,42 @@
     ],
     "decoy_count": 5,
     "scene": {
-      "_note": "D2: the disaster scene (scenes/disaster/disaster.gd). Placeholder look: a dark crater rim the traveler stands on (origin at the traveler's feet, +z toward the camera), an orange glowing crater behind, an ash sky. intro_s: the rumble before the first word (the camera shakes shake_m at shake_hz). gap_s: the pause after each word. difficulty: --difficulty=easy|so_so|hard wins, else GameState.difficulty through difficulty_from_game, else default_difficulty. The bomb flies from bomb.from on an arc arc_height_m high and lands on the traveler (target_height_m over the feet) exactly when the time runs out; right, it veers to bomb.veer_to over veer_s and splashes (splash_s, growing to splash_scale); a wrong word drops it on the traveler over miss_drop_s. D3b: a fatal part plays its cutscene (scene.cutscenes), 0 hearts slumps the body (body.slump), then scene.ending brings the white deer and the scene restarts; there is no LOST text any more. Texts: plus_text gets the count gained, hit_float_text floats up on each hit (D3a), count_text count and words_to_win. Repeat of a held direction: the backpack list's repeat_delay / repeat_interval (foraging.backpack_hud). All numbers are placeholders.",
+      "_note": "D2: the disaster scene (scenes/disaster/disaster.gd). Placeholder look: a dark crater rim the traveler stands on (origin at the traveler's feet, +z toward the camera), an orange glowing crater behind, an ash sky. intro_s: the rumble before the first word (the camera shakes at shake_hz with the strength of the eruption phase; D5: scene.eruption, ash, music and win hold the rest of the ending). gap_s: the pause after each word. difficulty: --difficulty=easy|so_so|hard wins, else GameState.difficulty through difficulty_from_game, else default_difficulty. The bomb flies from bomb.from on an arc arc_height_m high and lands on the traveler (target_height_m over the feet) exactly when the time runs out; right, it veers to bomb.veer_to over veer_s and splashes (splash_s, growing to splash_scale); a wrong word drops it on the traveler over miss_drop_s. D3b: a fatal part plays its cutscene (scene.cutscenes), 0 hearts slumps the body (body.slump), then scene.ending brings the white deer and the scene restarts; there is no LOST text any more. Texts: plus_text gets the count gained, hit_float_text floats up on each hit (D3a), count_text count and words_to_win. Repeat of a held direction: the backpack list's repeat_delay / repeat_interval (foraging.backpack_hud). All numbers are placeholders.",
       "intro_s": 2.0,
       "gap_s": 1.2,
-      "shake_m": 0.08,
       "shake_hz": 17.0,
       "default_difficulty": "so_so",
       "difficulty_from_game": {"easy": "easy", "soso": "so_so", "diffi": "hard"},
-      "sky_color": [0.17, 0.14, 0.15],
+      "eruption": {
+        "_note": "D5: the eruption's phases (scenes/disaster/eruption.gd), look only. A phase starts when the share of words done reaches 'from' (solo: count / words_to_win; co-op: the average over the travelers not dead). Each sets the sky colour (sky), the ash colour (ash, the falling flecks), the crater glow (glow: a multiplier of crater.emission_energy and crater.light_energy), the ash density (ash_density 0..1: the share of scene.ash.amount flecks that fall) and the camera shake strength (shake_m, metres, at shake_hz). The look moves from one phase to the next over blend_s. The first phase is the look at the start. All numbers are placeholders.",
+        "blend_s": 1.5,
+        "phases": [
+          {"id": "rumble", "from": 0.0, "sky": [0.17, 0.14, 0.15], "ash": [0.5, 0.47, 0.45], "glow": 1.0, "ash_density": 0.0, "shake_m": 0.08},
+          {"id": "bombs", "from": 0.25, "sky": [0.24, 0.13, 0.11], "ash": [0.55, 0.45, 0.4], "glow": 1.4, "ash_density": 0.2, "shake_m": 0.12},
+          {"id": "flows", "from": 0.5, "sky": [0.32, 0.12, 0.07], "ash": [0.6, 0.42, 0.34], "glow": 1.9, "ash_density": 0.5, "shake_m": 0.17},
+          {"id": "ash", "from": 0.8, "sky": [0.2, 0.17, 0.17], "ash": [0.42, 0.4, 0.4], "glow": 1.6, "ash_density": 1.0, "shake_m": 0.22}
+        ]
+      },
+      "ash": {
+        "_note": "D5: the falling ash (a GPUParticles3D): 'amount' flecks at most (eruption.phases[].ash_density is the share shown), each fleck_m wide, falling fall_mps with a little drift over a box of 'size' metres centred on 'center'; each lives lifetime_s.",
+        "amount": 220, "lifetime_s": 5.0, "size": [18.0, 6.0, 14.0], "center": [0.0, 5.0, -2.0], "fall_mps": 1.1, "drift_mps": 0.35, "fleck_m": 0.05
+      },
+      "music": {
+        "_note": "D5: the scene's music, on the Music bus. 'stream' is a res:// path to an audio file; empty (or a missing file) plays nothing.",
+        "stream": "", "volume_db": 0.0
+      },
+      "win": {
+        "_note": "D5: the win sequence (scenes/disaster/win_sequence.gd). Bombs stop at once; over settle_s the eruption eases to 'settle' (the same fields as an eruption phase: the shaking fades out, the ash thins, the glow dims). Then a key of 'key.item' glints on the rock at the rim's edge (key.at, over x, y, z) for key.glint_s, is taken by itself (floating key.pickup_text, into the backpack) and after after_take_s the screen fades to black over fade_s. The pending bank is stored at the start of the fade for disaster.next_id; scene_paths maps that id to a scene, one that is missing holds on black with hold_text (hold_font_size, hold_color). The key is a small gold ring and shaft (ring_radius_m, shaft [length, width, thickness]) pulsing its emission between energy_low and energy_high glint_hz times a second while it turns spin_deg_s. All numbers are placeholders.",
+        "settle_s": 3.0,
+        "settle": {"sky": [0.22, 0.19, 0.19], "ash": [0.45, 0.43, 0.42], "glow": 0.35, "ash_density": 0.0, "shake_m": 0.0},
+        "key": {"item": "hotel_key", "at": [1.8, 0.06, 2.2], "glint_s": 1.0, "pickup_text": "+1 열쇠", "color": [1.0, 0.82, 0.25], "ring_radius_m": 0.07, "shaft": [0.22, 0.03, 0.025], "energy_low": 1.0, "energy_high": 4.0, "glint_hz": 3.0, "spin_deg_s": 120.0, "float_lift_m": 0.5},
+        "after_take_s": 0.8,
+        "fade_s": 1.0,
+        "scene_paths": {},
+        "hold_text": "next: %s (not built)",
+        "hold_font_size": 18,
+        "hold_color": [0.62, 0.62, 0.66]
+      },
       "ambient_color": [0.75, 0.55, 0.5],
       "ambient_energy": 0.45,
       "sun": {"rotation_deg": [-35.0, 25.0, 0.0], "color": [1.0, 0.75, 0.6], "energy": 0.6},
@@ -1045,18 +1073,18 @@
         "slot_color": [0.16, 0.14, 0.14], "tile_color": [0.24, 0.22, 0.22], "tile_used_color": [0.1, 0.09, 0.09],
         "cursor_color": [1.0, 0.85, 0.3], "cursor_border_px": 5, "text_color": [0.96, 0.95, 0.92], "used_text_color": [0.35, 0.33, 0.33],
         "flash_color": [1.0, 0.05, 0.02], "flash_alpha": 0.45, "flash_s": 0.4,
-        "win_text": "The eruption settles… (placeholder)", "win_font_size": 52,
         "plus_text": "+%d", "hit_float_text": "-1 ♥"
       },
       "float": {"font_size": 96, "pixel_size": 0.01, "render_priority": 10, "color": [1.0, 0.95, 0.55], "hit_color": [1.0, 0.3, 0.25], "rise": 1.2, "seconds": 1.1, "height_m": 2.3},
       "coop": {
-        "_note": "D4: co-op in the disaster scene. On when GameState.two_player is set, or when the scene is launched with launch_arg (which sets it). P1 is the controlled traveler, P2 the partner; they stand spacing_m either side of the middle (P1 left), the camera frames both, and each has a lane on its half of the screen: the English prompt, time bar, answer slots and tray. ui is merged over scene.ui for those lanes (smaller, so a tray fits half the screen; hearts_top_px keeps the shared hearts panel clear of the lanes, which start below it). texts: name (player number and traveler), safe (reached words_to_win), down (waits for a revive), dead, reviving (the channel runs), interrupted (a hit or a death ended it). revive: merged over rules.json revive for the channel (radius_m reaches across the rim; bleed_out_s 0 = no downed countdown). launch_items: handed to the backpack once, only when the scene is launched directly with launch_arg and no healing item is held, so the revive can be tried (the scene-start snapshot keeps them over a restart). hearts_greyed: a dead traveler's hearts and name in the shared hearts panel. All numbers and texts are placeholders.",
+        "_note": "D4: co-op in the disaster scene. On when GameState.two_player is set, or when the scene is launched with launch_arg (which sets it). P1 is the controlled traveler, P2 the partner; they stand spacing_m either side of the middle (P1 left), the camera frames both, and each has a lane on its half of the screen: the English prompt, time bar, answer slots and tray. ui is merged over scene.ui for those lanes (smaller, so a tray fits half the screen; hearts_top_px keeps the shared hearts panel clear of the lanes, which start below it). texts: name (player number and traveler), safe (reached words_to_win), down (waits for a revive), dead, reviving (the channel runs), interrupted (a hit or a death ended it). revive: merged over rules.json revive for the channel (radius_m reaches across the rim; bleed_out_s 0 = no downed countdown). debug_items (D5; they were launch_items, given by --coop alone): handed to the backpack once, only in co-op with the debug_kit_arg launch argument (--debug-kit) and no healing item held, so the revive can be tried (the scene-start snapshot keeps them over a restart). --coop alone gives nothing. hearts_greyed: a dead traveler's hearts and name in the shared hearts panel. All numbers and texts are placeholders.",
         "launch_arg": "--coop",
         "spacing_m": 0.9,
         "camera": {"position": [0.0, 2.5, 8.6], "look_at": [0.0, 1.3, -2.0], "fov": 55.0},
         "revive": {"radius_m": 3.0, "bleed_out_s": 0.0},
         "countdown": {"font_size": 220, "pixel_size": 0.01, "height_m": 1.9, "render_priority": 10, "color": [1.0, 0.85, 0.3]},
-        "launch_items": {"ssanghwatang": 2, "gongjindan": 1},
+        "debug_kit_arg": "--debug-kit",
+        "debug_items": {"ssanghwatang": 2, "gongjindan": 1},
         "hearts_top_px": 10,
         "ui": {
           "prompt_font_size": 40, "prompt_top_px": 108, "bar_size": [440, 16], "count_font_size": 24,
