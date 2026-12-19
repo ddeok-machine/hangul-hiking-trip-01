@@ -9,6 +9,7 @@ extends Node
 ##   --timing           seconds, checks, static memory and orphan nodes per section
 
 const Foraging := preload("res://scenes/foraging/foraging.gd")
+const MusicScript := preload("res://scripts/music.gd")
 
 var passed := 0
 var failed := 0
@@ -199,6 +200,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_backpack_rows",
 	"test_backpack_repeat",
 	"test_give_messages",
+	"test_animals_f1_item_needs",
 	"test_drop_backpack",
 	"test_ground_pickup",
 	"test_ground_lifetime",
@@ -218,6 +220,8 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_d4_coop",
 	"test_disaster_d4b_coop",
 	"test_disaster_d5",
+	"test_music",
+	"test_music_wiring",
 ]
 
 ## The heading printed before a section (it covers the sections that follow, up to the next one).
@@ -271,6 +275,7 @@ const HEADINGS := {
 	"test_backpack_follow": "Backpack follows the selection; no box rocks (Prompt B1a)",
 	"test_give_action": "The give action (Prompt B1b)",
 	"test_backpack_rows": "Every row selectable, repeat on hold, the give notes (Prompt B1c-i)",
+	"test_animals_f1_item_needs": "Item needs can be spelled as well as given (Prompt F1)",
 	"test_drop_backpack": "Dropping items and picking them up (Prompt B1c-ii)",
 	"test_runner_helpers": "The runner's own helpers (Prompt T1)",
 	"test_seller9gi_data": "The 막걸리 아저씨, his shop and the 막걸리 (Prompt 9g-i)",
@@ -283,6 +288,8 @@ const HEADINGS := {
 	"test_disaster_d4_coop": "Disaster scene: co-op, two lanes, revive, deaths with a partner (Prompt D4)",
 	"test_disaster_d4b_coop": "Disaster scene: co-op downed countdown, a fatal miss kills both, the partner ending (Prompt D4-ii)",
 	"test_disaster_d5": "Disaster scene: hand-off in, eruption phases, the win with the key, hand-off out (Prompt D5)",
+	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
+	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
 }
 
 ## The sections that run with Foraging.legacy_layout off (random decoys and chaos piles), as
@@ -297,7 +304,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6583
+const MIN_CHECKS := 6783
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -12125,7 +12132,9 @@ func test_animals9b_needs_scene() -> void:
 	var item_row: PanelContainer = hud._rows[item_id]
 	check(item_row.find_child("Blocks", true, false).get_child_count() == 2 and item_row.find_child("Name", true, false).visible and item_row.find_child("Name", true, false).text == "Wild grape", "...two empty blocks and the item's English name in the entry")
 	GameState.inventory.remove("plant_meoru", 2)
-	check(not map.open_spelling(item_id) and not map.spelling.is_done(item_id) and not get_tree().paused and not map.spelling_hud.is_open(), "choosing the item without it in the backpack does nothing")
+	check(map.open_spelling(item_id) and map.spelling_hud.is_open() and get_tree().paused and not map.spelling.is_done(item_id), "choosing the item without it in the backpack opens its spelling view (Prompt F1)")
+	map.spelling_hud.close()
+	get_tree().paused = false
 	GameState.inventory.add("plant_meoru", 2)
 	var completed_ids: Array[String] = []
 	map.spelling.word_completed.connect(func(word: String) -> void: completed_ids.append(word))
@@ -12133,7 +12142,9 @@ func test_animals9b_needs_scene() -> void:
 	check(hud.word_select.is_open(), "(E opens selection with an item need in the list)")
 	hud.word_select.index = hud.word_select.words.find(item_id)
 	_tap(map.get_viewport(), KEY_ENTER)
-	check(not hud.word_select.is_open() and GameState.inventory.count("plant_meoru") == 2 and not map.spelling.is_done(item_id), "choosing it gives nothing (the give action does)")
+	check(not hud.word_select.is_open() and map.spelling_hud.is_open() and GameState.inventory.count("plant_meoru") == 2 and not map.spelling.is_done(item_id), "choosing it opens the spelling view and gives nothing (the give action does)")
+	map.spelling_hud.close()
+	get_tree().paused = false
 	var taker = _standing(map, "osori", Vector2(20.5, 0.0))
 	_put(map, map.player, 20.0, 0.0)
 	_tap(map.get_viewport(), KEY_G)
@@ -12592,7 +12603,7 @@ func test_animals9biii_logic() -> void:
 	# The guide: data, timing, once, queue.
 	var gcfg: Dictionary = cfg["guide"]
 	check(is_equal_approx(float(gcfg["show_s"]), 4.0) and is_equal_approx(float(gcfg["prompts"]["start"]["delay_s"]), 2.0), "the guide data: 4 s shown, the start prompt after 2 s")
-	check(gcfg["prompts"]["start"]["text"] == "Watch an animal to find out what it wants." and gcfg["prompts"]["grab"]["text"] == "Grab letters from animals: {p1_pick} or click." and gcfg["prompts"]["spell"]["text"] == "Press {spell_open} to spell." and gcfg["prompts"]["give"]["text"] == "Press {give} to give it.", "the four prompt texts are as briefed (the data holds the keys as {action} tokens)")
+	check(gcfg["prompts"]["start"]["text"] == "Watch an animal to find out what it wants." and gcfg["prompts"]["grab"]["text"] == "Grab letters from animals: {p1_pick} or click." and gcfg["prompts"]["spell"]["text"] == "Press {spell_open} to spell." and gcfg["prompts"]["give"]["text"] == "Spell it, or give it with {give}.", "the four prompt texts are as briefed (the data holds the keys as {action} tokens)")
 	var seen := {}
 	var guide = GuideScript.new(gcfg, seen)
 	guide.update(1.9)
@@ -12756,7 +12767,7 @@ func test_animals9biii_scene() -> void:
 		if guide.current != before and guide.current != "":
 			shown.append(guide.current)
 	check(shown == ["grab", "spell"] and guide.current == "" and not map.guide_hud.panel.visible, "the prompts play one after another and the panel is gone (%s)" % str(shown))
-	# Item need: "Press G to give it." only with the item in the backpack.
+	# Item need: the give prompt comes only with the item in the backpack.
 	GameState.inventory.add("plant_meoru")
 	var item_entry := {}
 	for i in 3:
@@ -12772,7 +12783,7 @@ func test_animals9biii_scene() -> void:
 	check(not guide.has_seen("give") and guide.current == "" and guide.queued().is_empty(), "the give prompt waits while the item is not in the backpack")
 	GameState.inventory.add("plant_meoru")
 	map._update_guide(0.0)
-	check(guide.current == "give" and guide.text() == "Press G to give it.", "with the item in the backpack: 'Press G to give it.'")
+	check(guide.current == "give" and guide.text() == "Spell it, or give it with G.", "with the item in the backpack: 'Spell it, or give it with G.'")
 	map._update_guide(60.0)
 	check(guide.current == "" and guide.queued().is_empty() and GameState.guide_seen.size() == 4, "all four prompts were seen once and nothing repeats (%d seen)" % GameState.guide_seen.size())
 	# A restart keeps them seen; a new hike brings them back.
@@ -14160,7 +14171,7 @@ func test_hint9ciii_logic() -> void:
 	var blocks := _hint_doc_blocks()
 	check(blocks.size() == 9, "the doc has nine letters in code blocks (%d)" % blocks.size())
 	check(is_equal_approx(float(cfg["idle_s"]), 60.0), "the idle time is 60 s (the doc's 120 s is overridden)")
-	check(letters.size() == 9, "nine letters are in the data")
+	check(letters.size() == 11 and letters.has("plant_meoru") and letters.has("plant_minari"), "nine word letters and the two item letters (Prompt F1) are in the data")
 	var english := RegEx.create_from_string("[A-Za-z]")
 	for word in HINT_WORDS:
 		check(letters.has(word) and blocks.has(word), "%s: it has a letter in the data and in the doc" % word)
@@ -14217,12 +14228,14 @@ func test_hint9ciii_logic() -> void:
 	h = HintLettersScript.new(cfg)
 	check(h.next_id(entries, stub) == "고구마", "the oldest discovered word need comes first")
 	h.mark_given("고구마")
-	check(h.next_id(entries, stub) == "나무", "...then the next: the item need in between is skipped")
+	check(h.next_id(entries, stub) == "plant_meoru", "...then the item need in between (Prompt F1: item needs have letters too)")
+	h.mark_given("plant_meoru")
+	check(h.next_id(entries, stub) == "나무", "...then the next word")
 	stub.finished["나무"] = true
 	check(h.next_id(entries, stub) == "고기", "a finished word is skipped")
 	h.mark_given("고기")
 	check(h.next_id(entries, stub) == "", "nothing when every unfinished word need has had its letter")
-	check(h.next_id([{"id": "plant_meoru", "kind": "item"}], stub) == "", "an item need never gets one")
+	check(HintLettersScript.new(cfg).next_id([{"id": "plant_meoru", "kind": "item"}], stub) == "plant_meoru", "an item need gets one")
 	check(h.next_id([], stub) == "" and HintLettersScript.new(cfg).next_id([{"id": "우리", "kind": "word"}], HintSpellingStub.new()) == "", "a need that was not discovered (not in the list, not in the spelling) never does")
 	var again = HintLettersScript.new(cfg)
 	var first_id: String = again.next_id(entries, stub)
@@ -15931,7 +15944,7 @@ func test_exit9e_placeholder() -> void:
 	scene._input(_key_event(KEY_SPACE, false))
 	check(returns.is_empty(), "a key release does nothing")
 	scene._input(_key_event(KEY_Q))
-	check(returns == ["res://scenes/foraging/foraging.tscn"] and ToBeContinuedScript.main_scene_path() == "res://scenes/foraging/foraging.tscn", "any key goes back to the main scene")
+	check(returns == ["res://scenes/main_menu/main_menu.tscn"] and ToBeContinuedScript.main_scene_path() == "res://scenes/main_menu/main_menu.tscn", "any key goes back to the main scene")
 	check(GameState.heart_units["fernanda"] == GameState.max_units(), "...on a new hike")
 	scene._input(_key_event(KEY_Q))
 	check(returns.size() == 1, "(once)")
@@ -15947,7 +15960,7 @@ func test_exit9e_placeholder() -> void:
 	var clicks := []
 	again.returning.connect(func(path: String) -> void: clicks.append(path))
 	again._input(click)
-	check(clicks == ["res://scenes/foraging/foraging.tscn"], "a click goes back too")
+	check(clicks == ["res://scenes/main_menu/main_menu.tscn"], "a click goes back too")
 	again.free()
 	_bare_hike()
 	_section_done("test_exit9e_placeholder")
@@ -18128,20 +18141,23 @@ func test_give_action() -> void:
 	check(map.discovery_hud.word_select.is_open(), "player 2's triangle opens the selection too (spell_open is on any pad)")
 	_tap_pad(viewport, JOY_BUTTON_Y, 1)
 
-	# ---- E / Cross on an item entry: the hint, nothing given ----
-	for way in [[["key", KEY_E], ["key", KEY_SPACE], "G"], [["key", KEY_E], ["key", KEY_ENTER], "G"], [["pad", JOY_BUTTON_Y, 0], ["pad", JOY_BUTTON_A, 0], "R2"]]:
+	# ---- E / Cross on an item entry: the spelling view opens (Prompt F1), nothing given and no give hint ----
+	for way in [[["key", KEY_E], ["key", KEY_SPACE]], [["key", KEY_E], ["key", KEY_ENTER]], [["pad", JOY_BUTTON_Y, 0], ["pad", JOY_BUTTON_A, 0]]]:
 		map.tool_hud._note.visible = false
 		# (push_input skips window_input, where a consumed press still tells the prompts the device)
 		InputPrompts.note_event(_key_event(KEY_E) if way[0][0] == "key" else _pad_button(way[0][1]))
 		_send_press(viewport, way[0])
 		map.discovery_hud.word_select.index = map.discovery_hud.word_select.words.find("plant_meoru")
 		_send_press(viewport, way[1])
-		check(not map.discovery_hud.word_select.is_open() and map.tool_hud.note_text() == "Give with %s near the 오소리" % way[2], "choosing the item entry closes the selection and says how (%s)" % map.tool_hud.note_text())
-		check(GameState.inventory.count("plant_meoru") == 1 and not map.spelling.is_done("plant_meoru") and not map.spelling_hud.is_open() and not get_tree().paused, "...and gives nothing, even next to the animal")
+		check(not map.discovery_hud.word_select.is_open() and map.spelling_hud.is_open() and map.spelling.open_id == "plant_meoru" and get_tree().paused and map.tool_hud.note_text() == "", "choosing the item entry opens its spelling view and says nothing about giving (%s)" % map.tool_hud.note_text())
+		check(GameState.inventory.count("plant_meoru") == 1 and not map.spelling.is_done("plant_meoru"), "...and gives nothing, even next to the animal")
+		map.spelling_hud.close()
+		get_tree().paused = false
 	InputPrompts.reset()
 	map.tool_hud._note.visible = false
-	map.open_spelling("plant_minari")
-	check(map.tool_hud.note_text() == "Give with G at the water's edge to the 오리", "a clicked duck entry says to give from the water's edge (%s)" % map.tool_hud.note_text())
+	check(map.open_spelling("plant_minari") and map.spelling.open_id == "plant_minari" and map.tool_hud.note_text() == "", "a clicked duck entry opens its spelling view too")
+	map.spelling_hud.close()
+	get_tree().paused = false
 	# A word need is chosen as before; while it is spelled, give does nothing.
 	_tap(viewport, KEY_E)
 	_tap(viewport, KEY_ENTER)
@@ -18309,11 +18325,11 @@ func test_give_action() -> void:
 	check(others.is_empty(), "no other action of the game has G by default %s" % str(others))
 	var guide = GuideScript.new(_animals_config()["guide"], {})
 	guide.trigger("give")
-	check(InputPrompts.label_for("give") == "G" and guide.text() == "Press G to give it.", "keyboard: the prompt and the guide say G")
+	check(InputPrompts.label_for("give") == "G" and guide.text() == "Spell it, or give it with G.", "keyboard: the prompt and the guide say G")
 	InputPrompts.note_event(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0))
-	check(InputPrompts.label_for("give") == "R2" and guide.text() == "Press R2 to give it.", "a pulled trigger switches them to R2")
+	check(InputPrompts.label_for("give") == "R2" and guide.text() == "Spell it, or give it with R2.", "a pulled trigger switches them to R2")
 	InputPrompts.reset()
-	check(Settings.remap.bind_key("give", _key_event(KEY_J))["result"] == "ok" and InputPrompts.label_for("give") == "J" and guide.text() == "Press J to give it.", "a remapped key shows at once")
+	check(Settings.remap.bind_key("give", _key_event(KEY_J))["result"] == "ok" and InputPrompts.label_for("give") == "J" and guide.text() == "Spell it, or give it with J.", "a remapped key shows at once")
 	check(InputMap.event_is_action(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0, 0), "give") and Settings.remap.bind_pad("give", JOY_BUTTON_A)["result"] == "invalid", "...R2 stays, and cannot be rebound")
 	var swap: Dictionary = Settings.remap.bind_key("p1_pick", _key_event(KEY_J))
 	check(swap["result"] == "swap" and swap["other"] == "give" and _bound_keys("give") == [[KEY_SPACE, 0]], "giving its key to another action swaps them")
@@ -18613,6 +18629,196 @@ func test_give_messages() -> void:
 	InputPrompts.reset()
 	GameState.new_hike()
 	_section_done("test_give_messages")
+
+
+# ---- Item needs can be spelled as well as given (Prompt F1) ----
+
+## An animal map (seed `seed_value`) where the osori needs 머루 and the duck 미나리 and nothing else
+## is drawn (the table holds only those rows), both needs shown. `held`: the items stay in the
+## backpack (they must be there to be drawn, so they are removed again when not). The guide is
+## quiet and no animal is on the map.
+func _f1_map(seed_value: int, held: bool) -> Node3D:
+	GameState.new_hike()
+	InputPrompts.reset()
+	_hint_quiet_guide()
+	var map: Node3D = await _animals_map(seed_value)
+	map.needs.seconds = 1.0e9
+	map.needs.table = {"osori": [{"item": "plant_meoru"}], "ori": [{"item": "plant_minari"}]}
+	for item in ["plant_meoru", "plant_minari"]:
+		GameState.inventory.add(item)
+	for kind_id in ["osori", "ori"]:
+		var entry: Dictionary = map.needs.discover(kind_id)
+		entry["walker"] = 0
+		map._on_need_discovered(entry)
+	if not held:
+		GameState.inventory.remove("plant_meoru")
+		GameState.inventory.remove("plant_minari")
+	for walker in map.animal_nodes.keys():
+		map._remove_animal(walker)
+	return map
+
+
+## What meeting `item` leaves behind, by `how` ("spell" with no item held, or "give"): the backpack,
+## the gift jobs, the reward rolls and the counter. The need is pinned to the goraeni (a 도감 page,
+## a trophy and a gift).
+func _f1_outcome(item: String, how: String) -> Dictionary:
+	var map: Node3D = await _f1_map(22, how == "give")
+	map.needs.entry_of(item)["from_kind"] = "goraeni"
+	GameState.inventory.remove("plant_minari" if item == "plant_meoru" else "plant_meoru")  # (only the item under test is held)
+	var met := false
+	if how == "give":
+		met = map.give_item(item)
+	else:
+		met = map.open_spelling(item) and _spell_word(map, item).get("result", "") == "complete"
+	var bag: Array = GameState.inventory.items()
+	bag.sort_custom(func(a, b) -> bool: return String(a["id"]) < String(b["id"]))
+	var jobs: Array = []
+	if map.gifts != null:
+		for job in map.gifts.jobs:
+			jobs.append("%s %s %d" % [job["kind"], job["tier"], int(job["times"])])
+	var out := {"met": met, "bag": str(bag), "jobs": jobs, "rewards": map.reward_rng.state, "tools": map.tool_rng.state,
+			"done": map.needs.done.keys(), "counter": map.needs.counter_text(), "paused": get_tree().paused}
+	map.free()
+	get_tree().paused = false
+	return out
+
+
+func test_animals_f1_item_needs() -> void:
+	_animals_with(["gifts", "hints"])  # the gifts, 도감 pages and trophies, and the hint letters; no tools (grabs would be skewered)
+	_coarse_ground()
+	var window_before := get_window().size
+	get_window().size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var here := Vector2(20.0, 0.0)
+
+	# ---- With the letters and no item, E on an item need opens spelling; spelling it meets the need ----
+	var map: Node3D = await _f1_map(22, false)
+	var viewport := map.get_viewport()
+	check(GameState.inventory.count("plant_meoru") == 0 and GameState.inventory.count("plant_minari") == 0, "(setup) neither item is in the backpack")
+	check(map.animal_nodes.is_empty() and map.crossing.alive.is_empty(), "(setup) no animal is on the map: no 오소리, no 오리")
+	check(map.needs.entry_of("plant_meoru")["kind"] == "item" and map.needs.entry_of("plant_minari")["kind"] == "item" and map.needs.counter_text() == "0/6", "(setup) two item needs shown, none met")
+	var done: Array[String] = []
+	map.spelling.word_completed.connect(func(id: String) -> void: done.append(id))
+	map.tool_hud._note.visible = false
+	_tap(viewport, KEY_E)
+	check(map.discovery_hud.word_select.is_open() and map.discovery_hud.word_select.highlighted() == "plant_meoru", "E opens the selection on the 머루 need")
+	_tap(viewport, KEY_ENTER)
+	check(map.spelling_hud.is_open() and map.spelling.open_id == "plant_meoru" and get_tree().paused and map.tool_hud.note_text() == "", "choosing it opens the spelling view of 머루, with no give hint (%s)" % map.tool_hud.note_text())
+	check(map.spelling.block_count("plant_meoru") == 2 and map.spelling.target_syllable("plant_meoru", 0) == "머" and map.spelling.target_syllable("plant_meoru", 1) == "루", "...the word is 머루 (the item's name_ko)")
+	var hearts: Dictionary = GameState.heart_units.duplicate()
+	var failed := _spell_word(map, "plant_meoru", true)
+	check(failed.get("result", "") == "failed" and map.spelling_hud.is_flashing(), "a wrong first syllable fails, as for a word need")
+	map.spelling_hud.tick(1.0)
+	check(not get_tree().paused and GameState.heart_units["fernanda"] == int(hearts["fernanda"]) - 1 and GameState.heart_units["nestor"] == int(hearts["nestor"]) - 1 and not map.spelling.is_done("plant_meoru"), "...and costs both travelers a half-heart, the need still open")
+	map.picking.basket.clear()
+	_tap(viewport, KEY_E)
+	_tap(viewport, KEY_ENTER)
+	check(map.spelling.open_id == "plant_meoru", "(setup) opened again")
+	var result := _spell_word(map, "plant_meoru")
+	check(result.get("result", "") == "complete" and done == ["plant_meoru"] and map.needs.done.has("plant_meoru") and map.needs.counter_text() == "1/6", "spelling it right meets the need through the spelling's word_completed: the counter rises to 1/6")
+	check(not get_tree().paused and not map.spelling_hud.is_open() and GameState.inventory.count("plant_meoru") == 0 and map.animal_nodes.is_empty(), "...the map plays on; no item and no animal were involved")
+	# The duck's 미나리, by the pad's triangle.
+	_send_press(viewport, ["pad", JOY_BUTTON_Y, 0])
+	check(map.discovery_hud.word_select.is_open() and map.discovery_hud.word_select.highlighted() == "plant_minari", "triangle opens the selection on the 미나리 need (the 머루 is done)")
+	_send_press(viewport, ["pad", JOY_BUTTON_A, 0])
+	check(map.spelling_hud.is_open() and map.spelling.open_id == "plant_minari", "Cross opens its spelling view")
+	result = _spell_word(map, "plant_minari")
+	check(result.get("result", "") == "complete" and done == ["plant_meoru", "plant_minari"] and map.needs.counter_text() == "2/6", "spelling 미나리 meets it: 2/6")
+	map.free()
+	get_tree().paused = false
+
+	# ---- The gift, 도감 page, trophy and loot match a given need of the same kind ----
+	for item in ["plant_meoru", "plant_minari"]:
+		var spelled: Dictionary = await _f1_outcome(item, "spell")
+		var given: Dictionary = await _f1_outcome(item, "give")
+		check(spelled["met"] and given["met"] and spelled["done"] == [item] and given["done"] == [item] and spelled["counter"] == "1/6" and given["counter"] == "1/6", "%s: spelled and given both meet the need once" % item)
+		check(spelled["bag"] == given["bag"] and str(spelled["bag"]).contains("dogam_goraeni") and str(spelled["bag"]).contains("goranee_fang"), "%s: the same backpack after both, with the goraeni's 도감 page and trophy (%s)" % [item, spelled["bag"]])
+		check(spelled["jobs"] == given["jobs"] and spelled["jobs"].size() == 1 and String(spelled["jobs"][0]).begins_with("goraeni "), "%s: the same gift job queued for the goraeni (%s)" % [item, str(spelled["jobs"])])
+		check(spelled["rewards"] == given["rewards"] and spelled["tools"] == given["tools"] and not spelled["paused"] and not given["paused"], "%s: the same loot rolls were drawn (the reward and tool rng ended in the same state)" % item)
+
+	# ---- Giving still works; after either way the need cannot be met again ----
+	var held := await _f1_map(22, true)
+	viewport = held.get_viewport()
+	_put(held, held.player, here.x, here.y)
+	_standing(held, "osori", here + Vector2(0.5, 0.0))
+	check(held.press_give() == "given" and held.needs.done.keys() == ["plant_meoru"] and GameState.inventory.count("plant_meoru") == 0 and held.needs.counter_text() == "1/6", "G near the 오소리 with the 머루 still gives it and meets the need (1/6)")
+	GameState.inventory.add("plant_meoru")
+	check(held.press_give() == "nothing_wanted" and not held.give_item("plant_meoru") and not held.open_spelling("plant_meoru") and held.needs.done.size() == 1 and GameState.inventory.count("plant_meoru") == 1, "given first: neither giving again nor spelling meets it twice, and the second 머루 stays")
+	check(not held.spelling.complete_word("plant_meoru") and held.needs.counter_text() == "1/6", "...nor does a second completion")
+	held.free()
+	get_tree().paused = false
+	held = await _f1_map(22, true)
+	_put(held, held.player, here.x, here.y)
+	_standing(held, "osori", here + Vector2(0.5, 0.0))
+	check(held.open_spelling("plant_meoru") and _spell_word(held, "plant_meoru").get("result", "") == "complete" and held.needs.counter_text() == "1/6", "spelled first, with the item held and the animal beside")
+	check(GameState.inventory.count("plant_meoru") == 1 and held.press_give() == "nothing_wanted" and not held.give_item("plant_meoru") and GameState.inventory.count("plant_meoru") == 1 and held.needs.done.size() == 1, "...giving afterwards does nothing: the item is kept and the counter stays 1/6")
+	check(not held.open_spelling("plant_meoru") and not held.spelling_hud.is_open(), "...and the spelling view will not open for it again")
+	held.free()
+	get_tree().paused = false
+
+	# ---- The letter weighting counts the item needs' words ----
+	map = await _f1_map(22, false)
+	var want := {"ㅁ": 2, "ㅓ": 1, "ㄹ": 2, "ㅜ": 1, "ㅣ": 2, "ㄴ": 1, "ㅏ": 1}  # 머루 + 미나리: 머 루 미 나 리
+	var missing: Dictionary = map.needs.missing_letters(map.spelling, map.picking.basket)
+	check(missing == want, "with 머루 and 미나리 discovered, the missing letters are theirs (Needs.missing_letters: %s)" % str(missing))
+	map.picking.basket.append_array(["ㅁ", "ㅓ", "ㅏ"])
+	missing = map.needs.missing_letters(map.spelling, map.picking.basket)
+	check(missing == {"ㅁ": 1, "ㄹ": 2, "ㅜ": 1, "ㅣ": 2, "ㄴ": 1}, "...less what the basket holds (%s)" % str(missing))
+	map.picking.basket.clear()
+	var every := int(_animals_config()["letters"]["guarantee_every"])
+	var run := 0
+	var longest := 0
+	var seen := {}
+	for i in 600:
+		var letter: String = map.supply.draw(true, want)
+		seen[letter] = true
+		run = 0 if want.has(letter) else run + 1
+		longest = maxi(longest, run)
+	check(longest <= every - 1 and seen.has("ㅓ") and seen.has("ㅜ") and seen.has("ㅏ") and seen.has("ㄴ"), "the supply guarantees a missing letter in every %d ground spawns, and 머루's and 미나리's letters all come up (longest run without %d)" % [every, longest])
+	map.spelling.complete_word("plant_meoru")
+	missing = map.needs.missing_letters(map.spelling, map.picking.basket)
+	check(missing == {"ㅁ": 1, "ㅣ": 2, "ㄹ": 1, "ㄴ": 1, "ㅏ": 1}, "once 머루 is met its letters are no longer wanted (%s)" % str(missing))
+	map.free()
+	get_tree().paused = false
+	map = await _f1_map(23, false)
+	map.needs.entries.clear()
+	check(map.needs.missing_letters(map.spelling, map.picking.basket).is_empty(), "(control) with no need shown nothing is missing")
+	map.free()
+
+	# ---- The hint letters can target an item need ----
+	var hints: Dictionary = _animals_config()["hint_letters"]
+	for pair in [["plant_meoru", "머루"], ["plant_minari", "미나리"]]:
+		var letter: Dictionary = hints["letters"].get(pair[0], {})
+		var repeats := _hint_repeats(_hint_text(letter), pair[1]) if not letter.is_empty() else {"target": 0, "rival": 0}
+		check(not letter.is_empty() and hints["formats"].has(letter["format"]) and String(letter.get("_en", "")) != "", "%s: it has a hint letter in the data, with a format and its English in _en" % pair[0])
+		check(repeats["target"] >= 4 and repeats["target"] > repeats["rival"] and RegEx.create_from_string("[A-Za-z]").search(_hint_text(letter)) == null, "%s: %s repeats %d times against %d, no English shown" % [pair[0], pair[1], repeats["target"], repeats["rival"]])
+	map = await _f1_map(24, false)
+	var idle := float(hints["idle_s"])
+	check(map.hint.next_id(map.needs.entries, map.spelling) == "plant_meoru", "with only item needs shown, the hint letters' next need is the oldest, 머루")
+	check(map.hint.note_grab("ㅓ", map.needs.missing_letters(map.spelling, map.picking.basket)) and map.hint.clock == 0.0, "grabbing a letter an item need lacks counts as progress")
+	map.hint.clock = idle
+	map.step(Vector2.ZERO, DT)
+	check(map.hint_hud.is_open() and map.hint_hud.letter_id == "plant_meoru" and map.hint.given.has("plant_meoru") and get_tree().paused, "after 60 s without progress the 머루 letter opens")
+	map.hint_hud.close()
+	map.hint.clock = idle
+	map.step(Vector2.ZERO, DT)
+	check(map.hint_hud.is_open() and map.hint_hud.letter_id == "plant_minari", "...then the 미나리 letter, and 머루 never twice")
+	map.hint_hud.close()
+	map.free()
+	get_tree().paused = false
+
+	# ---- The guide line ----
+	InputPrompts.reset()
+	var guide = GuideScript.new(_animals_config()["guide"], {})
+	guide.trigger("give")
+	check(guide.text() == "Spell it, or give it with %s." % InputPrompts.label_for("give") and guide.text() == "Spell it, or give it with G.", "the item need's guide line says it can be spelled or given, with the give key (%s)" % guide.text())
+	InputPrompts.note_event(_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0))
+	check(guide.text() == "Spell it, or give it with R2.", "...and follows the pad (%s)" % guide.text())
+	InputPrompts.reset()
+	check(not _animals_config()["give"].has("hint_text") and not _animals_config()["give"].has("hint_water_text"), "the 'Give with ... near the ...' hint texts are gone from the data")
+
+	get_window().size = window_before
+	_section_done("test_animals_f1_item_needs")
 
 
 # ---- Dropping items and picking them up again (Prompt B1c-ii) ----
@@ -22420,9 +22626,7 @@ func test_disaster_d5() -> void:
 	map = await _d2_map(_d4_slow())
 	s = " (seed %d)" % map.seed_used
 	var players: Array[Node] = _all_nodes(map).filter(func(n: Node) -> bool: return n is AudioStreamPlayer)
-	check(map.music_player != null and map.music_player.bus == &"Music" and map.music_player.bus == Settings.BUS_MUSIC and AudioServer.get_bus_index("Music") >= 0, "the music player is on the Music bus" + s)
-	check(String(scene_cfg["music"]["stream"]) == "" and map.music_player.stream == null and not map.music_player.playing, "...its stream path is in the data, and empty: silence" + s)
-	check(players.size() == 1 and players[0] == map.music_player, "the scene has one audio player, the music's" + s)
+	check(not scene_cfg.has("music") and not "music_player" in map and players.is_empty(), "the scene has no music player of its own (the Music autoload plays 'disaster'), and no 'music' block in the data" + s)
 	var routed := 0
 	var made := 0
 	for file_name in DirAccess.get_files_at("res://scenes/disaster/"):
@@ -22430,7 +22634,7 @@ func test_disaster_d5() -> void:
 			var text := FileAccess.get_file_as_string("res://scenes/disaster/" + file_name)
 			made += text.count("AudioStreamPlayer.new()")
 			routed += text.count("bus = Settings.BUS_")
-	check(made == 2 and routed == 2, "the disaster scripts make two players (the music, the hiss) and both set a bus (%d / %d)" % [made, routed])
+	check(made == 1 and routed == 1, "the disaster scripts make one player (the hiss) and it sets a bus (%d / %d)" % [made, routed])
 	var hiss = DisasterCutsceneScript.hiss_player()
 	check(hiss.bus == &"SFX" and hiss.bus == Settings.BUS_SFX and AudioServer.get_bus_index("SFX") >= 0, "the hiss (death cutscene) is on the SFX bus")
 	hiss.free()
@@ -22507,3 +22711,454 @@ func _d4b_pieces_of(part: String, side: String) -> Array:
 			if side == "" or side == key:
 				names.append_array(entry[key])
 	return names
+
+
+# ---- Music engine (Prompt M1) ----
+
+## A fresh engine in the tree that tests advance themselves. Free it when done.
+func _music_new(override: Dictionary = {}) -> Variant:
+	var m: Variant = MusicScript.new()
+	m.auto_advance = false
+	m.config_override = override
+	add_child(m)
+	return m
+
+
+func _music_volumes(m: Variant) -> Array[float]:
+	var volumes: Array[float] = []
+	for player: AudioStreamPlayer in m.players:
+		volumes.append(player.volume_db)
+	return volumes
+
+
+## A track's length as the engine counts it: the file's, less the entry's start_s in the data.
+func _music_length(path: String) -> float:
+	var start := 0.0
+	var lists: Dictionary = Content.mountain("hallasan")["music"]["playlists"]
+	for id: String in lists:
+		for entry: Dictionary in lists[id]:
+			if entry["path"] == path:
+				start = float(entry.get("start_s", 0.0))
+	return (load(path) as AudioStream).get_length() - start
+
+
+func test_music() -> void:
+	var cfg: Dictionary = Content.mountain("hallasan").get("music", {})
+	var lists: Dictionary = cfg.get("playlists", {})
+	var xf := float(cfg.get("crossfade_s", 0.0))
+	var change_fade := float(cfg.get("change_fade_s", 0.0))
+	# Data.
+	check(xf > 0.0 and change_fade > 0.0 and float(cfg.get("death_fade_s", 0.0)) > 0.0, "the music block has crossfade_s, change_fade_s and death_fade_s")
+	var ids := lists.keys()
+	ids.sort()
+	check(ids == ["animal", "disaster", "foraging", "menu"], "the playlists are menu, foraging, animal and disaster")
+	check(lists["menu"].size() == 1 and lists["foraging"].size() == 2 and lists["animal"].size() == 4 and lists["disaster"].size() == 2, "playlist sizes 1, 2, 4 and 2")
+	for id: String in ids:
+		for entry: Dictionary in lists[id]:
+			var path: String = entry.get("path", "")
+			var stream := load(path) if ResourceLoader.exists(path) else null
+			check(stream is AudioStreamOggVorbis and not (stream as AudioStreamOggVorbis).loop and (stream as AudioStreamOggVorbis).get_length() > 2.0 * xf, "%s: exists, an OGG that does not loop on its own and is longer than two crossfades" % path)
+			check(not FileAccess.file_exists(path + ".import") or FileAccess.get_file_as_string(path + ".import").contains("loop=false"), "%s: imported with loop off" % path)
+	# The autoload.
+	var root := get_tree().root
+	check(root.has_node("Music") and root.get_node("Music").get_index() > root.get_node("Content").get_index(), "Music is an autoload after Content")
+	var spare: Node = MusicScript.new()
+	check(Music.process_mode == Node.PROCESS_MODE_ALWAYS and spare.process_mode == Node.PROCESS_MODE_ALWAYS, "process_mode is ALWAYS")
+	spare.free()
+	check(Music.players.size() == 2 and Music.players.all(func(p: AudioStreamPlayer) -> bool: return p.bus == &"Music"), "two players, both on the Music bus")
+	# Every playlist cycles fully; the menu crossfades into itself.
+	for id: String in ["foraging", "animal", "disaster", "menu"]:
+		var m: Variant = _music_new()
+		var paths: Array = lists[id].map(func(e: Dictionary) -> String: return e["path"])
+		var n := paths.size()
+		var started: Array = []
+		m.track_started.connect(func(playlist: String, index: int) -> void: started.append([playlist, index]))
+		m.play_playlist(id)
+		check(m.current_playlist() == id and m.current_index() == 0 and started == [[id, 0]], "%s: play_playlist starts index 0" % id)
+		var all_right := true
+		for k in range(1, n + 1):
+			var from := (k - 1) % n
+			var to := k % n
+			var effective := minf(xf, minf(_music_length(paths[from]), _music_length(paths[to])) * 0.5)
+			m.advance(_music_length(paths[from]) - effective - m.clock() - 1.0)
+			all_right = all_right and m.current_index() == from and started.size() == k
+			m.advance(2.0)
+			all_right = all_right and m.current_index() == to and started.size() == k + 1 and started[k] == [id, to]
+		check(all_right, "%s: each track starts the next at (length - crossfade), and the last wraps to 0 (%d starts)" % [id, started.size()])
+		check(m.current_playlist() == id and m.current_index() == 0, "%s: back at the first track" % id)
+		m.free()
+	# Mid-crossfade: both on the Music bus, volumes in opposite directions, equal power; afterwards one plays.
+	var m: Variant = _music_new()
+	var started: Array = []
+	m.track_started.connect(func(playlist: String, index: int) -> void: started.append([playlist, index]))
+	m.play_playlist("foraging")
+	var length := _music_length(lists["foraging"][0]["path"])
+	m.advance(length - xf - 1.0)
+	check(m.active_players() == 1 and not m.is_crossfading(), "before the crossfade one player plays")
+	m.advance(1.0 + xf * 0.25)
+	var early := _music_volumes(m)
+	m.advance(xf * 0.25)
+	var middle := _music_volumes(m)
+	m.advance(xf * 0.25)
+	var late := _music_volumes(m)
+	check(m.is_crossfading() and m.active_players() == 2 and m.players.all(func(p: AudioStreamPlayer) -> bool: return p.bus == &"Music"), "mid-crossfade both players run on the Music bus")
+	var rising := 0 if late[0] > early[0] else 1
+	check(late[rising] > middle[rising] and middle[rising] > early[rising] and late[1 - rising] < middle[1 - rising] and middle[1 - rising] < early[1 - rising], "one volume rises while the other falls")
+	check(absf(middle[0] - linear_to_db(sqrt(0.5))) < 0.05 and absf(middle[1] - linear_to_db(sqrt(0.5))) < 0.05, "halfway both are at -3 dB: equal power, not a linear dB ramp (%s)" % str(middle))
+	m.advance(xf * 0.25 + 0.1)
+	var after := _music_volumes(m)
+	check(not m.is_crossfading() and m.active_players() == 1 and absf(after[rising]) < 0.01 and after[1 - rising] <= -79.0, "afterwards one player plays at full volume (%s)" % str(after))
+	check(m.players[1 - rising].volume_db <= -79.0 and m.current_index() == 1, "the old track is silent and stopped")
+	# play_playlist of the playing id is a no-op.
+	var clock_before: float = m.clock()
+	var starts_before := started.size()
+	m.play_playlist("foraging")
+	check(m.current_index() == 1 and is_equal_approx(m.clock(), clock_before) and started.size() == starts_before and m.active_players() == 1 and not m.is_crossfading(), "play_playlist of the playing id changes nothing")
+	# Switching playlists crossfades and resets to index 0.
+	m.play_playlist("animal")
+	check(m.current_playlist() == "animal" and m.current_index() == 0 and m.is_crossfading() and m.active_players() == 2 and started[started.size() - 1] == ["animal", 0], "switching: animal starts at index 0 with a crossfade")
+	m.advance(change_fade - 0.5)
+	check(m.is_crossfading() and m.active_players() == 2, "the change fade takes change_fade_s")
+	m.advance(0.6)
+	check(not m.is_crossfading() and m.active_players() == 1, "after change_fade_s only the new playlist plays")
+	# A custom fade length.
+	m.play_playlist("disaster", 0.5)
+	m.advance(0.6)
+	check(not m.is_crossfading() and m.active_players() == 1 and m.current_playlist() == "disaster", "play_playlist(id, 0.5) fades over 0.5 s")
+	# fade_out ends with nothing playing; the same id then starts at 0.
+	m.advance(30.0)
+	check(m.current_index() > 0 or m.clock() > 0.0, "(setup) the disaster playlist is part-way through")
+	m.fade_out(1.0)
+	check(m.current_playlist() == "" and m.active_players() == 1 and m.is_crossfading(), "fade_out: the playlist is '' at once, the track fades")
+	m.advance(0.5)
+	var fading := _music_volumes(m)
+	check(m.active_players() == 1 and fading.max() < 0.0 and fading.max() > -79.0, "half way through a fade_out the music is quieter but not silent (%s)" % str(fading))
+	m.advance(0.6)
+	check(m.active_players() == 0 and not m.is_crossfading() and _music_volumes(m).max() <= -79.0 and m.current_playlist() == "", "fade_out ends with nothing playing")
+	m.play_playlist("disaster")
+	check(m.current_playlist() == "disaster" and m.current_index() == 0 and is_zero_approx(m.clock()) and started[started.size() - 1] == ["disaster", 0], "play_playlist of the same id after fade_out starts at track 0")
+	# From silence the music fades in.
+	check(_music_volumes(m).max() <= -79.0 and m.active_players() == 1, "from silence the track starts silent")
+	m.advance(change_fade * 0.5)
+	check(absf(_music_volumes(m).max() - linear_to_db(sqrt(0.5))) < 0.05, "halfway through the fade in: -3 dB")
+	m.advance(change_fade * 0.5 + 0.1)
+	check(absf(_music_volumes(m).max()) < 0.01 and not m.is_crossfading(), "the fade in ends at full volume")
+	# The default fade_out length, and an immediate stop.
+	m.fade_out()
+	m.advance(change_fade - 0.1)
+	check(m.active_players() == 1, "fade_out() takes change_fade_s")
+	m.advance(0.2)
+	check(m.active_players() == 0, "fade_out() is done after change_fade_s")
+	m.play_playlist("foraging")
+	m.stop()
+	check(m.active_players() == 0 and m.current_playlist() == "" and m.current_index() == -1 and _music_volumes(m).max() <= -79.0, "stop() is immediate")
+	m.fade_out()  # nothing plays: harmless
+	m.advance(5.0)
+	check(m.active_players() == 0 and m.warnings == 0, "fade_out and advance with nothing playing do nothing, and nothing warned so far")
+	m.free()
+	# The entry's volume_db is an offset; a crossfade is clamped to half the track.
+	var menu_path: String = lists["menu"][0]["path"]
+	var quiet: Variant = _music_new({"crossfade_s": 4.0, "change_fade_s": 1.0, "playlists": {"quiet": [{"path": menu_path, "volume_db": -6.0}]}})
+	quiet.play_playlist("quiet")
+	quiet.advance(1.1)
+	check(absf(_music_volumes(quiet).max() - (-6.0)) < 0.01, "an entry's volume_db is applied as an offset (-6 dB)")
+	quiet.free()
+	var huge: Variant = _music_new({"crossfade_s": 100000.0, "change_fade_s": 1.0, "playlists": {"x": [{"path": menu_path}]}})
+	var huge_starts: Array = []
+	huge.track_started.connect(func(playlist: String, index: int) -> void: huge_starts.append(index))
+	huge.play_playlist("x")
+	var menu_length := (load(menu_path) as AudioStream).get_length()
+	huge.advance(menu_length * 0.5 - 1.0)
+	check(huge_starts.size() == 1, "an oversized crossfade_s waits until half the track")
+	huge.advance(2.0)
+	check(huge_starts.size() == 2 and huge.is_crossfading(), "...and then crossfades, clamped to half the track")
+	huge.free()
+	# Bad data warns and never crashes.
+	var bad: Variant = _music_new({"crossfade_s": 4.0, "change_fade_s": 1.0, "playlists": {
+		"gone": [{"path": "res://audio/music/does_not_exist.ogg"}],
+		"mixed": [{"path": "res://audio/music/does_not_exist.ogg"}, {"volume_db": 3.0}, "text", {"path": menu_path}],
+		"empty": [],
+		"ok": [{"path": menu_path}],
+	}})
+	bad.play_playlist("nothing_like_this")
+	check(bad.warnings == 1 and bad.current_playlist() == "" and bad.active_players() == 0, "an unknown id warns and plays nothing")
+	bad.play_playlist("ok")
+	bad.advance(1.5)
+	bad.play_playlist("nothing_like_this")
+	check(bad.warnings == 2 and bad.current_playlist() == "ok" and bad.active_players() == 1, "an unknown id leaves the playing music alone")
+	bad.play_playlist("gone")
+	check(bad.warnings == 3 and bad.current_playlist() == "" and bad.is_crossfading(), "a playlist whose only file is missing warns and acts as fade_out")
+	bad.advance(1.5)
+	check(bad.active_players() == 0, "(setup) it faded out")
+	bad.play_playlist("mixed")
+	check(bad.warnings == 6 and bad.current_playlist() == "mixed" and bad.current_index() == 0 and bad.active_players() == 1, "bad entries warn and are skipped, the good one plays")
+	bad.play_playlist("empty")
+	check(bad.current_playlist() == "" and bad.is_crossfading(), "an empty playlist acts as fade_out")
+	bad.advance(1.5)
+	check(bad.active_players() == 0, "(setup) it faded out as well")
+	bad.free()
+	var nothing: Variant = _music_new({"crossfade_s": 1.0})
+	nothing.play_playlist("menu")
+	check(nothing.warnings == 1 and nothing.active_players() == 0, "a music block without playlists: a warning, no crash")
+	nothing.free()
+	# M2 fix: what a normal run does that the tests cannot see.
+	check(not MusicScript.skips_for("Windows", false) and not MusicScript.skips_for("X11", false) and not MusicScript.skips_for("macOS", false) and MusicScript.skips_for("headless", false) and MusicScript.skips_for("Windows", true), "playback is skipped only on the headless display server or by an explicit flag")
+	var fresh: Variant = MusicScript.new()
+	check(fresh.auto_advance and not fresh.force_skip and not fresh.debug and Music.auto_advance and not Music.force_skip and not Music.debug, "by default the clock runs by itself, playback is not skipped by the flag, and debug is off")
+	check(Music.skips_playback() == (DisplayServer.get_name() == "headless"), "the skip decision follows the display server alone")
+	fresh.free()
+	var loud: Variant = _music_new({"crossfade_s": 4.0, "change_fade_s": 2.0, "playlists": {"loud": [{"path": menu_path, "volume_db": -4.0, "start_s": 100.0}]}})
+	loud.play_playlist("loud")
+	loud.advance(2.0)
+	var live: Array = loud.players.filter(func(p: AudioStreamPlayer) -> bool: return p.volume_db > -79.0)
+	check(live.size() == 1 and absf(live[0].volume_db - (-4.0)) < 0.01 and live[0].bus == &"Music" and live[0].stream == load(menu_path) and AudioServer.get_bus_index("Music") >= 0, "after the fade the active player is at the entry's volume_db (not -80), on the Music bus, with the entry's stream")
+	var loud_starts: Array = []
+	loud.track_started.connect(func(playlist: String, index: int) -> void: loud_starts.append(index))
+	var full := (load(menu_path) as AudioStream).get_length()
+	loud.advance(full - 100.0 - 4.0 - loud.clock() - 1.0)
+	check(loud_starts.is_empty(), "start_s: the track's length counts from the start point")
+	loud.advance(2.0)
+	check(loud_starts.size() == 1 and loud.is_crossfading(), "...so the next track starts (length - start_s - crossfade) in")
+	loud.free()
+	var past: Variant = _music_new({"change_fade_s": 1.0, "playlists": {"past": [{"path": menu_path, "start_s": 1.0e9}]}})
+	past.play_playlist("past")
+	check(past.warnings == 1 and past.current_playlist() == "past" and past.active_players() == 1, "a start_s beyond the file warns and starts at 0")
+	past.free()
+	for id: String in ["menu", "foraging", "animal", "disaster"]:
+		for entry: Dictionary in lists[id]:
+			var start := float(entry.get("start_s", 0.0))
+			check(start >= 0.0 and start < (load(entry["path"]) as AudioStream).get_length() - 2.0 * xf, "%s: start_s %.1f leaves more than two crossfades of music" % [entry["path"], start])
+	var warnings_before: int = Music.warnings
+	var order_menu: Node = load(MENU_PATH).instantiate()
+	add_child(order_menu)
+	check(Music.warnings == warnings_before and Music.current_playlist() == "menu" and Music.current_index() == 0, "the menu finds its playlist at launch order without a warning")
+	check(root.get_node("Content").get_index() < root.get_node("Music").get_index() and not Content.mountain("hallasan").get("music", {}).get("playlists", {}).get("menu", []).is_empty(), "Content is ready (and holds the menu playlist) before the menu's _ready")
+	order_menu.free()
+	Music.stop()
+	var dbg: Variant = _music_new()
+	dbg.play_playlist("menu")
+	var line: String = dbg.debug_line()
+	check(line.begins_with("[music] list=menu idx=0") and line.contains("p0{menu1.ogg") and line.contains("bus=Music") and line.contains("Master{#") and line.contains("Music{#") and line.contains("warn=0"), "--music-debug's line shows the playlist, the players and the Master and Music buses (%s)" % line)
+	dbg.free()
+	# Pausing the tree does not freeze the music (the autoload runs on its own clock).
+	Music.stop()
+	Music.play_playlist("menu")
+	var clock_start: float = Music.clock()
+	get_tree().paused = true
+	for frame in 3:
+		await get_tree().process_frame
+	var clock_paused: float = Music.clock()
+	get_tree().paused = false
+	Music.stop()
+	check(clock_paused > clock_start, "the music clock goes on while the tree is paused")
+	_section_done("test_music")
+
+
+# ---- Music in the scenes (Prompt M2) ----
+
+const MENU_PATH := "res://scenes/main_menu/main_menu.tscn"
+
+## Moves the Music autoload on by `seconds` (it is driven by hand in this section).
+func _mw_advance(seconds: float) -> void:
+	Music.advance(seconds)
+
+
+## The state a death must leave: the playlist is gone at once and a fade is running.
+func _mw_fading() -> bool:
+	return Music.current_playlist() == "" and Music.is_crossfading() and Music.active_players() >= 1
+
+
+func test_music_wiring() -> void:
+	var music_cfg: Dictionary = Content.mountain("hallasan")["music"]
+	var change_fade := float(music_cfg["change_fade_s"])
+	var death_fade := float(music_cfg["death_fade_s"])
+	Music.auto_advance = false
+	Music.stop()
+	# The main menu is the main scene and plays "menu".
+	check(ProjectSettings.get_setting("application/run/main_scene") == MENU_PATH, "run/main_scene is the main menu")
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/series/main_menu.json"))
+	check(parsed is Dictionary and parsed["start_scene"] == "res://scenes/foraging/foraging.tscn" and parsed["main_menu_scene"] == MENU_PATH, "Start still leads to the foraging scene, Exit to Main Menu to this menu")
+	var menu: Node = load(MENU_PATH).instantiate()
+	add_child(menu)
+	check(Music.current_playlist() == "menu" and Music.current_index() == 0, "the main menu plays the menu playlist at once")
+	menu.free()
+	# Each scene sets its playlist; a hand-off crossfades.
+	Music.stop()
+	var map: Node3D = await _decoy_map()
+	check(Music.current_playlist() == "foraging" and Music.current_index() == 0, "foraging plays the foraging playlist")
+	_mw_advance(7.5)
+	var index_before := Music.current_index()
+	var clock_before := Music.clock()
+	map._restart()  # a restart with no death (the map is not the current scene here: the scene reload is a fresh instance, below)
+	var again: Node3D = await _decoy_map()
+	check(Music.current_playlist() == "foraging" and Music.current_index() == index_before and is_equal_approx(Music.clock(), clock_before) and not Music.is_crossfading(), "a restart without a death keeps the playlist, index and clock")
+	again.free()
+	map.free()
+	var animals: Node3D = await _animals_map()
+	check(Music.current_playlist() == "animal" and Music.current_index() == 0 and Music.is_crossfading() and Music.active_players() == 2, "the animal scene crossfades to its playlist (the hand-off)")
+	_mw_advance(change_fade - 0.5)
+	check(Music.is_crossfading(), "...over change_fade_s")
+	_mw_advance(0.6)
+	check(not Music.is_crossfading() and Music.active_players() == 1, "...and then only the animal music plays")
+	animals.free()
+	_bare_hike()
+	GameState.two_player = false
+	var erupt: Node3D = await _d2_map(_d4_slow())
+	check(Music.current_playlist() == "disaster" and Music.current_index() == 0 and Music.is_crossfading(), "the eruption crossfades to the disaster playlist")
+	_mw_advance(change_fade + 0.1)
+	# Exit to Main Menu lands on the menu and crossfades to it.
+	var saved_fn: Callable = GameState.main_menu_fn
+	var menus: Array = []
+	GameState.main_menu_fn = func(path: String) -> void:
+		var instance: Node = load(path).instantiate()
+		add_child(instance)
+		menus.append(instance)
+	GameState.exit_to_main_menu()
+	GameState.main_menu_fn = saved_fn
+	check(menus.size() == 1 and Music.current_playlist() == "menu" and Music.current_index() == 0 and Music.is_crossfading(), "Exit to Main Menu crossfades to the menu playlist")
+	for instance: Node in menus:
+		instance.free()
+	erupt.free()
+	_d2_reset()
+	# The eruption has no music player of its own any more.
+	check(not FileAccess.get_file_as_string("res://scenes/disaster/disaster.gd").contains("MusicPlayer") and not Content.mountain("hallasan")["disaster"]["scene"].has("music"), "the eruption's own music player and its data are gone")
+	_mw_advance(10.0)
+
+	# ---- Deaths: foraging ----
+	for path_name in ["death beat", "monster", "lethal gore"]:
+		Music.stop()
+		map = await _decoy_map("fernanda", {"ddeok": 1})
+		_mw_advance(6.0)
+		check(Music.current_playlist() == "foraging" and Music.current_index() == 0 and not Music.is_crossfading(), "foraging %s: (setup) the music plays" % path_name)
+		match path_name:
+			"death beat":
+				map.begin_death_beat()
+			"monster":
+				map._begin_monster()
+			"lethal gore":
+				GameState.heart_units["fernanda"] = 1
+				GameState.heart_units["nestor"] = 0
+				_pick_harm(map, GORE_PAIRS[0][0])
+		check(_mw_fading(), "foraging %s: the music fades out at the commit" % path_name)
+		_mw_advance(death_fade * 0.5)
+		map.begin_death_beat()  # a second trigger of the same death does not start the fade again
+		map._begin_monster()
+		_mw_advance(death_fade * 0.5 + 0.1)
+		check(Music.active_players() == 0 and Music.current_playlist() == "", "foraging %s: one fade, even with more triggers: silent after death_fade_s (%.1f + %.1f)" % [path_name, death_fade * 0.5, death_fade * 0.5 + 0.1])
+		map.free()
+		var fresh: Node3D = await _decoy_map()
+		check(Music.current_playlist() == "foraging" and Music.current_index() == 0 and is_zero_approx(Music.clock()), "foraging %s: the restart starts the playlist at track 0" % path_name)
+		fresh.free()
+	# A downing with the partner standing is not a death.
+	Music.stop()
+	map = await _decoy_map()
+	_mw_advance(3.0)
+	GameState.damage_units("nestor", GameState.max_units(), "test")
+	check(GameState.is_downed("nestor") and not GameState.all_downed() and Music.current_playlist() == "foraging" and not Music.is_crossfading(), "foraging: a revivable downing keeps the music playing")
+	map.free()
+
+	# ---- Deaths: animals ----
+	for path_name in ["death beat", "bear", "scene timer"]:
+		Music.stop()
+		animals = await _animals_map()
+		animals.crossing._until_spawn = 1.0e9
+		_mw_advance(6.0)
+		check(Music.current_playlist() == "animal" and Music.current_index() == 0, "animals %s: (setup) the music plays" % path_name)
+		match path_name:
+			"death beat":
+				animals.begin_death_beat()
+			"bear":
+				check(animals.send_bear(), "animals bear: (setup) the bear is sent")
+			"scene timer":
+				check(animals.send_timeout_bears(), "animals scene timer: (setup) the bears are sent")
+		check(_mw_fading(), "animals %s: the music fades out at the commit" % path_name)
+		_mw_advance(death_fade * 0.5)
+		animals.begin_death_beat()
+		_mw_advance(death_fade * 0.5 + 0.1)
+		check(Music.active_players() == 0 and Music.current_playlist() == "", "animals %s: one fade, silent after death_fade_s" % path_name)
+		animals.free()
+		var fresh_animals: Node3D = await _animals_map()
+		check(Music.current_playlist() == "animal" and Music.current_index() == 0 and is_zero_approx(Music.clock()), "animals %s: the restart starts the playlist at track 0" % path_name)
+		fresh_animals.free()
+	Music.stop()
+	_bare_hike()
+	animals = await _animals_map()
+	_mw_advance(3.0)
+	GameState.damage_units("nestor", GameState.max_units(), "test")
+	check(GameState.is_downed("nestor") and not GameState.all_downed() and Music.current_playlist() == "animal" and not Music.is_crossfading(), "animals: a revivable downing keeps the music playing")
+	animals.free()
+
+	# ---- Deaths: the eruption ----
+	var disaster_paths := ["solo fatal word", "solo downed", "coop fatal word", "coop downed countdown"]
+	for path_name in disaster_paths:
+		Music.stop()
+		var coop: bool = path_name.begins_with("coop")
+		_bare_hike()
+		GameState.two_player = coop
+		erupt = await _d4_map(_d4_slow()) if coop else await _d2_map(_d4_slow())
+		if not coop:
+			_d2_next_word(erupt)
+		_mw_advance(6.0)
+		check(Music.current_playlist() == "disaster" and Music.current_index() == 0, "eruption %s: (setup) the music plays" % path_name)
+		match path_name:
+			"solo fatal word":
+				erupt._apply_miss(_d3_entry("neck"), erupt.lanes[0])
+			"solo downed":
+				GameState.heart_units[erupt.lanes[0].id] = GameState.units_per_heart()
+				erupt._apply_miss(_d3_entry("ear"), erupt.lanes[0])
+			"coop fatal word":
+				erupt._apply_miss(_d3_entry("neck"), erupt.lanes[0])
+			"coop downed countdown":
+				_d4_down(erupt, erupt.lanes[0])
+				check(Music.current_playlist() == "disaster" and not Music.is_crossfading(), "eruption coop downed countdown: the downing itself is not a death (the partner stands)")
+				_d4_play(erupt, func() -> bool: return erupt.restarting, 60.0)
+				check(erupt.restarting, "eruption coop downed countdown: (setup) the countdown ran out")
+		check(_mw_fading() or (Music.current_playlist() == "" and Music.active_players() <= 1), "eruption %s: the music fades out" % path_name)
+		_mw_advance(death_fade * 0.5)
+		_mw_advance(death_fade * 0.5 + 0.1)
+		check(Music.active_players() == 0 and Music.current_playlist() == "", "eruption %s: silent after death_fade_s, and it stays silent through the death sequence" % path_name)
+		_d3_to_restart(erupt, 90.0)
+		_d5_step(erupt, 5.0)
+		_mw_advance(1.0)
+		check(Music.active_players() == 0 and Music.current_playlist() == "", "eruption %s: silence holds through the cutscene and the ending" % path_name)
+		erupt.free()
+		GameState.two_player = false
+		_d2_reset()
+		var again_erupt: Node3D = await _d2_map(_d4_slow())
+		check(Music.current_playlist() == "disaster" and Music.current_index() == 0 and is_zero_approx(Music.clock()), "eruption %s: the restart starts the playlist at track 0" % path_name)
+		again_erupt.free()
+		_d2_reset()
+	# A co-op downing with the partner standing, and no fatal miss: not a death.
+	Music.stop()
+	_bare_hike()
+	GameState.two_player = true
+	erupt = await _d4_map(_d4_slow())
+	_mw_advance(3.0)
+	_d4_down(erupt, erupt.lanes[0])
+	_mw_advance(1.0)
+	check(Music.current_playlist() == "disaster" and Music.active_players() == 1 and not Music.is_crossfading(), "eruption: a revivable downing keeps the music playing")
+	erupt.free()
+	GameState.two_player = false
+	_d2_reset()
+
+	# ---- The eruption win ----
+	Music.stop()
+	_bare_hike()
+	erupt = await _d2_map(_d4_slow())
+	_mw_advance(6.0)
+	check(Music.current_playlist() == "disaster", "(setup) the eruption music plays before the win")
+	_d2_next_word(erupt)
+	_d5_win(erupt)
+	check(erupt.is_won() and _mw_fading(), "the win fades the music out as the settle starts")
+	_mw_advance(change_fade - 0.5)
+	check(Music.active_players() == 1, "...over change_fade_s")
+	_mw_advance(0.6)
+	check(Music.active_players() == 0 and Music.current_playlist() == "", "...to silence")
+	_d5_step(erupt, 60.0)
+	_mw_advance(5.0)
+	check(erupt.win_state == "hold" and Music.active_players() == 0 and Music.current_playlist() == "", "the black hold before the next scene is silent")
+	erupt.free()
+	_d2_reset()
+	Music.stop()
+	Music.auto_advance = true
+	_section_done("test_music_wiring")

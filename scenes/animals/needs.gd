@@ -183,14 +183,15 @@ func mark_done(id: String) -> bool:
 	return false
 
 
-## The jamo the unfinished word needs still lack: letter -> how many more, over every shown
-## word need not done (its blocks not yet judged correct), less what the basket holds.
+## The jamo the unfinished needs still lack: letter -> how many more, over every shown need (word
+## or item: an item need is spelled by its name) not done (its blocks not yet judged correct),
+## less what the basket holds. This is the weighting that puts letters on animals (LetterSupply.draw).
 ## `spelling` is the Spelling that holds the words.
 func missing_letters(spelling, basket: Array) -> Dictionary:
 	var wanted := {}
 	for entry in entries:
 		var id: String = entry["id"]
-		if entry["kind"] != WORD or not spelling.has_word(id) or spelling.is_done(id):
+		if not spelling.has_word(id) or spelling.is_done(id):
 			continue
 		for block in range(spelling.solved(id).size(), spelling.block_count(id)):
 			for letter in Hangul.decompose(spelling.target_syllable(id, block)):
@@ -205,11 +206,11 @@ func missing_letters(spelling, basket: Array) -> Dictionary:
 	return wanted
 
 
-## True if the basket holds every jamo the unfinished syllables of the word need `id` lack.
-## False for an item need, a finished word, or an unknown id. `spelling` holds the words.
+## True if the basket holds every jamo the unfinished syllables of the need `id` (word or item) lack.
+## False for a finished need or an unknown id. `spelling` holds the words.
 func word_ready(spelling, id: String, basket: Array) -> bool:
 	var entry := entry_of(id)
-	if entry.is_empty() or entry["kind"] != WORD or not spelling.has_word(id) or spelling.is_done(id):
+	if entry.is_empty() or not spelling.has_word(id) or spelling.is_done(id):
 		return false
 	var wanted := {}
 	for block in range(spelling.solved(id).size(), spelling.block_count(id)):

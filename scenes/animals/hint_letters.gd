@@ -1,9 +1,9 @@
 extends RefCounted
 ## The hint letters of the animal scene, with no nodes (data: animals.hint_letters; the content
 ## is docs/production/hallasan-hint-letters-v0.1.md). After `idle_s` seconds of play with no
-## progress, the letter of the OLDEST discovered, unfinished word need that has not had its
-## letter yet is due. Progress is a grab of a letter an unfinished word need still lacks, or a
-## finished syllable. Each need gets its letter at most once per run; item needs have none.
+## progress, the letter of the OLDEST discovered, unfinished need (word or item) that has not had its
+## letter yet is due. Progress is a grab of a letter an unfinished need still lacks, or a
+## finished syllable. Each need gets its letter at most once per run; an item need's letter is keyed by its item id.
 ##
 ## The clock only moves while `tick()` is told the scene is playing (not paused, not in a menu,
 ## the spelling view, the death beat or a monster run). The scene decides when it is clear to
@@ -14,11 +14,11 @@ const EPSILON := 0.0001  # seconds: float sums of small steps may fall just shor
 var idle_s := 60.0
 ## Seconds of play since the last progress (or the last letter).
 var clock := 0.0
-## Need word -> {"format", "lines", "_en"} (lines: Strings, or [label, price] receipt rows).
+## Need id (the word, or the item id) -> {"format", "lines", "_en"} (lines: Strings, or [label, price] receipt rows).
 var letters: Dictionary = {}
 ## Format id -> style (see animals.hint_letters.formats).
 var formats: Dictionary = {}
-## The needs that have had their letter this run (word -> true).
+## The needs that have had their letter this run (need id -> true).
 var given: Dictionary = {}
 
 var _solved_seen := 0
@@ -47,7 +47,7 @@ func reset() -> void:
 
 
 ## A letter was grabbed (by hand or tool). `missing` is Needs.missing_letters() as it was BEFORE
-## the grab. True (and the clock restarts) if an unfinished word need still lacked that letter.
+## the grab. True (and the clock restarts) if an unfinished need still lacked that letter.
 func note_grab(letter: String, missing: Dictionary) -> bool:
 	if not missing.has(letter):
 		return false
@@ -65,12 +65,12 @@ func note_solved(total: int) -> bool:
 
 
 ## The id of the need whose letter is next: the first of `entries` (Needs.entries, in discovery
-## order) that is a word, unfinished, has a letter in the data and has not had it. "" if none.
+## order) that is unfinished, has a letter in the data and has not had it. "" if none.
 ## `spelling` holds the words.
 func next_id(entries: Array, spelling) -> String:
 	for entry in entries:
 		var id := String(entry["id"])
-		if entry["kind"] != "word" or given.has(id) or not letters.has(id):
+		if given.has(id) or not letters.has(id):
 			continue
 		if not spelling.has_word(id) or spelling.is_done(id):
 			continue

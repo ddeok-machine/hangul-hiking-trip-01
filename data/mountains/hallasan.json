@@ -2,6 +2,17 @@
   "_note": "Hallasan content. Stage coordinates are metres: x runs 0..width left to right, z runs -depth/2 (far, into the scene) .. +depth/2 (near the camera). Start positions are [x, z]. The walkable stage is surrounded by a non-walkable ground apron: 'sides' metres on the left, right and near edges, 'far' metres on the far edge (the backdrop, see 'backdrop', stands beyond it). Props: density per 100 m2 of ground (walkable + apron) and a fixed random seed.",
   "id": "hallasan",
   "name": "한라산",
+  "music": {
+    "crossfade_s": 4.0,
+    "change_fade_s": 2.0,
+    "death_fade_s": 1.5,
+    "playlists": {
+      "menu": [{"path": "res://audio/music/menu1.ogg", "start_s": 138.5}],
+      "foraging": [{"path": "res://audio/music/foraging1.ogg", "start_s": 138.5}, {"path": "res://audio/music/foraging2.ogg", "start_s": 138.5}],
+      "animal": [{"path": "res://audio/music/animal1.ogg"}, {"path": "res://audio/music/animal2.ogg"}, {"path": "res://audio/music/animal3.ogg", "start_s": 138.5}, {"path": "res://audio/music/animal4.ogg", "start_s": 138.5}],
+      "disaster": [{"path": "res://audio/music/disaster1.ogg", "start_s": 138.5}, {"path": "res://audio/music/disaster2.ogg", "start_s": 138.5}]
+    }
+  },
   "foraging": {
     "stage": {"width": 64.0, "depth": 24.0},
     "apron": {"sides": 12.0, "far": 3.0},
@@ -498,11 +509,9 @@
       "fly_font_size": 40
     },
     "give": {
-      "_note": "Prompt B1b: the give action (G / R2) hands an item to an animal whose kind showed an unmet item need: within animals.grab_radius of the controlled traveler, or, for an animal on the lake (the ducks), from within grab_radius of the water's edge however far out it swims. The texts are the one-line notes (no_animal_text: none in reach; nothing_wanted_text: one in reach, but it wants nothing in the backpack); {animal} is a Korean name, {give} the key or button.",
+      "_note": "Prompt B1b: the give action (G / R2) hands an item to an animal whose kind showed an unmet item need: within animals.grab_radius of the controlled traveler, or, for an animal on the lake (the ducks), from within grab_radius of the water's edge however far out it swims. The texts are the one-line notes (no_animal_text: none in reach; nothing_wanted_text: one in reach, but it wants nothing in the backpack). Prompt F1: giving is only a shortcut; an item need is also met by spelling its item's Korean name (E / triangle, as for a word need).",
       "no_animal_text": "No animal in reach",
-      "nothing_wanted_text": "This animal doesn't want anything you have!",
-      "hint_text": "Give with {give} near the {animal}",
-      "hint_water_text": "Give with {give} at the water's edge to the {animal}"
+      "nothing_wanted_text": "This animal doesn't want anything you have!"
     },
     "watch": {
       "_note": "A traveler within 'radius' m of one animal for 'seconds' (the clock restarts if it steps out) shows one of that animal's needs (one need per animal, never more than needs.needs_total in all). 'ring' is the progress ring on the animal: pad_m outside its box, width_m thick, colour r, g, b, alpha.",
@@ -544,7 +553,7 @@
         "start": {"delay_s": 2.0, "text": "Watch an animal to find out what it wants."},
         "grab": {"text": "Grab letters from animals: {p1_pick} or click."},
         "spell": {"text": "Press {spell_open} to spell."},
-        "give": {"text": "Press {give} to give it."}
+        "give": {"text": "Spell it, or give it with {give}."}
       }
     },
     "heal_pickups": {
@@ -714,7 +723,7 @@
       ]
     },
     "hint_letters": {
-      "_note": "Prompt 9c-iii (docs/production/hallasan-hint-letters-v0.1.md). A scrap of found writing in full Korean whose target word repeats, for each WORD need (item needs have none). 'idle_s' seconds of play (the clock stops in menus, the backpack, the spelling view, the death beat and a monster run) without progress (a grab of a letter an unfinished word need still lacks, or a finished syllable) float the letter of the OLDEST discovered unfinished word need that has not had its letter yet; the clock then restarts. A need gets its letter at most once per run. It floats in like the exit note (foraging.ending: same flutter, 'float_s' seconds instead of flight_s), then sits as a paper panel in the middle of the screen while the scene is paused; Space, Enter, Esc, E or a click closes it for good. It waits while the spelling view, a menu or a guide prompt is up. 'letters' is keyed by the need word: 'format' names an entry of 'formats', 'lines' are the lines shown exactly as written (\"\" is a blank line); a line that is a [label, price] pair is a receipt row, drawn in two columns with the price right-aligned. '_en' is a note for the team and is never shown. 'formats' style the paper (placeholders): width of the panel in px, font_size, margin px, bg / ink / border rgb, border_px, and the first header_lines lines as a header (header_size, header_align, header_bold, header_color, header_bg for a strip behind it). 'dim' is the alpha of the black behind the paper.",
+      "_note": "Prompt 9c-iii (docs/production/hallasan-hint-letters-v0.1.md). A scrap of found writing in full Korean whose target word repeats, for each need: a word need is keyed by its word, an item need (Prompt F1) by its item id (plant_meoru, plant_minari). 'idle_s' seconds of play (the clock stops in menus, the backpack, the spelling view, the death beat and a monster run) without progress (a grab of a letter an unfinished word need still lacks, or a finished syllable) float the letter of the OLDEST discovered unfinished word need that has not had its letter yet; the clock then restarts. A need gets its letter at most once per run. It floats in like the exit note (foraging.ending: same flutter, 'float_s' seconds instead of flight_s), then sits as a paper panel in the middle of the screen while the scene is paused; Space, Enter, Esc, E or a click closes it for good. It waits while the spelling view, a menu or a guide prompt is up. 'letters' is keyed by the need word: 'format' names an entry of 'formats', 'lines' are the lines shown exactly as written (\"\" is a blank line); a line that is a [label, price] pair is a receipt row, drawn in two columns with the price right-aligned. '_en' is a note for the team and is never shown. 'formats' style the paper (placeholders): width of the panel in px, font_size, margin px, bg / ink / border rgb, border_px, and the first header_lines lines as a header (header_size, header_align, header_bold, header_color, header_bg for a strip behind it). 'dim' is the alpha of the black behind the paper.",
       "idle_s": 60,
       "float_s": 2.0,
       "dim": 0.45,
@@ -730,6 +739,22 @@
         "fridge_note": {"width": 560, "font_size": 28, "margin": 28, "bg": [1.0, 0.93, 0.35], "ink": [0.2, 0.15, 0.0], "border": [0.8, 0.7, 0.15], "border_px": 2, "header_lines": 0}
       },
       "letters": {
+        "plant_meoru": {"format": "box_scrap", "lines": [
+          "수제 머루 와인",
+          "머루 한 병에 머루 백 알",
+          "머루를 먹으면 입이 보라색이 돼요.",
+          "머루가 시다고 말하지 마세요.",
+          "머루는 아직 기다리고 있어요."],
+          "_en": "Homemade wild grape wine. One bottle, a hundred wild grapes. Eat wild grapes and your mouth turns purple. Don't say the wild grapes are sour. The wild grapes are still waiting."},
+        "plant_minari": {"format": "letter", "lines": [
+          "미나리는 물가에서 자라요.",
+          "발이 젖어도 미나리는 괜찮아요.",
+          "사람들이 미나리를 다 뽑아 갔어요.",
+          "미나리는 다시 자라요.",
+          "미나리는 늘 다시 자라요.",
+          "",
+          "— 물가의 미나리"],
+          "_en": "Water dropwort grows by the water. Wet feet are fine for water dropwort. People pulled up all the water dropwort. Water dropwort grows back. Water dropwort always grows back. — Water dropwort by the water"},
         "우리": {"format": "letter", "lines": [
           "우리는 우리 안에 있어요.",
           "엄마는 우리 밖으로 나갔어요.",
@@ -926,10 +951,6 @@
       "ash": {
         "_note": "D5: the falling ash (a GPUParticles3D): 'amount' flecks at most (eruption.phases[].ash_density is the share shown), each fleck_m wide, falling fall_mps with a little drift over a box of 'size' metres centred on 'center'; each lives lifetime_s.",
         "amount": 220, "lifetime_s": 5.0, "size": [18.0, 6.0, 14.0], "center": [0.0, 5.0, -2.0], "fall_mps": 1.1, "drift_mps": 0.35, "fleck_m": 0.05
-      },
-      "music": {
-        "_note": "D5: the scene's music, on the Music bus. 'stream' is a res:// path to an audio file; empty (or a missing file) plays nothing.",
-        "stream": "", "volume_db": 0.0
       },
       "win": {
         "_note": "D5: the win sequence (scenes/disaster/win_sequence.gd). Bombs stop at once; over settle_s the eruption eases to 'settle' (the same fields as an eruption phase: the shaking fades out, the ash thins, the glow dims). Then a key of 'key.item' glints on the rock at the rim's edge (key.at, over x, y, z) for key.glint_s, is taken by itself (floating key.pickup_text, into the backpack) and after after_take_s the screen fades to black over fade_s. The pending bank is stored at the start of the fade for disaster.next_id; scene_paths maps that id to a scene, one that is missing holds on black with hold_text (hold_font_size, hold_color). The key is a small gold ring and shaft (ring_radius_m, shaft [length, width, thickness]) pulsing its emission between energy_low and energy_high glint_hz times a second while it turns spin_deg_s. All numbers are placeholders.",

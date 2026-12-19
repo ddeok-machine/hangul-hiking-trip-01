@@ -254,6 +254,7 @@ func _ready() -> void:
 	if config.is_empty():
 		push_error("No animals data for %s" % GameState.game_id)
 		return
+	Music.play_playlist("animal")
 	var ui: Dictionary = Content.mountain(GameState.game_id)[String(config["ui_from"])]
 	stage_width = float(config["stage"]["width"])
 	stage_depth = float(config["stage"]["depth"])
@@ -768,14 +769,11 @@ func _update_guide(delta: float) -> void:
 	guide_hud.refresh()
 
 
-## A discovery-list entry was chosen (click or E): a word opens the spelling view and pauses
-## the map. An item entry only says how to give it (the give action hands it over). False if
-## the view did not open.
+## A discovery-list entry was chosen (click or E): the spelling view opens for its Korean word and
+## pauses the map, for an item need as for a word need (the animal need not be near or even on the
+## map). False if the view did not open.
 func open_spelling(id: String) -> bool:
 	discovery_hud.close_word_select()  # a click or a confirm both end keyboard selection
-	if needs.is_item(id):
-		_hint_give(id)
-		return false
 	if spelling_hud.is_open() or hint_hud.is_open() or not spelling.open(id, picks_allowed()):
 		return false
 	picking.cancel_walk()
@@ -786,7 +784,8 @@ func open_spelling(id: String) -> bool:
 
 
 ## Hands over the item of an item need: one is removed from the backpack and the need is
-## finished, through the spelling's own completion. Nothing happens without the item.
+## finished, through the spelling's own completion (the same path as spelling it). Nothing happens
+## without the item or once the need is met.
 func give_item(id: String) -> bool:
 	if not picks_allowed() or spelling_hud.is_open() or not needs.is_item(id) or spelling.is_done(id):
 		return false
@@ -890,17 +889,6 @@ func _in_give_reach(walker, me: Vector2) -> bool:
 	return walker.habitat == "lake" and walker.altitude <= 0.05 and in_lake(walker.position()) 			and me.distance_to(lake_center) - lake_radius <= picking.pick_radius
 
 
-## An item entry was chosen: one line saying how and to whom it is given.
-func _hint_give(id: String) -> void:
-	if not picks_allowed() or spelling_hud.is_open() or spelling.is_done(id):
-		return
-	var kind_id := String(needs.entry_of(id)["from_kind"])
-	for kind in config["kinds"]:
-		if kind["id"] == kind_id:
-			var key := "hint_water_text" if (kind["habitat"] as Array).has("lake") else "hint_text"
-			tool_hud.show_note(InputPrompts.fill(String(config["give"][key]).replace("{animal}", String(kind["name_ko"]))))
-
-
 func _on_spelling_changed() -> void:
 	basket_hud.refresh(0.0)
 	discovery_hud.refresh()
@@ -972,6 +960,7 @@ func _hit_traveler(id: String) -> void:
 func begin_death_beat() -> void:
 	if _dim != null:
 		return
+	Music.death_fade()
 	restarting = true
 	hunt_lock = false
 	bear_queue.clear()
@@ -1356,7 +1345,7 @@ func _update_hint(delta: float) -> void:
 	var solved := 0
 	for entry in needs.entries:
 		var word_id := String(entry["id"])
-		if entry["kind"] == Needs.WORD and spelling.has_word(word_id):
+		if spelling.has_word(word_id):
 			solved += spelling.solved(word_id).size()
 	hint.note_solved(solved)
 	if hint_hud.is_open() or not feature_on("hints"):
@@ -1643,6 +1632,7 @@ func send_bear() -> bool:
 		who = GameState.controlled
 	if who == "" or bear.is_active() or _dim != null:
 		return false
+	Music.death_fade()
 	restarting = true
 	hunt_lock = true
 	picking.cancel_walk()
@@ -1748,6 +1738,7 @@ func _apply_shake() -> void:
 func send_timeout_bears() -> bool:
 	if bear.is_active() or _dim != null or needs_finished:
 		return false
+	Music.death_fade()
 	var first := GameState.controlled
 	bear_queue.clear()
 	bear_queue.append(GameState.partner_of(first))
