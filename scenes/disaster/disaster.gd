@@ -53,11 +53,20 @@ extends Node3D
 ## scene.win) stops the bombs, settles the look over settle_s, glints a key on the rock, takes it
 ## into the backpack (hotel_key, not droppable), stores the pending bank for disaster.next_id and
 ## fades to black (the hold line "next: ... (not built)" when no scene is mapped). Restart from the
-## hold throws the bank away. Audio: MusicPlayer (Music bus, stream path in scene.music, none yet) and
-## the hiss of a death cutscene (SFX bus).
+## hold throws the bank away. Audio: the music is the Music autoload's "disaster" playlist (it fades out
+## at a death and when the win starts to settle); the hiss of a death cutscene is on the SFX bus.
+##
+## K0a: in co-op one traveler's death no longer kills the other (data: fatal_kills_partner and
+## countdown_kills_partner, both false). A fatal word's cutscene leaves the body lying at the rim; a
+## downed countdown that runs out bleeds the traveler out (the slumped body stays, a revive channel
+## on them is cancelled, the elixir is kept). Either way that traveler is dead for good
+## (death_cause: the fatal part's key, or "bleed_out") and the partner plays on. The deer comes only
+## when nobody is left standing (all dead or downed), at once. With a flag on, the old D4-ii partner
+## ending runs for that trigger.
 ##
 ## Launch arguments (after --): --seed=N, --difficulty=easy|so_so|hard, --coop, --debug-kit (in
-## co-op: the elixirs in scene.coop.debug_items).
+## co-op: the elixirs in scene.coop.debug_items), --debug-hearts=N (each traveler starts the scene
+## with N full hearts).
 
 const BodyState := preload("res://scenes/disaster/body_state.gd")
 const WordDraw := preload("res://scenes/disaster/word_draw.gd")
@@ -84,6 +93,8 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 const DIFFICULTY_ARG := "--difficulty="
 const COOP_ARG_DEFAULT := "--coop"  ## used when the data does not name one
 const DEBUG_KIT_ARG_DEFAULT := "--debug-kit"  ## likewise
+const BLEED_OUT := "bleed_out"  ## a lane's death_cause when its downed countdown ran out
+const DEBUG_HEARTS_ARG := "--debug-hearts="
 const UP := "up"  ## a traveler's state: standing,
 const DOWNED := "downed"  ## 0 hearts from ordinary hits: slumped, alive, revivable (co-op),
 const DEAD := "dead"  ## a fatal word missed: never revivable
@@ -170,7 +181,6 @@ var key_node: Node3D  ## the glinting key (null before and after it)
 var key_given := 0  ## how many hotel keys the win has put in the backpack
 var ending_hud: CanvasLayer  ## the black of the fade (foraging's EndingHud)
 var win_state := ""  ## "" | "settle" | "glint" | "wait" | "fade" | "hold" | "handed_off"
-var music_player: AudioStreamPlayer  ## on the Music bus
 var ash: GPUParticles3D
 var sky_environment: Environment
 var _ash_material: StandardMaterial3D
@@ -297,7 +307,9 @@ func _ready() -> void:
 	if coop:
 		_lane_ui.merge(coop_cfg["ui"], true)
 	GameState.begin_scene(String(config["scene_id"]))  # applies the bank the animal scene's exit stored for this id
-	if coop and _grant_debug_items():
+	var debug_items := coop and _grant_debug_items()
+	var debug_hearts := _grant_debug_hearts()
+	if debug_items or debug_hearts:
 		GameState.begin_scene(String(config["scene_id"]))  # again, so the scene-start snapshot (a restart) holds them
 	win_cfg = scene_cfg["win"]
 	eruption = Eruption.new(scene_cfg["eruption"])
@@ -308,7 +320,7 @@ func _ready() -> void:
 	tray = Tray.new(config, rng)
 	_build_world()
 	_build_ash()
-	_build_audio()
+	Music.play_playlist("disaster")
 	_build_ui()
 	ending_hud = EndingHud.new()
 	add_child(ending_hud)
@@ -449,6 +461,22 @@ func _grant_debug_items(args: PackedStringArray = OS.get_cmdline_user_args()) ->
 	for item in items:
 		GameState.inventory.add(String(item), int(items[item]))
 	return true
+
+
+## --debug-hearts=N: every traveler starts the scene with N full hearts (1..max hearts). _ready
+## re-takes the scene-start snapshot after it, so a restart keeps them. True if it set them.
+func _grant_debug_hearts(args: PackedStringArray = OS.get_cmdline_user_args()) -> bool:
+	for arg in args:
+		if not arg.begins_with(DEBUG_HEARTS_ARG):
+			continue
+		var value := arg.substr(DEBUG_HEARTS_ARG.length())
+		if not value.is_valid_int() or int(value) < 1 or int(value) > GameState.max_hearts():
+			push_error("--debug-hearts=%s ignored: use a whole number from 1 to %d" % [value, GameState.max_hearts()])
+			return false
+		for id in GameState.TRAVELERS:
+			GameState.heart_units[id] = int(value) * GameState.units_per_heart()
+		return true
+	return false
 
 
 func _choose_seed() -> void:
@@ -1109,10 +1137,15 @@ func _apply_miss(entry: Dictionary, lane: Lane = null) -> void:
 	_say(String(ui["hit_float_text"]), true, lane)
 	_stop_repeat(lane)
 	if fatal:
+		lane.death_cause = String(entry["part"])
 		_set_traveler_state(id, DEAD)
+		if nobody_standing() or fatal_kills_partner():  # the scene is committed to the ending
+			Music.death_fade()
 		_begin_cutscene(cutscene_for(String(entry["part"])), lane)
 	elif GameState.is_downed(id):
 		_set_traveler_state(id, DOWNED)
+		if nobody_standing():  # nobody left to revive: the deer is next (a downing with a partner standing is not a death)
+			Music.death_fade()
 		_begin_slump(lane)
 		_start_countdown(lane)
 
@@ -1278,6 +1311,7 @@ func _begin_partner_ending(victim: Lane, live: Lane) -> void:
 
 
 func _start_ending(lane: Lane, live: Lane) -> void:
+	Music.death_fade()  # (a downed countdown that ran out starts here; the other triggers faded earlier)
 	var monster: Dictionary = Content.mountain(GameState.game_id)["foraging"]["monster"]
 	if String(monster["id"]) != String(config["monster"]):
 		push_error("disaster.monster '%s' is not foraging.monster '%s'" % [config["monster"], monster["id"]])
@@ -1317,6 +1351,18 @@ func _silence_lanes() -> void:
 
 func fatal_kills_partner() -> bool:
 	return bool(config.get("fatal_kills_partner", true))
+
+
+## K0a: true = a downed countdown that runs out sends the deer for the downed traveler and then the
+## partner (D4-ii); false = the traveler bleeds out and the partner plays on.
+func countdown_kills_partner() -> bool:
+	return bool(config.get("countdown_kills_partner", true))
+
+
+## Why `id`'s traveler is dead: the fatal word's part key or "bleed_out"; "" while alive.
+func death_cause(id: String) -> String:
+	var lane := lane_of(id)
+	return lane.death_cause if lane != null else ""
 
 
 ## True from the fatal landing on in solo (a cutscene, a slump or the deer: no pause, no input). In
@@ -1418,25 +1464,6 @@ func _build_ash() -> void:
 	ash.position = _vec3(cfg["center"])
 
 
-## The music player (scene.music): on the Music bus, no stream while the data names none.
-func _build_audio() -> void:
-	var cfg: Dictionary = scene_cfg["music"]
-	music_player = AudioStreamPlayer.new()
-	music_player.name = "MusicPlayer"
-	music_player.bus = Settings.BUS_MUSIC
-	music_player.volume_db = float(cfg["volume_db"])
-	add_child(music_player)
-	var path := String(cfg["stream"])
-	if path == "":
-		return
-	if not ResourceLoader.exists(path):
-		push_error("disaster music '%s' does not exist: playing none" % path)
-		return
-	music_player.stream = load(path) as AudioStream
-	if music_player.stream != null and DisplayServer.get_name() != "headless":
-		music_player.play()
-
-
 # ---- The win (D5) ----
 
 ## The scene is won: no more bombs, the look settles, and the sequence (win_sequence.gd) begins.
@@ -1444,6 +1471,7 @@ func _set_won() -> void:
 	if _phase == "won":
 		return
 	_phase = "won"
+	Music.fade_out(float(Content.mountain(GameState.game_id).get("music", {}).get("change_fade_s", 2.0)))  # the settle begins: the hold before the next scene is silent
 	win = WinSequence.new(win_cfg)
 	win_state = win.phase
 	eruption.settle_to(Eruption.look_from(win_cfg["settle"]), win.settle_seconds())
@@ -1624,8 +1652,9 @@ func countdown_left(lane: Lane = null) -> float:
 	return _l(lane).downed_left
 
 
-## Counts down every downed lane (not while a cutscene plays); at 0 the ending begins: the partner
-## ending if the other traveler still stands, else the deer for the bodies.
+## Counts down every downed lane (not while a cutscene plays); at 0, with countdown_kills_partner
+## on, the ending begins: the partner ending if the other traveler still stands, else the deer for
+## the bodies. With it off the traveler bleeds out (_bleed_out).
 func _step_countdowns(delta: float) -> void:
 	if _cutscene_playing():
 		return
@@ -1637,11 +1666,30 @@ func _step_countdowns(delta: float) -> void:
 		if lane.downed_left > 0.0:
 			continue
 		var other := other_lane(lane)
-		if other != null and traveler_state(other.id) == UP:
+		if not countdown_kills_partner():
+			_bleed_out(lane)
+		elif other != null and traveler_state(other.id) == UP:
 			_begin_partner_ending(lane, other)
 		else:
 			_begin_deer(lane)
 		return
+
+
+## K0a: a downed traveler's countdown ran out: dead for good, the slumped body stays. A revive
+## channel on them is cancelled (nothing was spent: the elixir goes at the end of a channel). If
+## nobody is left standing the deer comes at once; else the partner plays on, or wins.
+func _bleed_out(lane: Lane) -> void:
+	_clear_countdown(lane)
+	if revive != null and revive.is_channeling() and revive.target == lane.id:
+		revive.cancel()
+	lane.death_cause = BLEED_OUT
+	lane.phase = "dead"
+	_set_traveler_state(lane.id, DEAD)
+	_refresh_lane(lane)
+	if nobody_standing():
+		_begin_deer(lane)
+	else:
+		_check_win()
 
 
 func _cutscene_playing() -> bool:
@@ -1840,6 +1888,8 @@ func _on_pause_chosen(result: String) -> void:
 
 func _restart() -> void:
 	restarting = true
+	for lane in lanes:
+		lane.death_cause = ""
 	GameState.discard_pending_bank()  # a restart from the hold (or the fade) throws away what the win stored
 	GameState.restart_scene()
 	restarted.emit()

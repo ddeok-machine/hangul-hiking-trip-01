@@ -284,6 +284,7 @@ func _ready() -> void:
 	if config.is_empty():
 		push_error("No foraging data for %s" % GameState.game_id)
 		return
+	Music.play_playlist("foraging")  # a restart finds it playing and changes nothing
 	stage_width = float(config["stage"]["width"])
 	stage_depth = float(config["stage"]["depth"])
 	var apron: Dictionary = config["apron"]
@@ -615,6 +616,7 @@ func _tick_revive(delta: float) -> void:
 func begin_death_beat() -> void:
 	if _dim != null:  # the beat has begun (restarting may be set before, by the monster)
 		return
+	Music.death_fade()
 	_cancel_gore()  # (a lethal pick waits for its gore to end first, so this only drops a stray beat)
 	restarting = true
 	_abandon_stuck()
@@ -890,6 +892,8 @@ func _harm_picker(plant: Node3D) -> void:
 ## a click-walk is dropped and the shapes are built.
 func _begin_gore(id: String, lethal: bool) -> void:
 	_gore_lethal = lethal
+	if lethal:
+		Music.death_fade()
 	picking.cancel_walk()
 	_tip_plant = null  # a hover name would stay frozen on screen
 	_tooltip.visible = false
@@ -1782,6 +1786,7 @@ func _silence_music(silent: bool) -> void:
 func _begin_monster(for_downed: bool = false) -> void:
 	if kill != null:
 		return
+	Music.death_fade()
 	restarting = true
 	picking.cancel_walk()
 	var standing := DownedCountdown.standing() if for_downed else ""

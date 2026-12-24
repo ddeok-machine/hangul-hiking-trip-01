@@ -17,6 +17,7 @@ var quit_button: Button
 
 
 func _ready() -> void:
+	Music.play_playlist("menu")
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(DATA_PATH))
 	data = parsed if parsed is Dictionary else {}
 	var back := ColorRect.new()

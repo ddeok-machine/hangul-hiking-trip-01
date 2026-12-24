@@ -891,7 +891,8 @@
     "next_id": "cutscene_eruption_to_cooking",
     "monster": "white_deer",
     "revive_allowed": true,
-    "fatal_kills_partner": true,
+    "fatal_kills_partner": false,
+    "countdown_kills_partner": false,
     "downed_countdown_s": 30.0,
     "words_to_win": {"solo": 7, "coop": 5},
     "word_count": 1,
@@ -1073,7 +1074,7 @@
         "deer_from": [-3.4, 0.0, -2.2], "emerge_back": [-1.4, 0.0, -1.2], "deer_at_s": 1.0, "emerge_s": 0.9,
         "chew_deg": 18.0, "chew_hz": 5.0, "bite_height_m": 0.9,
         "partner": {
-          "_note": "D4-ii: the co-op partner ending (when a downed traveler's countdown runs out, or a fatal word was missed and fatal_kills_partner is on, while the partner still stands). The ash and the deer come as above and it eats the dead or downed traveler; each deer then comes from the outer side of the one it eats. Then it turns on the live traveler over turn_s (its head still chewing), lunges over lunge_s (an arc lunge_arc_m high) to lunge_standoff_m from them on the side of the eaten one, and tears them apart: one tear every tear_s seconds, in the order of tears (part, side, with: nested parts that go with it; a piece already lost is skipped and costs no time). A tear hides the pieces, caps the cut with a stump, bursts tear_blood of blood and leaves a pool; the deer's head dips tear_dip_deg at each. After the last tear (the head) the body falls, drop_hold_s after it has fallen the death beat starts. All numbers are placeholders.",
+          "_note": "D4-ii: the co-op partner ending (only when countdown_kills_partner is on and a downed traveler's countdown runs out, or fatal_kills_partner is on and a fatal word was missed, while the partner still stands; K0a: both are off, then the partner plays on and nobody is eaten until no traveler stands). The ash and the deer come as above and it eats the dead or downed traveler; each deer then comes from the outer side of the one it eats. Then it turns on the live traveler over turn_s (its head still chewing), lunges over lunge_s (an arc lunge_arc_m high) to lunge_standoff_m from them on the side of the eaten one, and tears them apart: one tear every tear_s seconds, in the order of tears (part, side, with: nested parts that go with it; a piece already lost is skipped and costs no time). A tear hides the pieces, caps the cut with a stump, bursts tear_blood of blood and leaves a pool; the deer's head dips tear_dip_deg at each. After the last tear (the head) the body falls, drop_hold_s after it has fallen the death beat starts. All numbers are placeholders.",
           "turn_s": 0.5, "lunge_s": 0.35, "lunge_standoff_m": 0.9, "lunge_arc_m": 0.8,
           "tear_s": 0.4, "tear_blood": 1.2, "tear_dip_deg": 25.0, "drop_hold_s": 0.5,
           "tears": [

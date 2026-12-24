@@ -20,6 +20,9 @@ var hold_left := 0.0
 ## Co-op: seconds left of the downed countdown (-1 = none running) and its big number over the body.
 var downed_left := -1.0
 var countdown_label: Label3D
+## K0a: why this traveler is dead: the part key of the fatal word ("head", "neck", "belly") or
+## "bleed_out" (the downed countdown ran out). "" while alive; a restart clears it.
+var death_cause := ""
 
 var body: RefCounted  ## body_state.gd
 var traveler: Node3D

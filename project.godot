@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Hangul Hiking Trip: Hallasan"
-run/main_scene="res://scenes/foraging/foraging.tscn"
+run/main_scene="res://scenes/main_menu/main_menu.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="NHMH/HangulHikingTrip"
 config/features=PackedStringArray("4.7", "GL Compatibility")
@@ -20,6 +20,7 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 
 Hangul="*res://scripts/hangul.gd"
 Content="*res://scripts/content.gd"
+Music="*res://scripts/music.gd"
 GameState="*res://scripts/game_state.gd"
 Settings="*res://scripts/settings.gd"
 InputPrompts="*res://scripts/input_prompts.gd"

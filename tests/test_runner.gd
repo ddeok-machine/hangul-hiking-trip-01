@@ -220,6 +220,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_d4_coop",
 	"test_disaster_d4b_coop",
 	"test_disaster_d5",
+	"test_disaster_k0a",
 	"test_music",
 	"test_music_wiring",
 ]
@@ -288,6 +289,7 @@ const HEADINGS := {
 	"test_disaster_d4_coop": "Disaster scene: co-op, two lanes, revive, deaths with a partner (Prompt D4)",
 	"test_disaster_d4b_coop": "Disaster scene: co-op downed countdown, a fatal miss kills both, the partner ending (Prompt D4-ii)",
 	"test_disaster_d5": "Disaster scene: hand-off in, eruption phases, the win with the key, hand-off out (Prompt D5)",
+	"test_disaster_k0a": "Disaster scene: co-op, one traveler's death no longer kills the other (Prompt K0a)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
 }
@@ -304,7 +306,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6783
+const MIN_CHECKS := 6891
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -21623,6 +21625,14 @@ func _d4_slow(extra := {}) -> Dictionary:
 	return merged
 
 
+## K0a: _d4_slow() with the D4-ii rules back on (a fatal word or a downed countdown that runs out
+## kills the partner too): what the checks written before K0a expect.
+func _d4_old(extra := {}) -> Dictionary:
+	var merged := {"fatal_kills_partner": true, "countdown_kills_partner": true}
+	merged.merge(extra, true)
+	return _d4_slow(merged)
+
+
 ## Words with at least four letters and no fatal part: a test can place two tiles and not finish.
 func _d4_long_words() -> Array:
 	return _disaster_cfg()["words"].filter(func(w: Dictionary) -> bool: return not bool(w["fatal"]) and Hangul.tiles_for(String(w["ko"])).size() >= 4)
@@ -22141,7 +22151,7 @@ func test_disaster_d4b_coop() -> void:
 	var id2 := GameState.partner_of(id1)
 	# Data: everything in the disaster block.
 	var partner: Dictionary = ending_cfg["partner"]
-	check(bool(cfg["fatal_kills_partner"]) and is_equal_approx(float(cfg["downed_countdown_s"]), 30.0), "the data: fatal_kills_partner is on and downed_countdown_s is 30")
+	check(not bool(cfg["fatal_kills_partner"]) and not bool(cfg["countdown_kills_partner"]) and is_equal_approx(float(cfg["downed_countdown_s"]), 30.0), "the data: fatal_kills_partner and countdown_kills_partner are off (K0a) and downed_countdown_s is 30")
 	var tear_labels: Array[String] = []
 	var tear_parts_ok := true
 	for tear in partner["tears"]:
@@ -22206,7 +22216,7 @@ func test_disaster_d4b_coop() -> void:
 	check(held and cut_steps > 100, "through P2's whole cutscene P1's countdown stood still (%d steps)" % cut_steps + s)
 	map.free()
 	# ---- The countdown reaches 0 with the partner standing: the partner ending, the whole way.
-	map = await _d4_map(_d4_slow(), 0)
+	map = await _d4_map(_d4_old(), 0)
 	s = " (seed %d)" % map.seed_used
 	p1 = map.lanes[0]
 	p2 = map.lanes[1]
@@ -22269,7 +22279,7 @@ func test_disaster_d4b_coop() -> void:
 	fresh.free()
 	map.free()
 	# ---- Partner already at 5, no elixir: the countdown still ends it (no softlock). P2 is the victim.
-	map = await _d4_map(_d4_slow(), 0)
+	map = await _d4_map(_d4_old(), 0)
 	s = " (seed %d)" % map.seed_used
 	p1 = map.lanes[0]
 	p2 = map.lanes[1]
@@ -22288,7 +22298,7 @@ func test_disaster_d4b_coop() -> void:
 	check(map.deer_ending.torn == ["arm:left", "arm:right", "leg:left", "leg:right", "head"] and map.deer_ending.skipped.is_empty() and map.restarting, "a whole body: all five torn in order, then the restart (no softlock)" + s)
 	map.free()
 	# ---- fatal_kills_partner on: a fatal miss plays its cutscene, then the partner ending.
-	map = await _d4_map(_d4_slow(), 0)
+	map = await _d4_map(_d4_old(), 0)
 	s = " (seed %d)" % map.seed_used
 	p1 = map.lanes[0]
 	p2 = map.lanes[1]
@@ -22300,7 +22310,7 @@ func test_disaster_d4b_coop() -> void:
 	check(map.deer_ending.torn == ["arm:left", "arm:right", "leg:left", "leg:right", "head"] and not p1.body_view.root.visible and map.restarting and GameState.heart_units[id1] == 5 * heart and GameState.heart_units[id2] == 5 * heart, "P1 eaten, P2 torn apart, restart with full hearts" + s)
 	map.free()
 	for part in ["head", "neck"]:
-		map = await _d4_map(_d4_slow(), 0)
+		map = await _d4_map(_d4_old(), 0)
 		s = " (seed %d, %s)" % [map.seed_used, part]
 		p1 = map.lanes[0]
 		p2 = map.lanes[1]
@@ -22372,6 +22382,301 @@ func test_disaster_d4b_coop() -> void:
 	_d2_reset()
 	_bare_hike()
 	_section_done("test_disaster_d4b_coop")
+
+
+# --- Disaster K0a: in co-op one traveler's death no longer kills the other ---
+
+## Steps `map` by `seconds` in slices of `dt`.
+func _k0a_idle(map: Node3D, seconds: float, dt := 0.1) -> void:
+	var left := seconds
+	while left > 0.0:
+		map.step(minf(dt, left))
+		left -= dt
+
+
+## `lane`'s word is `entry` and runs out: the bomb lands (the way a real timeout does it, so the
+## bomb is spent and gone, unlike a bare _apply_miss).
+func _k0a_timeout(map: Node3D, lane, entry: Dictionary) -> void:
+	lane.word = entry
+	map._build_word_ui(lane)  # (the slots and blocks of the new word)
+	lane.time_left = 0.01
+	map.step(0.02)
+
+
+## `lane` misses a fatal `part` word and its cutscene plays out: the lane lies dead.
+func _k0a_kill(map: Node3D, lane, part: String) -> void:
+	_k0a_timeout(map, lane, _d3_entry(part))
+	_d4_play(map, func() -> bool: return lane.phase == "dead", 40.0, 0.02)
+
+
+## `lane` loses its last heart to an ordinary word that runs out: downed; with `wait` the slump is
+## over and the countdown runs.
+func _k0a_down(map: Node3D, lane, wait := true) -> void:
+	GameState.heart_units[lane.id] = GameState.units_per_heart()
+	_k0a_timeout(map, lane, _d3_entry("ear"))
+	if wait:
+		_d4_play(map, func() -> bool: return lane.phase == "downed", 10.0)
+
+
+## Seconds of play from now until the scene is in its "deer" state (`limit` if it never is).
+func _k0a_to_deer(map: Node3D, limit := 40.0, dt := 0.02) -> float:
+	var t := 0.0
+	while t < limit and map.state != "deer":
+		map.step(dt)
+		t += dt
+	return t
+
+
+## What a dead lane must be: nothing to play, nothing flying, nothing to count, hearts greyed.
+func _k0a_is_inert(map: Node3D, lane) -> bool:
+	var launches: int = lane.bomb_launches
+	_k0a_idle(map, 5.0)
+	return lane.phase == "dead" and not lane.bomb.visible and lane.bomb_launches == launches and not lane.tray_row.visible and not lane.slots_row.visible and not lane.bar.visible and map.countdown_left(lane) == -1.0 and (lane.countdown_label == null or not lane.countdown_label.visible) and map.hearts_hud.is_greyed(lane.id) and not map.place_tile(0, lane) and not map.take_back_last(lane)
+
+
+func test_disaster_k0a() -> void:
+	var cfg := _disaster_cfg()
+	var heart := GameState.units_per_heart()
+	var id1 := GameState.controlled
+	var id2 := GameState.partner_of(id1)
+	var key_id := String(cfg["scene"]["win"]["key"]["item"])
+	var slump_wait: float = float(cfg["scene"]["body"]["slump"]["seconds"]) + float(cfg["scene"]["ending"]["slump_hold_s"]) + 0.5
+	# ---- The data.
+	check(cfg.has("fatal_kills_partner") and not bool(cfg["fatal_kills_partner"]) and cfg.has("countdown_kills_partner") and not bool(cfg["countdown_kills_partner"]), "the data: fatal_kills_partner and countdown_kills_partner are both false")
+	# ---- A fatal word: the partner plays on (each fatal part, by P2; belly also by P1).
+	var cases := [["head", 1], ["neck", 1], ["belly", 1], ["belly", 0]]
+	for case in cases:
+		var part := String(case[0])
+		var map: Node3D = await _d4_map(_d4_slow(), 1)
+		var s := " (seed %d, %s by P%d)" % [map.seed_used, part, int(case[1]) + 1]
+		var dead = map.lanes[int(case[1])]
+		var live = map.lanes[1 - int(case[1])]
+		check(map.death_cause(id1) == "" and map.death_cause(id2) == "", "(setup) nobody has a death cause while alive" + s)
+		_k0a_kill(map, dead, part)
+		check(dead.cutscene != null and dead.cutscene.is_done and map.traveler_state(dead.id) == "dead" and map.death_cause(dead.id) == part and map.death_cause(live.id) == "", "its cutscene played, the traveler is dead, death_cause is the part key '%s'" % part + s)
+		check(map.state == "play" and map.deer_ending == null and map.ending_kind == "" and map.partner_live == "" and not map.restarting, "no deer, no partner ending, no restart" + s)
+		check(dead.body_view.root.visible and map.traveler_state(live.id) == "up" and live.phase == "word", "the body stays at the rim and the partner is still playing" + s)
+		check(_k0a_is_inert(map, dead), "the dead traveler has no word, bomb, tray, bar or countdown, its hearts are greyed" + s)
+		check(map.state == "play" and map.deer_ending == null and dead.body_view.root.visible and live.phase == "word" and GameState.heart_units[dead.id] >= 0, "5 s later it is the same" + s)
+		_d4_score(map, live, 1)
+		check(live.count == 1 and live.last_result == "correct", "the partner scores a word after the death" + s)
+		check(map.press_give(live) == "none" and not map.can_revive(dead.id) and not map.revive.is_channeling() and GameState.inventory.count("ssanghwatang") == 1, "a dead traveler can never be revived: the give does nothing, the elixir is kept" + s)
+		map.free()
+	# ---- The downed countdown reaches 0: the traveler bleeds out.
+	for index in [1, 0]:
+		var map: Node3D = await _d4_map(_d4_slow(), 1)
+		var s := " (seed %d, P%d)" % [map.seed_used, index + 1]
+		var dead = map.lanes[index]
+		var live = map.lanes[1 - index]
+		_k0a_down(map, dead)
+		check(map.traveler_state(dead.id) == "downed" and map.countdown_left(dead) > 25.0 and map.countdown_left(dead) <= 30.0 and dead.body_view.is_slumped() and map.death_cause(dead.id) == "", "(setup) downed, slumped, 30 s to go, not dead yet" + s)
+		_d4_play(map, func() -> bool: return dead.phase == "dead", 40.0, 0.1)
+		check(map.traveler_state(dead.id) == "dead" and map.death_cause(dead.id) == "bleed_out" and map.death_cause(live.id) == "", "at 0 the traveler bled out: dead, death_cause 'bleed_out'" + s)
+		check(map.state == "play" and map.deer_ending == null and map.ending_kind == "" and map.partner_live == "" and live.phase == "word" and map.traveler_state(live.id) == "up", "no deer, no partner ending: the partner plays on" + s)
+		check(dead.body_view.root.visible and dead.body_view.is_slumped() and dead.countdown_label != null and not dead.countdown_label.visible and map.countdown_left(dead) == -1.0, "the slumped body stays, the number is gone" + s)
+		check(_k0a_is_inert(map, dead), "the bled-out traveler has no word, bomb, tray, bar or countdown, its hearts are greyed" + s)
+		check(map.press_give(live) == "none" and not map.can_revive(dead.id) and GameState.inventory.count("ssanghwatang") == 1, "a bled-out traveler cannot be revived: the elixir is kept" + s)
+		_d4_score(map, live, 1)
+		check(live.count == 1 and map.state == "play", "the partner scores on" + s)
+		map.free()
+	# ---- A revive channel in progress is cancelled when the traveler bleeds out; the elixir is kept.
+	var map: Node3D = await _d4_map(_d4_slow({"downed_countdown_s": 6.0}), 1)
+	var s := " (seed %d)" % map.seed_used
+	var p1 = map.lanes[0]
+	var p2 = map.lanes[1]
+	map.revive.channel_s = 30.0  # a channel that cannot finish before the countdown does
+	_k0a_down(map, p2)
+	check(map.press_give(p1) == "started" and map.revive.is_channeling() and map.is_reviving(p1) and map.countdown_left(p2) > 0.0, "(setup) P1 starts a revive on P2 while the countdown runs" + s)
+	_d4_play(map, func() -> bool: return p2.phase == "dead", 20.0, 0.1)
+	check(map.traveler_state(id2) == "dead" and map.death_cause(id2) == "bleed_out", "(setup) P2 bled out" + s)
+	check(not map.revive.is_channeling() and not map.is_reviving(p1) and GameState.inventory.count("ssanghwatang") == 1 and GameState.heart_units[id2] == 0, "the channel is cancelled, the elixir is not used up and P2 was not healed" + s)
+	map.step(0.1)
+	check(not p1.revive_bar.visible and map.state == "play" and map.deer_ending == null, "the revive bar is gone and the scene plays on" + s)
+	_d4_score(map, p1, 1)
+	check(p1.count == 1, "P1's tiles work again after the cancelled channel" + s)
+	map.free()
+	# ---- Winning beside a body: the survivor has 5 words; the body stays until the fade; the key is given.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_kill(map, p2, "belly")
+	_d4_score(map, p1, 5)
+	check(p1.count == 5 and p1.phase == "done" and map.is_won() and map.win_state == "settle", "the survivor with 5 words beside a body wins: the settle begins" + s)
+	var visible_all: bool = p2.body_view.root.visible
+	var guard := 0.0
+	while map.win_state != "fade" and guard < 90.0:
+		map.step(0.05)
+		guard += 0.05
+		visible_all = visible_all and p2.body_view.root.visible
+	check(map.win_state == "fade" and visible_all, "the body stays visible through the settle, the glint and the key until the fade starts" + s)
+	check(p2.body_view.root.visible and map.ending_hud.alpha() < 0.9 and GameState.inventory.count(key_id) == 1 and map.key_given == 1, "at the fade it is still there, and the survivor has the key" + s)
+	guard = 0.0
+	while map.win_state != "hold" and guard < 30.0:
+		map.step(0.05)
+		guard += 0.05
+	check(map.win_state == "hold" and is_equal_approx(map.ending_hud.alpha(), 1.0) and GameState.has_pending_bank() and int(GameState.pending_bank["inventory"].get(key_id, 0)) == 1, "then the black hold screen with the key banked" + s)
+	map.free()
+	# ---- The survivor already has 5 and the partner dies to a fatal word: the win starts once the death beat ends.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_d4_score(map, p1, 5)
+	check(p1.phase == "done" and not map.is_won(), "(setup) P1 has 5 words and waits for P2" + s)
+	_k0a_timeout(map, p2, _d3_entry("neck"))
+	var won_in_cutscene := [false]
+	_d4_play(map, func() -> bool:
+		won_in_cutscene[0] = won_in_cutscene[0] or (map.is_won() and p2.phase == "cutscene")
+		return p2.phase == "dead" or map.is_won(), 40.0, 0.02)
+	check(not won_in_cutscene[0] and p2.cutscene.is_done and map.death_cause(id2) == "neck", "the win waits for the cutscene to end" + s)
+	check(map.is_won() and map.win_state == "settle" and map.traveler_state(id1) == "up" and p2.body_view.root.visible, "...then it starts at once, the body still lying there" + s)
+	map.free()
+	# ---- The survivor already has 5 and the downed partner bleeds out: the win starts at that moment.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_d4_score(map, p1, 5)
+	_k0a_down(map, p2)
+	_k0a_idle(map, 5.0)
+	check(not map.is_won() and map.state == "play" and p1.phase == "done" and map.traveler_state(id2) == "downed", "(setup) a downed partner holds the win back" + s)
+	_d4_play(map, func() -> bool: return map.is_won(), 40.0, 0.1)
+	check(map.is_won() and map.traveler_state(id2) == "dead" and map.death_cause(id2) == "bleed_out" and p2.body_view.root.visible and map.deer_ending == null, "at 0 the partner bleeds out and the win starts: no deer" + s)
+	_d5_check_ending(map, "co-op, partner bled out")
+	check(p2.body_view.root.visible or map.restarting, "(the whole win sequence ran with the body there)" + s)
+	map.free()
+	# ---- The deer comes only when nobody is left standing, and at once.
+	# One dead (folded by the belly cutscene), one downed.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_kill(map, p2, "belly")
+	_k0a_down(map, p1, false)
+	var waited := _k0a_to_deer(map, 40.0)
+	check(map.state == "deer" and map.ending_kind == "deer" and not map.deer_ending.has_live() and map.partner_live == "", "P2 dead (folded), P1 downed: the plain deer" + s)
+	check(waited < slump_wait and map.traveler_state(id1) == "downed" and map.death_cause(id1) == "" and map.countdown_left(p1) == -1.0, "...at once, when P1's slump is over (%.2f s), not after the countdown" % waited + s)
+	_d4_play(map, func() -> bool: return map.deer_ending.eaten, 30.0)
+	check(map.deer_ending.eaten and not p1.body_view.root.visible and not p2.body_view.root.visible and map.deer_ending.torn.is_empty(), "the bite eats both bodies, the folded one too" + s)
+	_d3_to_restart(map, 90.0)
+	check(map.restarting and GameState.heart_units[id1] == 5 * heart and GameState.heart_units[id2] == 5 * heart and map.death_cause(id1) == "" and map.death_cause(id2) == "", "...then the restart: both alive, hearts back, death causes cleared" + s)
+	map.free()
+	# One downed, then the other dies to a fatal word (headless).
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_down(map, p1)
+	_k0a_timeout(map, p2, _d3_entry("neck"))
+	waited = _k0a_to_deer(map, 60.0)
+	check(map.state == "deer" and map.ending_kind == "deer" and not map.deer_ending.has_live() and map.death_cause(id2) == "neck" and map.traveler_state(id1) == "downed", "P1 downed, P2 dead by a fatal word: the plain deer, when the cutscene is over" + s)
+	check(waited < 12.0 and map.countdown_left(p1) == -1.0, "...at once (the 30 s countdown never ran out: %.1f s)" % waited + s)
+	_d4_play(map, func() -> bool: return map.deer_ending.eaten, 30.0)
+	check(not p1.body_view.root.visible and not p2.body_view.root.visible, "the headless body is eaten too" + s)
+	map.free()
+	# Both dead: P2 headless (neck), then P1's head.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_kill(map, p2, "neck")
+	check(map.state == "play" and p1.phase == "word", "(setup) P2 is dead, P1 plays" + s)
+	_k0a_timeout(map, p1, _d3_entry("head"))
+	waited = _k0a_to_deer(map, 60.0)
+	check(map.state == "deer" and map.ending_kind == "deer" and not map.deer_ending.has_live() and map.death_cause(id1) == "head" and map.death_cause(id2) == "neck", "both dead (neck, head): the plain deer once the second cutscene is over" + s)
+	_d4_play(map, func() -> bool: return map.deer_ending.eaten, 30.0)
+	check(not p1.body_view.root.visible and not p2.body_view.root.visible, "both bodies are eaten" + s)
+	_d3_to_restart(map, 90.0)
+	check(map.restarting and map.death_cause(id1) == "" and map.death_cause(id2) == "", "the restart clears both death causes" + s)
+	map.free()
+	# Both downed: at once, not at 0.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_down(map, p1)
+	_k0a_down(map, p2, false)
+	waited = _k0a_to_deer(map, 40.0)
+	check(map.state == "deer" and map.ending_kind == "deer" and not map.deer_ending.has_live() and waited < slump_wait and map.death_cause(id1) == "" and map.death_cause(id2) == "", "both downed: the plain deer at once (%.2f s), nobody bled out" % waited + s)
+	map.free()
+	# One bled out, then the other goes down.
+	map = await _d4_map(_d4_slow({"downed_countdown_s": 3.0}), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_down(map, p2)
+	_d4_play(map, func() -> bool: return p2.phase == "dead", 20.0, 0.1)
+	check(map.traveler_state(id2) == "dead" and map.state == "play", "(setup) P2 bled out, P1 plays" + s)
+	map.config["downed_countdown_s"] = 30.0
+	_k0a_down(map, p1, false)
+	waited = _k0a_to_deer(map, 40.0)
+	check(map.state == "deer" and map.ending_kind == "deer" and not map.deer_ending.has_live() and waited < slump_wait and map.death_cause(id2) == "bleed_out" and map.death_cause(id1) == "", "P2 bled out, then P1 downed: the plain deer at once (%.2f s)" % waited + s)
+	map.free()
+	# ---- Both flags on: the old D4-ii behaviour.
+	map = await _d4_map(_d4_old(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_timeout(map, p1, _d3_entry("belly"))
+	_k0a_to_deer(map, 60.0)
+	check(map.state == "deer" and map.ending_kind == "partner" and map.partner_victim == id1 and map.partner_live == id2 and map.death_cause(id1) == "belly", "flags on: a fatal word still sends the partner ending" + s)
+	map.free()
+	map = await _d4_map(_d4_old(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_down(map, p2)
+	_d4_play(map, func() -> bool: return map.state == "deer", 40.0, 0.1)
+	check(map.state == "deer" and map.ending_kind == "partner" and map.partner_victim == id2 and map.partner_live == id1 and map.traveler_state(id2) == "downed", "flags on: a countdown that runs out still sends the partner ending" + s)
+	map.free()
+	# Each flag on its own.
+	map = await _d4_map(_d4_slow({"fatal_kills_partner": true}), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_down(map, p2)
+	_d4_play(map, func() -> bool: return p2.phase == "dead", 40.0, 0.1)
+	check(map.state == "play" and map.death_cause(id2) == "bleed_out" and p1.phase == "word", "only fatal_kills_partner on: the countdown still just bleeds the traveler out" + s)
+	map.free()
+	map = await _d4_map(_d4_slow({"countdown_kills_partner": true}), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	_k0a_kill(map, p1, "belly")
+	_k0a_idle(map, 5.0)
+	check(map.state == "play" and map.deer_ending == null and p2.phase == "word", "only countdown_kills_partner on: a fatal word leaves the partner playing" + s)
+	map.free()
+	# ---- Solo is unchanged.
+	GameState.two_player = false
+	_bare_hike()
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	map._apply_miss(_d3_entry("neck"), map.lanes[0])
+	check(map.death_cause(map.lanes[0].id) == "neck", "solo: the fatal word's part is stored as death_cause" + s)
+	_d3_to_restart(map, 80.0)
+	check(map.cutscene_kinds == ["decapitate_roll"] and map.ending_kind == "deer" and map.restarting and map.deer_ending.torn.is_empty() and map.death_cause(map.lanes[0].id) == "", "solo: a fatal word: its cutscene, the deer, the restart; the cause is cleared" + s)
+	map.free()
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	_d4_down(map, map.lanes[0])
+	check(map.countdown_left() == -1.0 and map.state == "slump" and map.death_cause(map.lanes[0].id) == "", "solo: a downing starts no countdown and is no death" + s)
+	_d3_to_restart(map, 80.0)
+	check(map.ending_kind == "deer" and map.restarting and GameState.heart_units[GameState.controlled] == 5 * heart, "solo: downed, the deer, the restart with full hearts" + s)
+	map.free()
+	# ---- --debug-hearts=N.
+	GameState.two_player = true
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	check(GameState.heart_units[id1] == 5 * heart and GameState.heart_units[id2] == 5 * heart and not map._grant_debug_hearts(PackedStringArray(["--coop", "--seed=3"])), "no --debug-hearts: full hearts and nothing changes" + s)
+	check(map._grant_debug_hearts(PackedStringArray(["--coop", "--debug-hearts=2"])) and GameState.heart_units[id1] == 2 * heart and GameState.heart_units[id2] == 2 * heart, "--debug-hearts=2: each traveler has 2 full hearts" + s)
+	map.free()
+	GameState.two_player = false
+	_d2_reset()
+	_bare_hike()
+	_section_done("test_disaster_k0a")
 
 
 # --- Disaster D5: the hand-off in, the eruption phases, the win with the key, the hand-off out ---
@@ -22667,7 +22972,7 @@ func test_disaster_d5() -> void:
 	check(map.restarting and map.win == null and map.key_given == 0 and GameState.inventory.count(key_id) == 0 and not GameState.has_pending_bank(), "co-op: both downed, the deer, the restart: no key" + s)
 	map.free()
 	GameState.two_player = true
-	map = await _d4_map(_d4_slow(), 0)
+	map = await _d4_map(_d4_old(), 0)
 	s = " (seed %d)" % map.seed_used
 	map._apply_miss(_d3_entry("head"), map.lanes[0])
 	_d3_to_restart(map, 80.0)
@@ -23095,7 +23400,7 @@ func test_music_wiring() -> void:
 		var coop: bool = path_name.begins_with("coop")
 		_bare_hike()
 		GameState.two_player = coop
-		erupt = await _d4_map(_d4_slow()) if coop else await _d2_map(_d4_slow())
+		erupt = await _d4_map(_d4_old()) if coop else await _d2_map(_d4_slow())
 		if not coop:
 			_d2_next_word(erupt)
 		_mw_advance(6.0)
