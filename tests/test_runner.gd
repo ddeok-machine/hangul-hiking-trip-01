@@ -221,6 +221,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_d4b_coop",
 	"test_disaster_d5",
 	"test_disaster_k0a",
+	"test_disaster_k0b",
 	"test_music",
 	"test_music_wiring",
 ]
@@ -290,6 +291,7 @@ const HEADINGS := {
 	"test_disaster_d4b_coop": "Disaster scene: co-op downed countdown, a fatal miss kills both, the partner ending (Prompt D4-ii)",
 	"test_disaster_d5": "Disaster scene: hand-off in, eruption phases, the win with the key, hand-off out (Prompt D5)",
 	"test_disaster_k0a": "Disaster scene: co-op, one traveler's death no longer kills the other (Prompt K0a)",
+	"test_disaster_k0b": "Disaster scene: lost parts and the dead carried out through the bank (Prompt K0b)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
 }
@@ -306,7 +308,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6891
+const MIN_CHECKS := 6975
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -22677,6 +22679,252 @@ func test_disaster_k0a() -> void:
 	_d2_reset()
 	_bare_hike()
 	_section_done("test_disaster_k0a")
+
+
+# --- Disaster K0b: what is lost and who is dead leaves the eruption through the pending bank ---
+
+const K0B_NEXT := "cutscene_eruption_to_cooking"
+
+
+## Steps a won scene until its black hold screen.
+func _k0b_to_hold(map: Node3D) -> void:
+	var t := 0.0
+	while map.win_state != "hold" and t < 120.0:
+		map.step(0.1)
+		t += 0.1
+
+
+func _k0b_body(seed_value := 5) -> RefCounted:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	return BodyStateScript.new(_disaster_cfg(), rng)
+
+
+## What a bank says one traveler carries.
+func _k0b_bank(id: String) -> Dictionary:
+	return GameState.pending_bank["carried"][id]
+
+
+func test_disaster_k0b() -> void:
+	var id1 := GameState.controlled
+	var id2 := GameState.partner_of(id1)
+	var whole := {"lost": {}, "death_cause": ""}
+	# ---- body_state: export and import.
+	var cases := [
+		{"mouth": [""]},
+		{"hand": ["left"]},
+		{"ear": ["right"]},
+		{"ear": ["left", "right"]},
+		{"arm": ["left"], "hand": ["left"]},
+		{"arm": ["left", "right"], "hand": ["left", "right"]},
+		{"leg": ["right"], "foot": ["right"]},
+		{"jaw": [""], "tooth": [""], "tongue": [""]},
+	]
+	var fresh := _k0b_body()
+	check(fresh.export_state() == {}, "a whole body exports nothing")
+	for lost in cases:
+		var body := _k0b_body()
+		body.import_state(lost)
+		var out: Dictionary = body.export_state()
+		check(out == lost, "import then export gives the same data: %s" % str(lost))
+		var again := _k0b_body(9)
+		again.import_state(out)
+		check(again.export_state() == out, "export, import, export is identical: %s" % str(lost))
+	var nested := _k0b_body()
+	nested.import_state({"arm": ["left"], "hand": ["left"]})
+	check(not nested.sides_left("arm").has("left") and nested.sides_left("arm").has("right") and nested.sides_left("hand") == ["right"], "the imported sides are really gone: the left arm and the left hand, nothing else")
+	for part in ["arm", "leg", "jaw", "ear", "head", "belly"]:  # real hits, nests included
+		var hit_body := _k0b_body(3)
+		hit_body.hit(part)
+		var exported: Dictionary = hit_body.export_state()
+		var copy := _k0b_body(8)
+		copy.import_state(exported)
+		check(exported.has(part) and copy.export_state() == exported, "a real hit on '%s' round-trips (%s)" % [part, str(exported)])
+	var arm_hit := _k0b_body(3)
+	arm_hit.hit("arm")
+	check(arm_hit.export_state().keys() == ["hand", "arm"] or arm_hit.export_state().keys() == ["arm", "hand"], "an arm hit lists the arm and the nested hand")
+	check(arm_hit.export_state()["arm"] == arm_hit.export_state()["hand"], "...on the same side")
+	var jaw_hit := _k0b_body()
+	jaw_hit.hit("jaw")
+	check(jaw_hit.export_state().keys().size() == 3 and jaw_hit.export_state().has("tooth") and jaw_hit.export_state().has("tongue"), "a jaw hit lists the jaw, the teeth and the tongue")
+	var odd := _k0b_body()
+	odd.import_state({"zzz": [""], "mouth": [""], "ear": ["up"]})
+	check(odd.export_state() == {"mouth": [""]}, "an unknown part and an unknown side are skipped, the rest is taken")
+	odd.import_state({})
+	check(odd.export_state() == {}, "importing nothing makes the body whole again")
+	# ---- GameState: the data, its copies, new_hike.
+	_bare_hike()
+	check(GameState.carried == {"nestor": whole, "fernanda": whole} and GameState.carried_of(id1) == whole, "a new hike carries nothing: an empty lost list and ''")
+	GameState.set_carried(id1, {"arm": ["left"], "hand": ["left"]}, "")
+	var got := GameState.carried_of(id1)
+	got["lost"]["arm"].append("right")
+	got["death_cause"] = "x"
+	check(GameState.carried[id1]["lost"]["arm"] == ["left"] and GameState.carried[id1]["death_cause"] == "", "carried_of gives a copy")
+	var given := {"mouth": [""]}
+	GameState.set_carried(id2, given, "belly")
+	given["mouth"].append("x")
+	check(GameState.carried[id2]["lost"] == {"mouth": [""]} and GameState.heart_units[id2] == 0, "set_carried copies what it is given, and a death means 0 hearts")
+	check(GameState.restore_part(id1, "hand", "left") and GameState.carried[id1]["lost"] == {"arm": ["left"]} and not GameState.restore_part(id1, "hand", "left"), "restore_part gives one side back, once")
+	check(GameState.restore_part(id1, "arm", "left") and GameState.carried[id1]["lost"] == {}, "the last side back drops the part")
+	GameState.set_carried(id1, {"ear": ["left"]}, "")
+	GameState.new_hike()
+	check(GameState.carried == {"nestor": whole, "fernanda": whole} and not GameState.has_pending_bank(), "new_hike clears everything carried")
+	# ---- A win beside losses banks both travelers.
+	var map: Node3D = await _d4_map(_d4_slow(), 0)
+	var s := " (seed %d)" % map.seed_used
+	var p1 = map.lanes[0]
+	var p2 = map.lanes[1]
+	check(GameState.carried == {"nestor": whole, "fernanda": whole}, "(setup) the eruption starts whole and alive" + s)
+	map._apply_miss(_d3_entry("waist"), p1)
+	map._apply_miss(_d3_entry("cheek"), p2)
+	map._apply_miss(_d3_entry("arm"), p1)
+	_d5_win(map)
+	_k0b_to_hold(map)
+	check(map.win_state == "hold" and GameState.has_pending_bank() and GameState.pending_bank["target"] == K0B_NEXT, "the win holds with the bank stored for the next scene" + s)
+	var arm_side: Array = _k0b_bank(p1.id)["lost"].get("arm", [])
+	check(_k0b_bank(p1.id)["lost"].has("waist") and _k0b_bank(p1.id)["lost"]["waist"] == [""] and arm_side.size() == 1 and _k0b_bank(p1.id)["lost"].get("hand", []) == arm_side and _k0b_bank(p1.id)["death_cause"] == "", "P1's bank: the waist, and the arm with its hand on one side" + s)
+	check(_k0b_bank(p2.id) == {"lost": {"cheek": [""]}, "death_cause": ""}, "P2's bank: the cheek, alive" + s)
+	check(_k0b_bank(p1.id)["lost"] == p1.body.export_state() and _k0b_bank(p2.id)["lost"] == p2.body.export_state(), "both are what the lanes' bodies export" + s)
+	check(GameState.carried == {"nestor": whole, "fernanda": whole}, "GameState itself carries nothing yet: it is the next scene that applies the bank" + s)
+	# no shared references: the lane's body changes later
+	var banked_before: Dictionary = GameState.pending_bank["carried"].duplicate(true)
+	p1.body.hit("leg")
+	check(GameState.pending_bank["carried"] == banked_before, "a later change to the lane's body does not change the bank" + s)
+	# ---- begin_scene applies it once, the next scene's snapshot holds it.
+	var bank_ref: Dictionary = GameState.pending_bank
+	var bank_hearts: Dictionary = (bank_ref["units"] as Dictionary).duplicate()
+	GameState.begin_scene("somewhere_else")
+	check(GameState.has_pending_bank() and GameState.carried == {"nestor": whole, "fernanda": whole}, "another scene's begin_scene does not apply it" + s)
+	GameState.begin_scene(K0B_NEXT)
+	check(not GameState.has_pending_bank() and GameState.carried == banked_before and GameState.heart_units == bank_hearts, "begin_scene of the next scene applies it with the rest of the bank, and the bank is spent" + s)
+	(bank_ref["carried"][p2.id]["lost"] as Dictionary).clear()
+	check(GameState.carried == banked_before, "the old bank dictionary shares nothing with GameState" + s)
+	GameState.restore_part(p2.id, "cheek", "")
+	GameState.set_carried(p1.id, {"ear": ["left"]}, "neck")
+	GameState.begin_scene(K0B_NEXT)
+	check(GameState.carried[p2.id]["lost"] == {} and GameState.carried[p1.id]["death_cause"] == "neck", "a second begin_scene applies nothing again (the changes stay)" + s)
+	map.free()
+	# restart of the next scene restores what it began with
+	map = await _d4_map(_d4_slow(), 0)
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	map._apply_miss(_d3_entry("leg"), p1)
+	_k0a_kill(map, p2, "belly")
+	_d4_score(map, p1, 5)
+	_k0b_to_hold(map)
+	var banked: Dictionary = GameState.pending_bank["carried"].duplicate(true)
+	GameState.begin_scene(K0B_NEXT)
+	GameState.restore_part(p1.id, "leg", banked[p1.id]["lost"]["leg"][0])  # healed in the next scene
+	GameState.set_carried(p2.id, {}, "")
+	GameState.carried[p1.id]["lost"]["ear"] = ["left"]
+	GameState.restart_scene()
+	check(GameState.carried == banked, "restarting the next scene restores the parts, sides and death it began with" + s)
+	check(GameState.carried[p2.id]["death_cause"] == "belly" and GameState.heart_units[p2.id] == 0, "...the dead traveler is dead again, with 0 hearts" + s)
+	GameState.carried[p1.id]["lost"].clear()
+	GameState.restart_scene()
+	check(GameState.carried == banked, "...and again: the snapshot was not changed by what the scene did" + s)
+	map.free()
+	# ---- Each cause: a body beside the winner is carried with 0 hearts.
+	for part in ["head", "neck", "belly", "bleed_out"]:
+		map = await _d4_map(_d4_slow(), 0)
+		s = " (seed %d, %s)" % [map.seed_used, part]
+		p1 = map.lanes[0]
+		p2 = map.lanes[1]
+		if part == "bleed_out":
+			_k0a_down(map, p2)
+			_d4_score(map, p1, 5)
+			_d4_play(map, func() -> bool: return map.is_won(), 40.0, 0.1)
+		else:
+			_k0a_kill(map, p2, part)
+			_d4_score(map, p1, 5)
+		check(map.is_won() and map.traveler_state(p2.id) == "dead" and map.death_cause(p2.id) == part, "(setup) P2 is dead of '%s' and P1 won" % part + s)
+		_k0b_to_hold(map)
+		check(map.win_state == "hold" and _k0b_bank(p2.id)["death_cause"] == part and GameState.pending_bank["units"][p2.id] == 0, "the bank carries the death '%s' with 0 hearts" % part + s)
+		check(_k0b_bank(p1.id) == whole and GameState.pending_bank["units"][p1.id] > 0, "...and the winner whole, with hearts" + s)
+		if part != "bleed_out":
+			check(_k0b_bank(p2.id)["lost"].has(part), "(report) body_state also lists the fatal part '%s' as lost: %s" % [part, str(_k0b_bank(p2.id)["lost"])] + s)
+		GameState.begin_scene(K0B_NEXT)
+		check(GameState.is_downed(p2.id) and GameState.carried[p2.id]["death_cause"] == part and GameState.carried[p1.id] == whole, "applied: the dead one has 0 hearts and the cause, the other is whole" + s)
+		map.free()
+	# ---- Dying or restarting the eruption banks nothing.
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	p2 = map.lanes[1]
+	map._apply_miss(_d3_entry("arm"), p1)
+	_k0a_kill(map, p2, "neck")
+	_k0a_timeout(map, p1, _d3_entry("head"))
+	_k0a_to_deer(map, 60.0)
+	_d3_to_restart(map, 90.0)
+	check(map.restarting and not GameState.has_pending_bank() and GameState.carried == {"nestor": whole, "fernanda": whole}, "both die in the eruption and it restarts: nothing banked, nothing carried" + s)
+	map.free()
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	p1 = map.lanes[0]
+	map._apply_miss(_d3_entry("hand"), p1)
+	map._on_pause_chosen("restart")
+	check(not GameState.has_pending_bank() and GameState.carried == {"nestor": whole, "fernanda": whole}, "a restart from the pause menu banks nothing" + s)
+	map.free()
+	map = await _d4_map(_d4_slow(), 0)
+	s = " (seed %d)" % map.seed_used
+	map._apply_miss(_d3_entry("hand"), map.lanes[0])
+	_d5_win(map)
+	_k0b_to_hold(map)
+	check(GameState.has_pending_bank(), "(setup) a win is holding with a bank" + s)
+	map._on_pause_chosen("restart")
+	check(not GameState.has_pending_bank() and GameState.carried == {"nestor": whole, "fernanda": whole}, "restart from the hold throws the carried state away with the bank" + s)
+	map.free()
+	# ---- Solo: the controlled traveler's losses carry, the partner is whole and alive.
+	GameState.two_player = false
+	_bare_hike()
+	map = await _d2_map(_d4_slow())
+	s = " (seed %d)" % map.seed_used
+	_d2_next_word(map)
+	var solo_id: String = map.lanes[0].id
+	map._apply_miss(_d3_entry("mouth"), map.lanes[0])
+	_d5_win(map)
+	_k0b_to_hold(map)
+	check(map.win_state == "hold" and _k0b_bank(solo_id)["lost"] == {"mouth": [""]} and _k0b_bank(solo_id)["death_cause"] == "", "solo: the controlled traveler's mouth is carried" + s)
+	check(_k0b_bank(GameState.partner_of(solo_id)) == whole and GameState.pending_bank["units"][GameState.partner_of(solo_id)] > 0, "solo: the partner carries whole and alive" + s)
+	check(map.ending_hud.carry_text() == "", "solo, no flag: no list on the hold screen" + s)
+	map.free()
+	_d2_reset()
+	# ---- The hold screen with and without --debug-carry.
+	GameState.two_player = true
+	var bare = DisasterScript.new()
+	check(not bare.debug_carry, "--debug-carry is off by default")
+	bare.free()
+	for flag in [true, false]:
+		map = await _d4_map(_d4_slow(), 0)
+		map.debug_carry = flag
+		s = " (seed %d, %s)" % [map.seed_used, "with flag" if flag else "no flag"]
+		p1 = map.lanes[0]
+		p2 = map.lanes[1]
+		map._apply_miss(_d3_entry("mouth"), p1)
+		_k0a_kill(map, p2, "belly")
+		_d4_score(map, p1, 5)
+		_k0b_to_hold(map)
+		check(map.win_state == "hold" and map.ending_hud.line_text() == "next: cutscene_eruption_to_cooking (not built)", "the hold line is as before" + s)
+		var text: String = map.ending_hud.carry_text()
+		if flag:
+			var rows := text.split("\n")
+			check(rows.size() == 2 and text.contains(p1.id) and text.contains(p2.id), "the list has one row per traveler" + s)
+			var row1: String = rows[0] if rows[0].begins_with(p1.id) else rows[1]
+			var row2: String = rows[0] if rows[0].begins_with(p2.id) else rows[1]
+			check(row1.contains("lost: mouth |") and row1.contains("death_cause: none") and not row1.contains("hearts 0.0"), "P1: the mouth lost, alive, with hearts: " + row1 + s)
+			check(row2.contains("hearts 0.0") and row2.contains("death_cause: belly"), "P2: 0 hearts, the belly as the cause: " + row2 + s)
+		else:
+			check(text == "", "no list without the flag" + s)
+		map.free()
+	var sides_map: Node3D = await _d4_map(_d4_slow(), 0)
+	var report: String = sides_map.carry_report({"units": {id1: 4, id2: 10}, "carried": {id1: {"lost": {"ear": ["left", "right"], "hand": ["left"], "waist": [""]}, "death_cause": ""}, id2: {"lost": {}, "death_cause": ""}}})
+	check(report.contains("ear (left+right)") and report.contains("hand (left)") and report.contains("waist") and not report.contains("waist ("), "the list shows both sides, one side, and a single part: " + report)
+	check(report.contains(id1 + ": hearts 2.0") and report.contains(id2 + ": hearts 5.0 | lost: none | death_cause: none"), "hearts and 'none' for nothing lost" + report)
+	sides_map.free()
+	GameState.two_player = false
+	_d2_reset()
+	_bare_hike()
+	_section_done("test_disaster_k0b")
 
 
 # --- Disaster D5: the hand-off in, the eruption phases, the win with the key, the hand-off out ---

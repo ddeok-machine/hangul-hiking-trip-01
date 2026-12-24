@@ -42,6 +42,16 @@ func hold_text(target_id: String) -> String:
 	return String(config["hold_text"]) % target_id
 
 
+## K0b: what both travelers carry out, in GameState's `carried` shape: each lane's lost parts
+## (body_state.export_state) and death_cause. A traveler with no lane (solo's partner) is whole and
+## alive. Copies of plain data only.
+func carried_state(lanes: Array) -> Dictionary:
+	var out: Dictionary = GameState.whole_carried()
+	for lane in lanes:
+		out[lane.id] = {"lost": lane.body.export_state(), "death_cause": String(lane.death_cause)}
+	return out
+
+
 ## The scene file the data maps `target_id` to, "" if it names none or the file is missing.
 func scene_path(target_id: String) -> String:
 	var path := String(config.get("scene_paths", {}).get(target_id, ""))

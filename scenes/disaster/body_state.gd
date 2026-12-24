@@ -55,6 +55,46 @@ func hit(part: String) -> Dictionary:
 	return {"removed": removed, "dead": is_fatal(part)}
 
 
+## K0b: what is gone, as plain data: {part: [sides]} in the data's part order, sides as "left" then
+## "right" (a single part: [""]). A nested loss is listed on its own (arm and its hand, both).
+## Nothing is listed for a part that is whole. export, import, export gives the same data.
+func export_state() -> Dictionary:
+	var lost := {}
+	for part in _defs:
+		var gone: Array = []
+		for side in _all_sides(part):
+			if not _sides[part].has(side):
+				gone.append(side)
+		if not gone.is_empty():
+			lost[part] = gone
+	return lost
+
+
+## Makes this body whole, then takes away what `lost` lists (the shape export_state gives). An
+## unknown part or a side the part does not have is skipped with a push_warning.
+func import_state(lost: Dictionary) -> void:
+	for part in _defs:
+		_sides[part] = _all_sides(part)
+	for key in lost:
+		var part := String(key)
+		if not _defs.has(part):
+			push_warning("body_state: unknown part '%s' skipped" % part)
+			continue
+		var gone = lost[key]
+		if not gone is Array:
+			push_warning("body_state: part '%s' has no list of sides, skipped" % part)
+			continue
+		for side in gone:
+			if not _all_sides(part).has(String(side)):
+				push_warning("body_state: part '%s' has no side '%s', skipped" % [part, String(side)])
+				continue
+			_sides[part].erase(String(side))
+
+
+func _all_sides(part: String) -> Array:
+	return [LEFT, RIGHT] if bool(_defs[part].get("paired", false)) else [SINGLE]
+
+
 func _take(part: String, side: String, removed: Array) -> void:
 	var sides: Array = _sides.get(part, [])
 	if not sides.has(side):

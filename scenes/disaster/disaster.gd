@@ -95,6 +95,7 @@ const COOP_ARG_DEFAULT := "--coop"  ## used when the data does not name one
 const DEBUG_KIT_ARG_DEFAULT := "--debug-kit"  ## likewise
 const BLEED_OUT := "bleed_out"  ## a lane's death_cause when its downed countdown ran out
 const DEBUG_HEARTS_ARG := "--debug-hearts="
+const DEBUG_CARRY_ARG := "--debug-carry"  ## K0b: the black hold screen lists what each traveler carries out
 const UP := "up"  ## a traveler's state: standing,
 const DOWNED := "downed"  ## 0 hearts from ordinary hits: slumped, alive, revivable (co-op),
 const DEAD := "dead"  ## a fatal word missed: never revivable
@@ -181,6 +182,7 @@ var key_node: Node3D  ## the glinting key (null before and after it)
 var key_given := 0  ## how many hotel keys the win has put in the backpack
 var ending_hud: CanvasLayer  ## the black of the fade (foraging's EndingHud)
 var win_state := ""  ## "" | "settle" | "glint" | "wait" | "fade" | "hold" | "handed_off"
+var debug_carry := OS.get_cmdline_user_args().has(DEBUG_CARRY_ARG)  ## --debug-carry (off by default)
 var ash: GPUParticles3D
 var sky_environment: Environment
 var _ash_material: StandardMaterial3D
@@ -306,6 +308,7 @@ func _ready() -> void:
 	_lane_ui = ui.duplicate()
 	if coop:
 		_lane_ui.merge(coop_cfg["ui"], true)
+	GameState.clear_carried()  # the eruption always starts with whole, living travelers
 	GameState.begin_scene(String(config["scene_id"]))  # applies the bank the animal scene's exit stored for this id
 	var debug_items := coop and _grant_debug_items()
 	var debug_hearts := _grant_debug_hearts()
@@ -1493,7 +1496,7 @@ func _step_win(delta: float) -> void:
 			"key_taken":
 				_take_key()
 			"fade_started":
-				GameState.store_pending_bank(String(config["next_id"]))
+				GameState.store_pending_bank(String(config["next_id"]), win.carried_state(lanes))
 				win_fade_started.emit()
 			"faded":
 				_win_faded()
@@ -1538,11 +1541,29 @@ func _win_faded() -> void:
 	if path == "":
 		win_state = "hold"
 		ending_hud.show_line(win.hold_text(target))
+		if debug_carry:
+			ending_hud.show_carry(carry_report(GameState.pending_bank))
 		return
 	win_state = "handed_off"
 	win_handoff.emit(target, path)
 	if get_tree().current_scene == self:
 		get_tree().change_scene_to_file(path)
+
+
+## --debug-carry: one line per traveler of the pending bank: name, hearts, lost parts with their
+## sides, death_cause.
+func carry_report(bank: Dictionary) -> String:
+	var rows: Array[String] = []
+	for t in GameState.TRAVELERS:
+		var state: Dictionary = bank.get("carried", {}).get(t, {})
+		var lost: Dictionary = state.get("lost", {})
+		var parts: Array[String] = []
+		for part in lost:
+			var sides: Array = (lost[part] as Array).filter(func(s) -> bool: return String(s) != "")
+			parts.append(String(part) if sides.is_empty() else "%s (%s)" % [part, "+".join(PackedStringArray(sides))])
+		var hearts := float(bank.get("units", {}).get(t, 0)) / float(GameState.units_per_heart())
+		rows.append("%s: hearts %s | lost: %s | death_cause: %s" % [t, str(hearts), ", ".join(PackedStringArray(parts)) if not parts.is_empty() else "none", String(state.get("death_cause", "")) if String(state.get("death_cause", "")) != "" else "none"])
+	return "\n".join(PackedStringArray(rows))
 
 
 # ---- Reviving (co-op) ----

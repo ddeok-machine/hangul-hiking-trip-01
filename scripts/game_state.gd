@@ -60,6 +60,16 @@ var _scene_start_tools: Dictionary = {}
 ## begin_scene(), which makes it that scene's start snapshot. Until then the current
 ## scene's own start snapshot is untouched, so a Restart scene still returns to it.
 var pending_bank: Dictionary = {}
+## K0b: what each traveler carries on the body, as plain data (no objects):
+## {traveler: {"lost": {part: [sides]}, "death_cause": String}}. `lost` uses the English part keys
+## of the disaster data; a paired part lists "left" and/or "right", a single part [""]; a nested
+## loss (arm and its hand, leg and foot, jaw with tooth and tongue) is listed on its own.
+## death_cause is "" while alive, else the fatal part key or "bleed_out". A dead traveler has 0 hearts.
+## Written when a scene hands on (store_pending_bank), applied by begin_scene like the rest of the
+## bank, and part of the scene-start snapshot. Read and change it with carried_of / set_carried /
+## restore_part. Always copies, never references.
+var carried: Dictionary = whole_carried()
+var _scene_start_carried: Dictionary = {}
 
 
 func _ready() -> void:
@@ -111,6 +121,7 @@ func new_hike() -> void:
 		inventory.add(entry["item"], entry["count"])
 	current_scene = ""
 	pending_bank = {}
+	carried = whole_carried()
 	begin_scene("")
 	hike_started.emit()
 
@@ -126,13 +137,61 @@ func begin_scene(scene_id: String) -> void:
 	_scene_start_controlled = controlled
 	_scene_start_inventory = inventory.snapshot()
 	_scene_start_tools = tools.snapshot()
+	_scene_start_carried = carried.duplicate(true)
 	# Saving goes here later (progress save per scene).
 
 
 ## The current scene is ending: keeps what the travelers carry out, for `target_id`
-## (the next scene's id). Nothing live changes.
-func store_pending_bank(target_id: String) -> void:
-	pending_bank = {"units": heart_units.duplicate(), "inventory": inventory.snapshot(), "tools": tools.snapshot(), "target": target_id}
+## (the next scene's id). Nothing live changes. `carried_state` is what they carry on the body
+## (the shape of `carried`); empty means what GameState carries now. A dead traveler banks 0 hearts.
+func store_pending_bank(target_id: String, carried_state: Dictionary = {}) -> void:
+	var out := (carried_state if not carried_state.is_empty() else carried).duplicate(true)
+	var units := heart_units.duplicate()
+	for t in TRAVELERS:
+		if not out.has(t):
+			out[t] = _whole_traveler()
+		if String(out[t].get("death_cause", "")) != "":
+			units[t] = 0
+	pending_bank = {"units": units, "inventory": inventory.snapshot(), "tools": tools.snapshot(), "carried": out, "target": target_id}
+
+
+## Nobody lost anything, nobody dead.
+static func _whole_traveler() -> Dictionary:
+	return {"lost": {}, "death_cause": ""}
+
+
+static func whole_carried() -> Dictionary:
+	return {"nestor": _whole_traveler(), "fernanda": _whole_traveler()}
+
+
+## A copy of what `traveler` carries: {"lost": {part: [sides]}, "death_cause": String}.
+func carried_of(traveler: String) -> Dictionary:
+	return (carried.get(traveler, _whole_traveler()) as Dictionary).duplicate(true)
+
+
+## Sets what `traveler` carries (copied in). A death_cause also sets their hearts to 0.
+func set_carried(traveler: String, lost: Dictionary, death_cause: String) -> void:
+	carried[traveler] = {"lost": lost.duplicate(true), "death_cause": death_cause}
+	if death_cause != "" and int(heart_units.get(traveler, 0)) != 0:
+		heart_units[traveler] = 0
+		hearts_changed.emit(traveler, 0)
+
+
+## Gives one lost part back (healing): `side` is "left", "right" or "" for a single part. A part
+## whose last side comes back is dropped from the list. False if it was not lost.
+func restore_part(traveler: String, part: String, side: String = "") -> bool:
+	var lost: Dictionary = carried[traveler]["lost"]
+	if not lost.has(part) or not (lost[part] as Array).has(side):
+		return false
+	(lost[part] as Array).erase(side)
+	if (lost[part] as Array).is_empty():
+		lost.erase(part)
+	return true
+
+
+## A scene that starts the hike over from whole, living travelers (the eruption).
+func clear_carried() -> void:
+	carried = whole_carried()
 
 
 func has_pending_bank() -> bool:
@@ -151,6 +210,8 @@ func _apply_pending_bank() -> void:
 	inventory.restore(bank["inventory"])
 	if bank.has("tools"):
 		tools.restore(bank["tools"])
+	if bank.has("carried"):
+		carried = (bank["carried"] as Dictionary).duplicate(true)
 	for t in TRAVELERS:
 		hearts_changed.emit(t, heart_units[t])
 
@@ -167,6 +228,7 @@ func restart_scene() -> void:
 	controlled = _scene_start_controlled  # a revive may have handed control to the partner
 	inventory.restore(_scene_start_inventory)
 	tools.restore(_scene_start_tools)
+	carried = _scene_start_carried.duplicate(true)
 	for t in TRAVELERS:
 		hearts_changed.emit(t, heart_units[t])
 
