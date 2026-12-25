@@ -7,7 +7,13 @@ extends Node3D
 ## nothing. The pot lies under a rock at one of the data's spots; it is lifted, carried in the
 ## hands and placed on the fire spot (pot.gd).
 ##
-## No fuel, fire, notes, cooking, sky clock, helicopter or NPCs yet. No predators, letters, downed
+## K2b: fuel (8 pickups at seeded spots, scenes/camp/layout.gd), the first note lying near the arrival
+## point, the ring that takes fuel (or a burnable wooden tool, after asking) and lights the fire once the
+## pot is on it and 4 fuel are in (fuel.gd). Lighting locks the controls, the living travelers walk to
+## their seats and sit, then the camera drops to sitting level (a perspective camera low by the fire, mostly
+## sky, the projection change hidden in a short fade). Seated, nobody walks; the backpack, the notebook
+## and the pause menu still work. The sky clock (sky_clock.gd) runs from lighting, dusk to full night.
+## No cooking, eating, helicopter or NPCs yet. No predators, letters, downed
 ## countdown or timers: nobody can die here, and one dead traveler never ends anything.
 ## Everything the scene shows comes from the mountain's camp.walk block; the walking, the HUDs, the
 ## backpack, the ground items, the revive and the pause menu are the other scenes' own code, called.
@@ -21,8 +27,8 @@ extends Node3D
 ##
 ## Launch arguments (after --): --coop, --seed=N (the pot's spot), --debug-kit (as in the animal
 ## scene), --debug-wounded (P1 without the left arm and hand, P2 without a cheek, 2 hearts each),
-## --debug-dead (P2 dead by "neck", co-op). The dev aids only apply to a scene launched directly
-## (no pending bank).
+## --debug-dead (P2 dead by "neck", co-op), --debug-lit (start seated at a lit fire) and --debug-sky=N
+## (the sky clock runs N times faster). The dev aids only apply to a scene launched directly (no pending bank).
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -39,6 +45,11 @@ const BodyState := preload("res://scenes/disaster/body_state.gd")
 const Crossing := preload("res://scenes/animals/crossing.gd")
 const GroupCamera := preload("res://scripts/group_camera.gd")
 const Pot := preload("res://scenes/camp/pot.gd")
+const Layout := preload("res://scenes/camp/layout.gd")
+const Fuel := preload("res://scenes/camp/fuel.gd")
+const SkyClock := preload("res://scenes/camp/sky_clock.gd")
+const SkyView := preload("res://scenes/camp/sky_view.gd")
+const FireView := preload("res://scenes/camp/fire_view.gd")
 const CampData := preload("res://scenes/camp/camp_data.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
@@ -47,6 +58,14 @@ const COOP_ARG := "--coop"
 const KIT_ARG := "--debug-kit"
 const WOUNDED_ARG := "--debug-wounded"
 const DEAD_ARG := "--debug-dead"
+const LIT_ARG := "--debug-lit"
+const SKY_ARG := "--debug-sky"
+## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
+## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
+const WALK := "walk"
+const SEATING := "seating"
+const DROPPING := "dropping"
+const SITTING := "sitting"
 
 ## Set by tests (and nothing else) before a scene is built: >= 0 fixes the seed (a --seed=N argument
 ## does the same when this is -1).
@@ -55,6 +74,9 @@ static var seed_override := -1
 static var debug_kit_override := false
 static var debug_wounded_override := false
 static var debug_dead_override := false
+static var debug_lit_override := false
+## Set by tests: > 0 acts as --debug-sky=N.
+static var debug_sky_override := 0.0
 
 @onready var camera: Camera3D = $Camera3D
 
@@ -75,6 +97,27 @@ var group_camera  ## GroupCamera
 var fire_at := Vector2.ZERO
 var pot  ## Pot
 var pot_node: Node3D
+var layout: Dictionary = {}  ## Layout.build(): trees, rocks, fuel, note
+var fuel  ## Fuel
+var fuel_pickups: Array[Dictionary] = []  ## {id, at, node}: fuel still lying on the ground
+var note_node: Node3D  ## the first note (null once taken)
+var note_at := Vector2.ZERO
+var note_taken := false
+var scenery_trees: Array[Node3D] = []
+var scenery_rocks: Array[Node3D] = []
+var fire_view  ## FireView
+var sky_view  ## SkyView
+var sky_clock  ## SkyClock
+var is_lit := false
+var phase := WALK
+## Where each traveler sits (world, over x, z): the data's offsets from the fire spot. Set for both.
+var seats: Dictionary = {}
+## The travelers who sit (the living ones, at lighting) and who has reached their seat.
+var sitters: Array[String] = []
+var seated: Dictionary = {}  ## id -> true once on their seat
+var fade_layer: CanvasLayer
+var fade_rect: ColorRect
+var glint: Node3D
 var rock_node: MeshInstance3D  ## the rock the pot lies under
 var rock_nodes: Array[MeshInstance3D] = []  ## every rock of a pot spot (the lifted one included)
 var trail_spots: Array[MeshInstance3D] = []  ## blood on the ground
@@ -101,6 +144,10 @@ var debug_kit := false
 signal restarted
 ## The pot went onto the fire spot for good.
 signal pot_placed
+## The fire was lit (controls lock, the travelers walk to their seats).
+signal fire_lit
+## The sky clock reached full night (it stays night; nothing else happens yet).
+signal night_full
 
 var _ui: Dictionary = {}
 var _float_config: Dictionary = {}
@@ -110,6 +157,16 @@ var _trail_last: Dictionary = {}
 var _trail_acc: Dictionary = {}
 var _pad_of := {1: false, 2: false}  ## player number -> true while their last input was a gamepad's
 var _slumped: Dictionary = {}  ## id -> true while a downed (not dead) body lies
+var _line_text := ""
+var _debug_blocked := false  ## a real arrival (a bank was waiting): the dev aids stay off
+var _seat_t := 0.0
+var _settle_left := 0.0
+var _drop_t := 0.0
+var _drop_stage := ""  ## "dive", "fade_out" or "fade_in" while dropping
+var _drop_from := {}
+var _glint_t := 0.0
+var _sun: DirectionalLight3D
+var _sky_material: ProceduralSkyMaterial
 
 
 func _ready() -> void:
@@ -139,12 +196,23 @@ func _ready() -> void:
 	_give_debug_kit()
 	GameState.begin_scene(String(config["begin_id"]))  # a pending bank for this scene is applied here
 	_choose_seed()
+	layout = Layout.build(config, camp_seed)
+	fuel = Fuel.new(config["fuel"])
+	sky_clock = SkyClock.new(config["sky"])
+	sky_clock.speed = 1.0 if _debug_blocked else debug_sky_factor()
+	sky_clock.full.connect(func() -> void: night_full.emit())
+	note_at = layout["note"]
 	pot = Pot.new(config["pot"], config["fire_spot"], camp_seed)
+	for id in GameState.TRAVELERS:
+		seats[id] = fire_at + Vector2(float(config["sit"]["seats"][id][0]), float(config["sit"]["seats"][id][1]))
 	_build_ground()
 	_build_travelers()
 	_build_scenery()
 	_build_fire_spot()
 	_build_pot()
+	_build_fuel()
+	_build_note()
+	_build_fire_view()
 	hearts_hud = HeartsHud.new()
 	add_child(hearts_hud)
 	hearts_hud.setup(_ui["hearts_hud"])
@@ -172,9 +240,12 @@ func _ready() -> void:
 	add_child(revive_view)
 	revive_view.setup(revive_config)
 	_build_texts()
+	_build_fade()
 	GameState.traveler_downed.connect(_on_traveler_downed)
 	_sync_downed()
 	update_camera(0.0, true)
+	if debug_lit_on() and not _debug_blocked:
+		_start_debug_lit()
 	_refresh_texts()
 
 
@@ -253,24 +324,35 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_downed()  # first: control goes to a standing traveler before anybody is driven
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
 	if not restarting and menus_closed:
-		if is_coop():  # two players: each drives their own traveler, if it stands (a dead one's player does nothing)
-			if can_act(p_ids[0]):
-				travelers[p_ids[0]].drive(input, delta)
-			if can_act(p_ids[1]):
-				travelers[p_ids[1]].drive(input2, delta)
+		if phase == WALK:
+			if is_coop():  # two players: each drives their own traveler, if it stands (a dead one's player does nothing)
+				if can_act(p_ids[0]):
+					travelers[p_ids[0]].drive(input, delta)
+				if can_act(p_ids[1]):
+					travelers[p_ids[1]].drive(input2, delta)
+			else:
+				if not GameState.is_downed(GameState.controlled):
+					player.drive(input, delta)
+				if not GameState.is_downed(GameState.partner_of(GameState.controlled)):
+					partner.follow(player.global_position, float(config["partner_stop_distance"]), delta)
 		else:
-			if not GameState.is_downed(GameState.controlled):
-				player.drive(input, delta)
-			if not GameState.is_downed(GameState.partner_of(GameState.controlled)):
-				partner.follow(player.global_position, float(config["partner_stop_distance"]), delta)
+			_tick_lit(delta)
 		_tick_revive(delta)
 		for id in views:
 			views[id].advance(delta)
 		line_left = maxf(line_left - delta, 0.0)
+		fuel.tick(delta, GameState.tools)
+		_tick_glint(delta)
+		if is_lit:
+			fire_view.advance(delta)
+			sky_clock.advance(delta)
+			_apply_sky()
 	_sync_downed()
 	_tick_trail()
-	_keep_in_view()  # (against the view as it was: one who walks on into the edge is held there, the other is not dragged)
-	update_camera(delta)
+	if phase == WALK:
+		_keep_in_view()  # (against the view as it was: one who walks on into the edge is held there, the other is not dragged)
+	if phase == WALK or phase == SEATING:
+		update_camera(delta)
 	_sync_pot()
 	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
@@ -290,10 +372,29 @@ func debug_dead_on() -> bool:
 	return debug_dead_override or OS.get_cmdline_user_args().has(DEAD_ARG) or OS.get_cmdline_args().has(DEAD_ARG)
 
 
+func debug_lit_on() -> bool:
+	return debug_lit_override or OS.get_cmdline_user_args().has(LIT_ARG) or OS.get_cmdline_args().has(LIT_ARG)
+
+
+## The sky clock's speed: N from --debug-sky=N (a number above 0), else 1.
+func debug_sky_factor() -> float:
+	if debug_sky_override > 0.0:
+		return debug_sky_override
+	var args := OS.get_cmdline_user_args() + OS.get_cmdline_args()
+	for arg in args:
+		if arg.begins_with(SKY_ARG + "="):
+			var text := arg.substr(SKY_ARG.length() + 1)
+			if text.is_valid_float() and float(text) > 0.0:
+				return float(text)
+			push_error("%s needs a number above 0 (got '%s'): ignored" % [SKY_ARG, text])
+	return 1.0
+
+
 ## --debug-wounded and --debug-dead: the carried state a real arrival would bring. P1 is the controlled
 ## traveler, P2 their partner. Not when a bank is waiting (a real arrival).
 func _apply_debug_states() -> void:
 	if GameState.has_pending_bank():
+		_debug_blocked = true
 		return
 	var debug: Dictionary = config["debug"]
 	var p1 := GameState.controlled
@@ -352,7 +453,8 @@ func _choose_seed() -> void:
 
 ## The interact key of player `num` (1 or 2; solo: the one player; 0: the first who can act). What it
 ## does, in order: while that traveler holds the pot only the pot (place it at the fire spot, else put
-## it down); else a downed traveler in range (revive), the pot (lift the rock, pick it up), a dropped
+## it down); else a downed traveler in range (revive), the pot (lift the rock, pick it up), the ring
+## (put fuel on, burn a wooden tool, light the fire), the fuel or the note lying near, a dropped
 ## item. The other player is free to do any of it at the same time. True if something was done.
 func pick_nearest(num := 0) -> bool:
 	if not picks_allowed(num):
@@ -363,6 +465,10 @@ func pick_nearest(num := 0) -> bool:
 	if press_revive(num) != "none":
 		return true
 	if _pot_interact(id):
+		return true
+	if _ring_interact(id, num):
+		return true
+	if _take_pickup(id):
 		return true
 	var dropped: int = ground_items.nearest(_flat_of(travelers[id]), float(_ui["picking"]["pick_radius"]))
 	if dropped >= 0:
@@ -382,8 +488,7 @@ func _pot_interact(id: String) -> bool:
 	_sync_pot()
 	if result["action"] == Pot.PLACE:
 		var line: Dictionary = config["pot"]["placed_line"]
-		line_left = float(line["show_s"])
-		_refresh_texts()
+		_show_line(String(line["text"]), float(line["show_s"]))
 		pot_placed.emit()
 	return true
 
@@ -409,18 +514,24 @@ func pot_action(num := 0) -> String:
 ## gamepad's if their last input was one's, else the keyboard's).
 func prompt_text(num := 0) -> String:
 	var action := pot_action(num)
-	if action == "":
+	var text := String(config["prompts"][action]) if action != "" else _site_prompt(num)
+	if text == "":
 		return ""
-	var text := String(config["prompts"][action])
 	if is_coop():
 		text = text.replace("{p1_pick}", "{p%d_pick}" % maxi(num, 1))
 		return InputPrompts.fill(text, InputPrompts.DEVICE_PAD if _pad_of[maxi(num, 1)] else InputPrompts.DEVICE_KEYBOARD)
 	return InputPrompts.fill(text)
 
 
-## The line after placing the pot ("" once its seconds are over).
+## The line on show: after placing the pot, or after a note went to the notebook ("" once its seconds are over).
 func line_text() -> String:
-	return String(config["pot"]["placed_line"]["text"]) if line_left > 0.0 else ""
+	return _line_text if line_left > 0.0 else ""
+
+
+func _show_line(text: String, seconds: float) -> void:
+	_line_text = text
+	line_left = seconds
+	_refresh_texts()
 
 
 ## Puts the pot and its rock where the pot's phase says.
@@ -440,7 +551,8 @@ func _sync_pot() -> void:
 			pot_node.global_position = holder.global_position + forward * float(carry["forward_m"]) + Vector3.UP * float(carry["lift_m"])
 			pot_node.rotation = Vector3(0.0, holder.rotation.y, 0.0)
 		Pot.PLACED:
-			pot_node.global_position = Vector3(fire_at.x, float(config["fire_spot"]["stone_size"][1]) * 0.5, fire_at.y)
+			var lift := float(config["fire"]["pot_lift_m"]) if is_lit else 0.0
+			pot_node.global_position = Vector3(fire_at.x, float(config["fire_spot"]["stone_size"][1]) * 0.5 + lift, fire_at.y)
 			pot_node.rotation = Vector3.ZERO
 	var lifted: bool = pot.phase != Pot.HIDDEN
 	var rock_at := Vector3(pot.rock_spot().x, float(rock_cfg["size_m"][1]) / 2.0, pot.rock_spot().y)
@@ -451,6 +563,403 @@ func _sync_pot() -> void:
 	else:
 		rock_node.position = rock_at
 		rock_node.rotation = Vector3.ZERO
+
+
+# ---- Fuel, the note, the ring and the fire (K2b) ----
+
+## The player number a Fuel call knows (solo's one player is 1).
+func _num(num: int) -> int:
+	return maxi(num, 1)
+
+
+func _near_ring(id: String) -> bool:
+	return _flat_of(travelers[id]).distance_to(fire_at) <= float(config["fuel"]["ring_reach_m"])
+
+
+## What the interact key would do at the ring for player `num` now: "add" (put a fuel item on), "burn_ask"
+## (ask about burning the equipped wooden tool), "burn" (the question is up: burn it), "light", or ""
+## (nothing: not at the ring, lit already, or something is missing: ring_missing() says what).
+func ring_action(num := 0) -> String:
+	if is_lit or not picks_allowed(num):
+		return ""
+	var id := actor_of(num)
+	if _carries(id) or not _near_ring(id):
+		return ""
+	return fuel.action_for(GameState.inventory, GameState.tools, pot.is_placed(), _num(num))
+
+
+## What the fire still needs, as the prompt says it ("" if nothing).
+func ring_missing() -> String:
+	var prompts: Dictionary = config["fuel"]["prompts"]
+	var needs: Dictionary = fuel.missing(pot.is_placed())
+	var list: Array[String] = []
+	if needs["pot"]:
+		list.append(String(prompts["missing_pot"]))
+	if int(needs["fuel"]) > 0:
+		list.append(String(prompts["missing_fuel"]).replace("{n}", str(needs["fuel"])))
+	return "" if list.is_empty() else String(prompts["missing"]).replace("{list}", ", ".join(list))
+
+
+## Lights the fire for player `num` if the ring is ready (the pot on it, all the fuel in) and they stand
+## at it. False (nothing happens) if something is missing.
+func light_fire(num := 0) -> bool:
+	if ring_action(num) != Fuel.LIGHT:
+		return false
+	return _ring_interact(actor_of(num), num)
+
+
+func _ring_interact(id: String, num: int) -> bool:
+	if ring_action(num) == "":
+		return false
+	var result: Dictionary = fuel.press(GameState.inventory, GameState.tools, pot.is_placed(), _num(num))
+	if result.is_empty():
+		return false
+	var lift := Vector3(0.0, float(config["float_lift_m"]), 0.0)
+	match String(result["action"]):
+		Fuel.ADD:
+			var item := String(result["item"])
+			fire_view.add_stick(_fuel_color(item))
+			fire_view.set_counter(fuel.count, fuel.needed)
+			FloatLabel.make(self, "-1 %s" % GroundItems.name_of(item), travelers[id].global_position + lift, _float_config)
+		Fuel.BURN:
+			var tool_id := String(result["tool"])
+			fire_view.add_stick(_fuel_color(String(config["fuel"]["items"][0])))
+			fire_view.set_counter(fuel.count, fuel.needed)
+			FloatLabel.make(self, "-1 %s" % GroundItems.name_of(tool_id), travelers[id].global_position + lift, _float_config)
+			backpack_hud.set_tools(GameState.tools)
+		Fuel.LIGHT:
+			fuel.clear_question()
+			_ignite(false)
+	_refresh_texts()
+	return true
+
+
+func _fuel_color(item_id: String) -> Color:
+	return _color(config["fuel"]["colors"].get(item_id, config["fuel"]["colors"][config["fuel"]["items"][0]]))
+
+
+## What the interact key says near the ring, the fuel or the note ("" if nothing; the pot's own
+## prompts come first, in prompt_text()).
+func _site_prompt(num: int) -> String:
+	if not picks_allowed(num):
+		return ""
+	var id := actor_of(num)
+	var prompts: Dictionary = config["fuel"]["prompts"]
+	if not is_lit and _near_ring(id):
+		match ring_action(num):
+			Fuel.ADD:
+				return String(prompts["add"]).replace("{item}", GroundItems.name_of(Fuel.held_fuel(GameState.inventory)))
+			Fuel.BURN_ASK:
+				return String(prompts["burn_ask"]).replace("{tool}", GroundItems.name_of(String(fuel.burnable_tool(GameState.tools)["id"])))
+			Fuel.BURN:
+				return String(prompts["burn_confirm"]).replace("{tool}", GroundItems.name_of(String(fuel.burnable_tool(GameState.tools)["id"])))
+			Fuel.LIGHT:
+				return String(prompts["light"])
+		return ring_missing()
+	var found := _nearest_pickup(id)
+	if found.is_empty():
+		return ""
+	if found["kind"] == "note":
+		return String(config["note"]["prompt"])
+	return String(prompts["take"]).replace("{item}", GroundItems.name_of(String(fuel_pickups[int(found["index"])]["id"])))
+
+
+## The nearest fuel pickup or the note within reach of traveler `id`: {"kind": "fuel", "index"} or {"kind": "note"}, {} if none.
+func _nearest_pickup(id: String) -> Dictionary:
+	var me := _flat_of(travelers[id])
+	var best := {}
+	var best_distance := INF
+	for i in fuel_pickups.size():
+		var distance := me.distance_to(fuel_pickups[i]["at"])
+		if distance <= float(config["fuel"]["reach_m"]) and distance < best_distance:
+			best = {"kind": "fuel", "index": i}
+			best_distance = distance
+	if note_node != null and me.distance_to(note_at) <= float(config["note"]["reach_m"]) and me.distance_to(note_at) < best_distance:
+		best = {"kind": "note"}
+	return best
+
+
+func _take_pickup(id: String) -> bool:
+	var found := _nearest_pickup(id)
+	if found.is_empty():
+		return false
+	var lift := Vector3(0.0, float(config["float_lift_m"]) - 1.0, 0.0)
+	if found["kind"] == "note":
+		var at := note_node.global_position
+		_take_note()
+		FloatLabel.make(self, String(config["note"]["pickup_text"]), at + lift, _float_config)
+		return true
+	var entry: Dictionary = fuel_pickups[int(found["index"])]
+	fuel_pickups.remove_at(int(found["index"]))
+	GameState.inventory.add(String(entry["id"]))
+	FloatLabel.make(self, "+1 %s" % GroundItems.name_of(String(entry["id"])), (entry["node"] as Node3D).global_position + lift, _float_config)
+	(entry["node"] as Node3D).queue_free()
+	return true
+
+
+## The note goes into the notebook and leaves the ground.
+func _take_note() -> void:
+	note_taken = true
+	GameState.inventory.add(String(config["note"]["item"]))
+	if note_node != null:
+		note_node.queue_free()
+		note_node = null
+
+
+## The pot's glint: a sparkle on the handle for show_s every every_s while the pot lies on the ground.
+func _tick_glint(delta: float) -> void:
+	if glint == null:
+		return
+	_glint_t += delta
+	var cfg: Dictionary = config["pot"]["handle"]["glint"]
+	var into := fmod(_glint_t, float(cfg["every_s"]))
+	var strength := sin(PI * into / float(cfg["show_s"])) if into < float(cfg["show_s"]) else 0.0
+	glint.scale = Vector3.ONE * maxf(strength, 0.001)
+	glint.visible = strength > 0.02 and [Pot.HIDDEN, Pot.LIFTED, Pot.DOWN].has(pot.phase)
+
+
+## True while the controls are locked: from lighting until the camera is down.
+func controls_locked() -> bool:
+	return phase == SEATING or phase == DROPPING
+
+
+## The clock of the sky, 0 (dusk) to 1 (full night); 0 until the fire is lit.
+func sky_value() -> float:
+	return sky_clock.value()
+
+
+func _ignite(instant: bool) -> void:
+	if is_lit:
+		return
+	is_lit = true
+	_build_sky_view()
+	fire_view.ignite()
+	_sync_pot()
+	sky_clock.start()
+	_apply_sky()
+	if not note_taken:
+		_take_note()
+		var line: Dictionary = config["note"]["auto_line"]
+		_show_line(String(line["text"]), float(line["show_s"]))
+	sitters.clear()
+	seated.clear()
+	for id in GameState.TRAVELERS:
+		if can_act(id):
+			sitters.append(id)
+	_build_seat_logs()
+	phase = SEATING
+	_seat_t = 0.0
+	_settle_left = float(config["sit"]["settle_s"])
+	fire_lit.emit()
+	if instant:
+		for id in sitters:
+			_snap_to_seat(id)
+			views[id].advance(float(config["sit"]["sit_s"]) + 0.1)
+		_enter_sit_camera()
+		fade_rect.color.a = 0.0
+		phase = SITTING
+	_refresh_texts()
+
+
+func _tick_lit(delta: float) -> void:
+	match phase:
+		SEATING:
+			_tick_seating(delta)
+		DROPPING:
+			_tick_dropping(delta)
+		SITTING:
+			for id in GameState.TRAVELERS:  # (one revived since: they sit too)
+				if can_act(id) and not seated.has(id):
+					sitters.append(id)
+					_snap_to_seat(id)
+
+
+## The living walk to their seats (set on them after walk_timeout_s), sit, and settle_s later the camera drops.
+func _tick_seating(delta: float) -> void:
+	_seat_t += delta
+	var cfg: Dictionary = config["sit"]
+	var all_there := true
+	for id in sitters:
+		if seated.has(id):
+			continue
+		var spot: Vector2 = seats[id]
+		if _flat_of(travelers[id]).distance_to(spot) <= float(cfg["arrive_m"]) or _seat_t >= float(cfg["walk_timeout_s"]):
+			_snap_to_seat(id)
+		else:
+			travelers[id].follow(Vector3(spot.x, 0.0, spot.y), 0.0, delta)
+			all_there = false
+	if not all_there:
+		return
+	for id in sitters:
+		if not views[id].is_seated():
+			return
+	_settle_left -= delta
+	if _settle_left <= 0.0:
+		phase = DROPPING
+		_drop_stage = "dive"
+		_drop_t = 0.0
+		_drop_from = {"pitch": float(config["camera"]["pitch_deg"]), "size": camera.size, "aim": group_camera.aim}
+
+
+## `id` sits on their seat, facing the fire, as a body that sank onto a log.
+func _snap_to_seat(id: String) -> void:
+	var spot: Vector2 = seats[id]
+	var traveler: Node3D = travelers[id]
+	traveler.global_position = Vector3(spot.x, 0.0, spot.y)
+	var toward := fire_at - spot
+	traveler.rotation.y = atan2(-toward.x, -toward.y)
+	traveler.collision_layer = 0
+	views[id].sit(float(config["sit"]["body_drop_m"]), float(config["sit"]["sit_s"]))
+	seated[id] = true
+
+
+func _tick_dropping(delta: float) -> void:
+	var cfg: Dictionary = config["sit"]["drop"]
+	_drop_t += delta
+	match _drop_stage:
+		"dive":  # the top-down camera tips and tightens round the fire
+			var u := clampf(_drop_t / float(cfg["seconds"]), 0.0, 1.0)
+			var e := smoothstep(0.0, 1.0, u)
+			var pitch := lerpf(float(_drop_from["pitch"]), float(cfg["end_pitch_deg"]), e)
+			var aim: Vector2 = (_drop_from["aim"] as Vector2).lerp(fire_at, e)
+			camera.size = lerpf(float(_drop_from["size"]), float(cfg["end_size"]), e)
+			camera.rotation_degrees = Vector3(-pitch, 0.0, 0.0)
+			var distance := float(config["camera"]["distance"])
+			camera.global_position = Vector3(aim.x, distance * sin(deg_to_rad(pitch)), aim.y + distance * cos(deg_to_rad(pitch)))
+			if u >= 1.0:
+				_drop_stage = "fade_out"
+				_drop_t = 0.0
+		"fade_out":  # to black; the projection changes where nobody sees it
+			fade_rect.color.a = clampf(_drop_t / float(cfg["fade_out_s"]), 0.0, 1.0)
+			if _drop_t >= float(cfg["fade_out_s"]):
+				_enter_sit_camera()
+				_drop_stage = "fade_in"
+				_drop_t = 0.0
+		"fade_in":
+			fade_rect.color.a = 1.0 - clampf(_drop_t / float(cfg["fade_in_s"]), 0.0, 1.0)
+			if _drop_t >= float(cfg["fade_in_s"]):
+				fade_rect.color.a = 0.0
+				_drop_stage = ""
+				phase = SITTING
+
+
+## The sitting camera: perspective, low by the fire, looking along the ground toward the mountain; the
+## sky shows behind it, and the trees whose tops would cut into the upper part of the picture go.
+func _enter_sit_camera() -> void:
+	var cfg: Dictionary = config["sit"]["camera"]
+	var base := Vector3(fire_at.x, 0.0, fire_at.y)
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.fov = float(cfg["fov"])
+	camera.far = float(cfg["far"])
+	camera.look_at_from_position(base + _vec3(cfg["position"]), base + _vec3(cfg["look_at"]), Vector3.UP)
+	var env: Environment = $WorldEnvironment.environment
+	var sky := Sky.new()
+	_sky_material = ProceduralSkyMaterial.new()
+	sky.sky_material = _sky_material
+	env.sky = sky
+	env.background_mode = Environment.BG_SKY
+	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	sky_view.set_shown(true)
+	_hide_high_trees()
+	_apply_sky()
+
+
+## Hides every tree whose top would show above the sky line (sit.sky_share_min of the picture, from the top).
+func _hide_high_trees() -> void:
+	var size := get_viewport().get_visible_rect().size
+	var limit := size.y * float(config["sit"]["sky_share_min"])
+	for tree in scenery_trees:
+		var top := _tree_top(tree)
+		if not camera.is_position_behind(top) and camera.unproject_position(top).y < limit:
+			tree.visible = false
+
+
+func _tree_top(tree: Node3D) -> Vector3:
+	return tree.global_position + Vector3(0.0, float(config["trees"]["trunk_height_m"]) + float(config["trees"]["crown_height_m"]) - 0.3, 0.0)
+
+
+## The share of the picture's height, from its top, that shows only sky: above the ground's far edge and
+## above every tree still shown. 1 = all sky. Meaningful once the sitting camera is up.
+func sky_share() -> float:
+	var size := get_viewport().get_visible_rect().size
+	var top := size.y
+	var far_edge := Vector3(fire_at.x, 0.0, ground_rect.position.y)
+	if not camera.is_position_behind(far_edge):
+		top = minf(top, camera.unproject_position(far_edge).y)
+	for tree in scenery_trees:
+		if tree.visible and not camera.is_position_behind(_tree_top(tree)):
+			top = minf(top, camera.unproject_position(_tree_top(tree)).y)
+	return top / size.y
+
+
+## What the sky clock says, on the light, the sky and the sky art.
+func _apply_sky() -> void:
+	if not is_lit:
+		return
+	var state: Dictionary = sky_clock.state()
+	var env: Environment = $WorldEnvironment.environment
+	env.background_color = state["top"]
+	env.ambient_light_color = state["ambient"]
+	env.ambient_light_energy = float(state["ambient_energy"])
+	_sun.light_energy = float(state["sun_energy"])
+	if _sky_material != null:
+		_sky_material.sky_top_color = state["top"]
+		_sky_material.sky_horizon_color = state["horizon"]
+		_sky_material.ground_horizon_color = state["horizon"]
+		_sky_material.ground_bottom_color = state["ground"]
+	sky_view.apply(state)
+
+
+func _build_sky_view() -> void:
+	sky_view = SkyView.new()
+	add_child(sky_view)
+	sky_view.setup(config["sky"], Vector3(fire_at.x, 0.0, fire_at.y))
+
+
+func _build_seat_logs() -> void:
+	var cfg: Dictionary = config["sit"]["log"]
+	var size: Array = cfg["size_m"]
+	var box := BoxMesh.new()
+	box.size = Vector3(float(size[0]), float(size[1]), float(size[2]))
+	for id in GameState.TRAVELERS:
+		var seat := Traveler.gray_mesh(box, _color(cfg["color"]))
+		seat.name = "Seat_" + id
+		add_child(seat)
+		var spot: Vector2 = seats[id]
+		seat.global_position = Vector3(spot.x, float(size[1]) / 2.0, spot.y)
+
+
+## --debug-lit: the pot on the fire, the fuel in, the fire lit, everyone seated and the camera down.
+func _start_debug_lit() -> void:
+	pot.phase = Pot.PLACED
+	pot.at = pot.fire
+	pot.carrier = ""
+	fuel.count = fuel.needed
+	for i in fuel.needed:
+		fire_view.add_stick(_fuel_color(String(config["fuel"]["items"][0])))
+	fire_view.set_counter(fuel.count, fuel.needed)
+	_ignite(true)
+
+
+func _build_fade() -> void:
+	fade_layer = CanvasLayer.new()
+	fade_layer.name = "Fade"
+	fade_layer.layer = 50
+	add_child(fade_layer)
+	fade_rect = ColorRect.new()
+	fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade_layer.add_child(fade_rect)
+
+
+func fade_alpha() -> float:
+	return fade_rect.color.a
+
+
+static func _vec3(v: Array) -> Vector3:
+	return Vector3(float(v[0]), float(v[1]), float(v[2]))
 
 
 # ---- Downed, dead, revive ----
@@ -524,7 +1033,7 @@ func _flat_of(node: Node3D) -> Vector2:
 
 ## True if player `num` may act now: their traveler stands, and no menu, panel or restart is up.
 func picks_allowed(num := 0) -> bool:
-	return not restarting and not pause_menu.is_open and not backpack.is_open and can_act(actor_of(num))
+	return phase == WALK and not restarting and not pause_menu.is_open and not backpack.is_open and can_act(actor_of(num))
 
 
 ## The traveler whose revive ring is drawn: the one who stands (the first, if both do).
@@ -605,7 +1114,7 @@ func _key_player(p1_action: String, p2_action: String) -> int:
 
 
 func _panel_allowed(num := 0) -> bool:
-	return can_act(actor_of(num)) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting
+	return (phase == WALK or phase == SITTING) and can_act(actor_of(num)) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting
 
 
 func _pause_for_panel() -> void:
@@ -695,6 +1204,7 @@ func _build_light() -> void:
 	env.ambient_light_color = _color(light["ambient_color"])
 	env.ambient_light_energy = float(light["ambient_energy"])
 	var sun: DirectionalLight3D = $Sun
+	_sun = sun
 	sun.light_color = _color(light["sun_color"])
 	sun.light_energy = float(light["sun_energy"])
 	var angles: Array = light["sun_rotation_deg"]
@@ -870,20 +1380,12 @@ func _add_trail_spot(at: Vector2, cfg: Dictionary) -> void:
 		old.queue_free()
 
 
-## The trees and rocks: seeded, visual only, kept clear of the fire spot, the starts, the pot spots
-## and the corpses, and apart from each other.
+## The trees and rocks of the layout (layout.gd: seeded, visual only, kept clear of the fire spot, the starts,
+## the pot spots, the note and the corpses, apart from each other, and never hiding what must be found).
 func _build_scenery() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = camp_seed * 1000003 + 7
 	var holder := Node3D.new()
 	holder.name = "Scenery"
 	add_child(holder)
-	var keep_clear: Array[Dictionary] = [{"at": fire_at, "radius": float(config["fire_spot"]["place_radius_m"])}]  # (each scenery type adds its own clear_m)
-	for id in GameState.TRAVELERS:
-		keep_clear.append({"at": _flat_of(travelers[id]), "radius": 0.0})
-	for spot in config["pot"]["spots"]:
-		keep_clear.append({"at": Vector2(float(spot[0]), float(spot[1])), "radius": 0.0})
-	var placed: Array[Vector2] = []
 	var trees: Dictionary = config["trees"]
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = float(trees["trunk_radius_m"]) * 0.8
@@ -895,15 +1397,10 @@ func _build_scenery() -> void:
 	crown.height = float(trees["crown_height_m"])
 	var trunk_material := _flat_material(_color(trees["trunk_color"]))
 	var crown_material := _flat_material(_color(trees["crown_color"]))
-	var attempts := 0
 	var made := 0
-	while made < int(trees["count"]) and attempts < 600:
-		attempts += 1
-		var at := _scenery_spot(rng, keep_clear, placed, float(trees["min_spacing_m"]), float(trees["clear_m"]))
-		if at.x < -1000.0:
-			continue
-		placed.append(at)
+	for entry in layout["trees"]:
 		made += 1
+		var at: Vector2 = entry["at"]
 		var tree := Node3D.new()
 		tree.name = "Tree%d" % made
 		var stem := MeshInstance3D.new()
@@ -918,39 +1415,23 @@ func _build_scenery() -> void:
 		tree.add_child(top)
 		holder.add_child(tree)
 		tree.position = Vector3(at.x, 0.0, at.y)
-	var rocks: Dictionary = config["rocks"]
-	var size_range: Array = rocks["size_m"]
-	var rock_material := _flat_material(_color(rocks["color"]))
-	attempts = 0
+		scenery_trees.append(tree)
+	var rock_material := _flat_material(_color(config["rocks"]["color"]))
 	made = 0
-	while made < int(rocks["count"]) and attempts < 600:
-		attempts += 1
-		var at := _scenery_spot(rng, keep_clear, placed, 1.2, float(rocks["clear_m"]))
-		if at.x < -1000.0:
-			continue
-		placed.append(at)
+	for entry in layout["rocks"]:
 		made += 1
-		var size := rng.randf_range(float(size_range[0]), float(size_range[1]))
+		var at: Vector2 = entry["at"]
+		var size := float(entry["size"])
 		var box := BoxMesh.new()
-		box.size = Vector3(size, size * 0.55, size * rng.randf_range(0.7, 1.0))
+		box.size = Vector3(size, size * 0.55, size * float(entry["depth"]))
 		var rock := MeshInstance3D.new()
 		rock.name = "Rock%d" % made
 		rock.mesh = box
 		rock.material_override = rock_material
 		holder.add_child(rock)
 		rock.position = Vector3(at.x, box.size.y / 2.0, at.y)
-		rock.rotation.y = rng.randf() * TAU
-
-
-func _scenery_spot(rng: RandomNumberGenerator, keep_clear: Array[Dictionary], placed: Array[Vector2], spacing: float, clear: float) -> Vector2:
-	var at := Vector2(rng.randf_range(0.5, stage_width - 0.5), rng.randf_range(-stage_depth / 2.0 + 0.5, stage_depth / 2.0 - 0.5))
-	for area in keep_clear:
-		if at.distance_to(area["at"]) < float(area["radius"]) + clear:
-			return Vector2(-9999.0, -9999.0)
-	for other in placed:
-		if at.distance_to(other) < spacing:
-			return Vector2(-9999.0, -9999.0)
-	return at
+		rock.rotation.y = float(entry["yaw"])
+		scenery_rocks.append(rock)
 
 
 ## The unlit ring of stones with a patch of old ash in it.
@@ -1033,11 +1514,129 @@ func _build_pot() -> void:
 	var handle := BoxMesh.new()
 	handle.size = Vector3(float(handle_size[0]), float(handle_size[1]), float(handle_size[2]))
 	var handle_node := Traveler.gray_mesh(handle, _color(handle_cfg["color"]))
+	var handle_material: StandardMaterial3D = handle_node.material_override
+	handle_material.emission_enabled = true
+	handle_material.emission = _color(handle_cfg["color"])
+	handle_material.emission_energy_multiplier = float(handle_cfg["emission_energy"])
 	handle_node.name = "Handle"
 	var handle_at: Array = handle_cfg["at"]
 	handle_node.position = Vector3(float(handle_at[0]), float(handle_at[1]), float(handle_at[2]))
 	pot_node.add_child(handle_node)
+	_build_glint(handle_cfg)
 	_sync_pot()
+
+
+## The sparkle over the pot's handle: two crossed bars and a bead (it grows and shrinks, _tick_glint).
+func _build_glint(handle_cfg: Dictionary) -> void:
+	var cfg: Dictionary = handle_cfg["glint"]
+	glint = Node3D.new()
+	glint.name = "Glint"
+	var material := StandardMaterial3D.new()
+	material.albedo_color = _color(cfg["color"])
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var bar := float(cfg["bar_m"])
+	var thick := float(cfg["bar_thick_m"])
+	for size in [Vector3(bar, thick, thick), Vector3(thick, bar, thick)]:
+		var mesh := BoxMesh.new()
+		mesh.size = size
+		var node := MeshInstance3D.new()
+		node.mesh = mesh
+		node.material_override = material
+		glint.add_child(node)
+	var bead := SphereMesh.new()
+	bead.radius = float(cfg["bead_radius_m"])
+	bead.height = bead.radius * 2.0
+	var bead_node := MeshInstance3D.new()
+	bead_node.mesh = bead
+	bead_node.material_override = material
+	glint.add_child(bead_node)
+	var at: Array = handle_cfg["at"]
+	glint.position = Vector3(float(at[0]) + float((handle_cfg["size_m"] as Array)[0]) * 0.3, float(cfg["height_m"]), float(at[2]))
+	glint.visible = false
+	pot_node.add_child(glint)
+
+
+## The fuel pickups of the layout: a little bundle of sticks of the item's colour with its name over it.
+func _build_fuel() -> void:
+	var cfg: Dictionary = config["fuel"]
+	var look: Dictionary = cfg["label"]
+	var holder := Node3D.new()
+	holder.name = "Fuel"
+	add_child(holder)
+	for entry in layout["fuel"]:
+		var id := String(entry["id"])
+		var at: Vector2 = entry["at"]
+		var node := Node3D.new()
+		node.name = "Fuel_" + id
+		var material := _flat_material(_fuel_color(id))
+		for i in 3:
+			var stick := CylinderMesh.new()
+			stick.top_radius = 0.035
+			stick.bottom_radius = 0.035
+			stick.height = 0.7
+			var mesh := MeshInstance3D.new()
+			mesh.mesh = stick
+			mesh.material_override = material
+			mesh.rotation = Vector3(0.0, deg_to_rad(40.0 * i), PI / 2.0)
+			mesh.position.y = 0.04 + 0.05 * (i % 2)
+			node.add_child(mesh)
+		var label := Label3D.new()
+		label.name = "Name"
+		label.text = GroundItems.name_of(id)
+		label.font = FONT
+		label.font_size = int(look["font_size"])
+		label.pixel_size = float(look["pixel_size"])
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.shaded = false
+		label.no_depth_test = true
+		label.outline_size = 10
+		label.outline_modulate = Color(0.08, 0.06, 0.1)
+		label.modulate = _color(look["color"])
+		label.position.y = float(look["height_m"])
+		node.add_child(label)
+		holder.add_child(node)
+		node.position = Vector3(at.x, 0.0, at.y)
+		fuel_pickups.append({"id": id, "at": at, "node": node})
+
+
+## The first note, flat on the ground in plain sight (not there if the notebook has it already).
+func _build_note() -> void:
+	var cfg: Dictionary = config["note"]
+	note_taken = GameState.inventory.count(String(cfg["item"])) > 0
+	if note_taken:
+		return
+	var size: Array = cfg["size_m"]
+	var paper := BoxMesh.new()
+	paper.size = Vector3(float(size[0]), float(size[1]), float(size[2]))
+	note_node = Node3D.new()
+	note_node.name = "Note"
+	var sheet := Traveler.gray_mesh(paper, _color(cfg["color"]))
+	sheet.position.y = float(size[1]) / 2.0 + 0.01
+	note_node.add_child(sheet)
+	var label := Label3D.new()
+	label.name = "Name"
+	label.text = String(cfg["label"])
+	label.font = FONT
+	label.font_size = int(config["fuel"]["label"]["font_size"])
+	label.pixel_size = float(config["fuel"]["label"]["pixel_size"])
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.shaded = false
+	label.no_depth_test = true
+	label.outline_size = 10
+	label.outline_modulate = Color(0.08, 0.06, 0.1)
+	label.modulate = _color(config["fuel"]["label"]["color"])
+	label.position.y = float(cfg["label_height_m"])
+	note_node.add_child(label)
+	add_child(note_node)
+	note_node.position = Vector3(note_at.x, 0.0, note_at.y)
+	note_node.rotation.y = deg_to_rad(float(cfg["yaw_deg"]))
+
+
+func _build_fire_view() -> void:
+	fire_view = FireView.new()
+	fire_view.setup(config["fire"], config["fuel"])
+	add_child(fire_view)
+	fire_view.position = Vector3(fire_at.x, 0.0, fire_at.y)
 
 
 func _build_texts() -> void:

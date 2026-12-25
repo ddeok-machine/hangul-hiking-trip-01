@@ -225,6 +225,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k1",
 	"test_camp_k2a",
 	"test_camp_k2a2",
+	"test_camp_k2b",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -299,6 +300,7 @@ const HEADINGS := {
 	"test_camp_k1": "Camp cooking: data, the gauge, dish runs, eating, regrowth and revives (Prompt K1)",
 	"test_camp_k2a": "Camp: the walking phase, wounds, the dead, the pot (Prompt K2a)",
 	"test_camp_k2a2": "Camp: two real players, one camera, the corpse lying down (Prompt K2a-ii)",
+	"test_camp_k2b": "Camp: fuel, the first note, lighting the fire, the camera drop and the sky (Prompt K2b)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -316,7 +318,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 7877
+const MIN_CHECKS := 8082
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -5483,14 +5485,14 @@ const KO_FONT_FILE := "NotoSansKR-VariableFont_wght.ttf"
 
 func test_items_data() -> void:
 	var file: Array = Content.load_json(Content.ITEMS_PATH).get("items", [])
-	check(file.size() == 47 and Content.items.size() == 54, "items.json lists forty-seven items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i, the 도토리 and 고구마 of Prompt 9g-iii, the hotel key of D5, and the sixteen dishes and the charcoal of K1 among them) and all of them loaded, plus the seven notes registered from data/notes")
-	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "hotel_key", "dish_gosariguk", "dish_gosariguk_plain", "dish_dotorimuk", "dish_dotorimuk_plain", "dish_bingtteok", "dish_bingtteok_plain", "dish_beombeok", "dish_beombeok_plain", "dish_gungoguma", "dish_gungoguma_plain", "dish_meoru_makgeolli", "dish_meoru_makgeolli_plain", "dish_sirocha", "dish_sirocha_plain", "dish_ssanghwa_namul", "dish_ssanghwa_namul_plain", "charcoal", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
+	check(file.size() == 50 and Content.items.size() == 58, "items.json lists fifty items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i, the 도토리 and 고구마 of Prompt 9g-iii, the hotel key of D5, the sixteen dishes and the charcoal of K1, and the three fuel items of K2b among them) and all of them loaded, plus the eight notes registered from data/notes")
+	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "hotel_key", "dish_gosariguk", "dish_gosariguk_plain", "dish_dotorimuk", "dish_dotorimuk_plain", "dish_bingtteok", "dish_bingtteok_plain", "dish_beombeok", "dish_beombeok_plain", "dish_gungoguma", "dish_gungoguma_plain", "dish_meoru_makgeolli", "dish_meoru_makgeolli_plain", "dish_sirocha", "dish_sirocha_plain", "dish_ssanghwa_namul", "dish_ssanghwa_namul_plain", "charcoal", "fuel_branch", "fuel_bamboo", "fuel_cardboard", "camp_note_ihyeong", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
 	for id in Content.items:
 		var item: Dictionary = Content.item(id)
 		check(item["id"] == id and Content.ITEM_KINDS.has(item["kind"]), "%s has its id and a valid kind" % id)
 		check(item["name_en"] is String and item["name_en"] != "" and item["description_en"] is String and (item["description_en"] != "" or item["kind"] == "note"), "%s has an English name and description (a note has no description: it never has a row)" % id)
 		check(item["name_ko"] is String, "%s has a name_ko (possibly empty)" % id)
-	check(Content.ITEM_KINDS == ["elixir", "charm", "hint", "note", "currency", "plant", "notebook", "tool", "trophy", "souvenir", "junk", "dish"], "the kinds are elixir, charm, hint, note, currency, plant, notebook, tool, trophy, souvenir, junk and dish")
+	check(Content.ITEM_KINDS == ["elixir", "charm", "hint", "note", "currency", "plant", "notebook", "tool", "trophy", "souvenir", "junk", "dish", "fuel"], "the kinds are elixir, charm, hint, note, currency, plant, notebook, tool, trophy, souvenir, junk, dish and fuel")
 	var a: Dictionary = Content.item("ssanghwatang")
 	check(a["kind"] == "elixir" and a["name_ko"] == "쌍화탕" and a["name_en"] == "Ssanghwatang" and a["description_en"] == "Herbal tonic. Restores half a heart." and a["heal_units"] == 1, "ssanghwatang is as briefed")
 	var b: Dictionary = Content.item("gongjindan")
@@ -9290,7 +9292,7 @@ func test_debug_notes() -> void:
 	Foraging.debug_notes_override = true
 	map = await _kit_map(false)
 	var viewport := map.get_viewport()
-	check(GameState.inventory.snapshot() == {"sucheop": 1, "dogam_noru": 1, "dogam_bibaribaem": 1, "dogam_geomdokseuri": 1, "dogam_goraeni": 1, "dogam_saseum": 1, "hallasan_exit_sumin": 1, "hallasan_exit_2": 1}, "with --debug-notes every note (the five 도감 pages and both exit notes) is in the backpack at scene start")
+	check(GameState.inventory.snapshot() == {"sucheop": 1, "camp_note_ihyeong": 1, "dogam_noru": 1, "dogam_bibaribaem": 1, "dogam_geomdokseuri": 1, "dogam_goraeni": 1, "dogam_saseum": 1, "hallasan_exit_sumin": 1, "hallasan_exit_2": 1}, "with --debug-notes every note (the camp's note, the five 도감 pages and both exit notes) is in the backpack at scene start")
 	_tap(viewport, KEY_Q)
 	await _settle_layout()
 	check(map.backpack_hud.notebook_text() == String(Content.notes["hallasan_exit_2"]["text"]), "Q shows the newest note (Exit Note 2), word for word")
@@ -25445,3 +25447,650 @@ func test_music_wiring() -> void:
 	Music.stop()
 	Music.auto_advance = true
 	_section_done("test_music_wiring")
+
+
+# ---- K2b: camp fuel, the first note, lighting the fire, the camera drop and the sky ----
+
+const CampLayoutScript := preload("res://scenes/camp/layout.gd")
+const CampFuelScript := preload("res://scenes/camp/fuel.gd")
+const CampSkyClockScript := preload("res://scenes/camp/sky_clock.gd")
+const KB_DOC := "res://docs/production/hallasan-camp-notes-v0.1.md"
+const KB_NOTE := "camp_note_ihyeong"
+const KbGroundItems := preload("res://scenes/foraging/ground_items.gd")
+
+
+## A camp scene as _k2a_map builds it, plus the launch arguments --debug-lit and --debug-sky=N.
+func _kb_map(seed_value := 7, wounded := false, dead := false, kit := false, lit := false, sky := 0.0) -> Node3D:
+	CampScript.debug_lit_override = lit
+	CampScript.debug_sky_override = sky
+	var map: Node3D = await _k2a_map(seed_value, wounded, dead, kit)
+	CampScript.debug_lit_override = false
+	CampScript.debug_sky_override = 0.0
+	return map
+
+
+## The code block of the notes doc's section 1 (the 이형보형 note), line breaks as LF.
+func _kb_doc_text() -> String:
+	var doc := FileAccess.get_file_as_string(KB_DOC).replace("\r\n", "\n")
+	var heading := doc.find("## 1. The 이형보형 note")
+	var start := doc.find("```\n", heading)
+	var end := doc.find("\n```", start + 4)
+	if heading < 0 or start < 0 or end < 0:
+		return ""
+	return doc.substr(start + 4, end - (start + 4))
+
+
+## A walkable spot with no fuel, note, pot spot or fire within 3 m, so a press there picks nothing up.
+func _kb_quiet_spot(map: Node3D) -> Vector2:
+	var best := Vector2.ZERO
+	var best_gap := -1.0
+	for ix in 17:
+		for iz in 11:
+			var at := Vector2(2.0 + 2.0 * ix, -10.0 + 2.0 * iz)
+			var gap: float = at.distance_to(map.fire_at)
+			gap = minf(gap, at.distance_to(map.note_at))
+			for entry in map.fuel_pickups:
+				gap = minf(gap, at.distance_to(entry["at"]))
+			for spot in map.pot.spots:
+				gap = minf(gap, at.distance_to(spot))
+			if gap > best_gap:
+				best_gap = gap
+				best = at
+	return best
+
+
+## The pot sits on the fire spot for good (as if placed), and `fuel_in_bag` branches are in the backpack.
+func _kb_prime(map: Node3D, fuel_in_bag := 0) -> void:
+	map.pot.phase = "placed"
+	map.pot.at = map.pot.fire
+	map.pot.carrier = ""
+	map._sync_pot()
+	if fuel_in_bag > 0:
+		GameState.inventory.add("fuel_branch", fuel_in_bag)
+
+
+## Traveler `id` stands at the ring (the next physics frame has passed).
+func _kb_to_ring(map: Node3D, id: String) -> void:
+	await _k2b_at(map, id, map.fire_at + Vector2(1.2, 0.0))
+	map.step(Vector2.ZERO, 0.02)
+
+
+## Steps the scene until `phase` is reached (at most `limit` seconds); the seconds it took, or -1.
+func _kb_until(map: Node3D, phase: String, limit := 60.0) -> float:
+	var t := 0.0
+	while map.phase != phase and t < limit:
+		map.step(Vector2.ZERO, 0.05)
+		t += 0.05
+	return t if map.phase == phase else -1.0
+
+
+## Light the fire from the ring with the pot on it and 4 fuel in the bag, by interact alone.
+func _kb_light(map: Node3D, num := 0) -> void:
+	_kb_prime(map, 4)
+	for i in 5:
+		map.pick_nearest(num)
+
+
+func test_camp_k2b() -> void:
+	var cfg := _k2a_cfg()
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var fuel_cfg: Dictionary = cfg["fuel"]
+	var fire := Vector2(float(cfg["fire_spot"]["at"][0]), float(cfg["fire_spot"]["at"][1]))
+	var pitch := float(cfg["camera"]["pitch_deg"])
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	# ---- The data and the scripts.
+	for id in ["fuel_branch", "fuel_bamboo", "fuel_cardboard"]:
+		check(Content.has_item(id) and Content.item(id)["kind"] == "fuel" and Content.item(id)["name_ko"] != "" and Content.item(id)["name_en"] != "", "%s is an item of kind fuel with names" % id)
+		check(not K1Data.is_ingredient(camp, id) and not (camp["ingredients"] as Array).has(id), "%s is never a cooking ingredient" % id)
+	check(Content.item("fuel_branch")["name_ko"] == "나뭇가지" and Content.item("fuel_branch")["name_en"] == "Dry branch" and Content.item("fuel_bamboo")["name_ko"] == "마른 조릿대" and Content.item("fuel_bamboo")["name_en"] == "Dead bamboo grass" and Content.item("fuel_cardboard")["name_ko"] == "종이 상자" and Content.item("fuel_cardboard")["name_en"] == "Cardboard box", "the three fuels: 나뭇가지 Dry branch, 마른 조릿대 Dead bamboo grass, 종이 상자 Cardboard box")
+	check(BackpackScript.is_droppable("fuel_branch") and BackpackScript.is_droppable("fuel_bamboo") and BackpackScript.is_droppable("fuel_cardboard"), "fuel can be dropped from the backpack")
+	check((fuel_cfg["items"] as Array) == ["fuel_branch", "fuel_bamboo", "fuel_cardboard"] and int(fuel_cfg["count"]) == 8 and int(fuel_cfg["needed"]) == 4 and float(fuel_cfg["ask_s"]) == 4.0, "8 fuel pickups of the three kinds, 4 needed, the burn question lasts 4 s (all in data)")
+	check((fuel_cfg["burnable_tools"] as Array) == ["hyojason", "eomuk_kkochi"] and Content.item("hyojason")["kind"] == "tool" and Content.item("eomuk_kkochi")["kind"] == "tool", "the wooden tools are the 효자손 and the 어묵꼬치, in data")
+	var doc_text := _kb_doc_text()
+	check(doc_text.begins_with("以形補形") and doc_text.ends_with("I don't care."), "(sanity) the notes doc's section 1 block was found (%d chars)" % doc_text.length())
+	check(Content.notes.has(KB_NOTE) and Content.notes[KB_NOTE]["text"] == doc_text and Content.notes[KB_NOTE]["writer"] == "dong_cheolsu" and Content.item(KB_NOTE)["kind"] == "note", "camp_note_ihyeong's text is the doc's, word for word, by 동철수, registered as a note item")
+	check(String(cfg["note"]["item"]) == KB_NOTE and float(cfg["sky"]["duration_s"]) == 600.0 and (cfg["sky"]["keyframes"] as Array).size() >= 3, "the note and the 600 s sky with keyframes are in data")
+	var keys: Array = cfg["sky"]["keyframes"]
+	var keys_ok: bool = float(keys[0]["t"]) == 0.0 and float(keys[keys.size() - 1]["t"]) == 1.0 and float(keys[0]["stars"]) == 0.0 and float(keys[keys.size() - 1]["stars"]) == 1.0
+	for i in keys.size() - 1:
+		keys_ok = keys_ok and float(keys[i]["t"]) < float(keys[i + 1]["t"]) and float(keys[i + 1]["stars"]) >= float(keys[i]["stars"])
+	check(keys_ok, "the keyframes run from t 0 (no stars) to t 1 (all stars), in order, the stars only coming in")
+	for path in ["res://scenes/camp/camp.gd", "res://scenes/camp/fuel.gd", "res://scenes/camp/layout.gd", "res://scenes/camp/sky_clock.gd", "res://scenes/camp/sky_view.gd", "res://scenes/camp/fire_view.gd"]:
+		var source := FileAccess.get_file_as_string(path).to_lower()
+		check(not source.contains("hallasan") and not source.contains("한라") and not source.contains("동철수"), "%s names no mountain or character" % path)
+	var bare = CampScript.new()
+	check(not bare.debug_lit_on() and bare.debug_sky_factor() == 1.0, "--debug-lit and --debug-sky are off by default")
+	bare.free()
+	check(float(cfg["sit"]["sky_share_min"]) >= 0.5 and (cfg["sit"]["seats"] as Dictionary).size() == 2 and float(cfg["sit"]["drop"]["fade_out_s"]) > 0.0, "the sitting camera's sky share (at least the upper half), the seats and the fade are in data")
+	# ---- The pot is easy to find: its handle, its glint, and every spot clear (300 seeds).
+	var handle: Dictionary = cfg["pot"]["handle"]
+	var handle_colour := Color(float(handle["color"][0]), float(handle["color"][1]), float(handle["color"][2]))
+	check(float(handle["size_m"][0]) >= 0.5 and float(handle["size_m"][2]) >= 0.12 and handle_colour.get_luminance() > 0.6 and float(handle["emission_energy"]) > 0.0, "the handle is long, wide and bright (and glows)")
+	check(float(handle["glint"]["every_s"]) <= 5.0 and float(handle["glint"]["show_s"]) > 0.2 and float(handle["glint"]["show_s"]) < float(handle["glint"]["every_s"]), "it glints for a moment every few seconds")
+	var spots: Array = cfg["pot"]["spots"]
+	var walk := Rect2(Vector2(0.35 + 1.0, -float(cfg["stage"]["depth"]) / 2.0 + 0.35 + 1.0), Vector2(float(cfg["stage"]["width"]) - 2.0 * (0.35 + 1.0), float(cfg["stage"]["depth"]) - 2.0 * (0.35 + 1.0)))
+	var spots_ok := true
+	var ring_body := {"radius": float(cfg["fire_spot"]["ring_radius_m"]) + 0.3, "height": float(cfg["fire_spot"]["stone_size"][1]) + 0.1}
+	for spot in spots:
+		var at := Vector2(float(spot[0]), float(spot[1]))
+		var tip := at + Vector2(float(handle["at"][0]) + float(handle["size_m"][0]) / 2.0, 0.0)
+		spots_ok = spots_ok and walk.has_point(at) and tip.x < float(cfg["stage"]["width"]) - 0.35 - 0.2
+		spots_ok = spots_ok and not CampLayoutScript.hides(pitch, fire, float(ring_body["radius"]), float(ring_body["height"]), at, 0.75)
+		for corpse in CampLayoutScript.corpse_spots(cfg):
+			spots_ok = spots_ok and not CampLayoutScript.hides(pitch, corpse, 0.9, 0.4, at, 0.75) and at.distance_to(corpse) > 3.0
+	check(spots_ok, "every pot spot is inside the walkable map with its handle, and neither the ring nor a corpse hides it")
+	var clear_ok := true
+	var enough := true
+	var fuel_ok := true
+	var kinds_ok := true
+	var note_ok := true
+	var same_ok := true
+	var min_trees := 99
+	var min_rocks := 99
+	var worst := ""
+	for seed_value in 300:
+		var layout: Dictionary = CampLayoutScript.build(cfg, seed_value)
+		min_trees = mini(min_trees, (layout["trees"] as Array).size())
+		min_rocks = mini(min_rocks, (layout["rocks"] as Array).size())
+		var tree_body: Dictionary = CampLayoutScript.tree_body(cfg)
+		for spot in spots:
+			var at := Vector2(float(spot[0]), float(spot[1]))
+			for tree in layout["trees"]:
+				if CampLayoutScript.hides(pitch, tree["at"], float(tree_body["radius"]), float(tree_body["height"]), at, 0.75) or at.distance_to(tree["at"]) < 1.5:
+					clear_ok = false
+					worst = "seed %d: a tree at %s covers the pot spot %s" % [seed_value, str(tree["at"]), str(at)]
+			for rock in layout["rocks"]:
+				var body: Dictionary = CampLayoutScript.rock_body(float(rock["size"]))
+				if CampLayoutScript.hides(pitch, rock["at"], float(body["radius"]), float(body["height"]), at, 0.75) or at.distance_to(rock["at"]) < 1.2:
+					clear_ok = false
+					worst = "seed %d: a rock at %s covers the pot spot %s" % [seed_value, str(rock["at"]), str(at)]
+		var note_at := Vector2(float(cfg["note"]["at"][0]), float(cfg["note"]["at"][1]))
+		for tree in layout["trees"]:
+			note_ok = note_ok and not CampLayoutScript.hides(pitch, tree["at"], float(tree_body["radius"]), float(tree_body["height"]), note_at, 0.4)
+		for rock in layout["rocks"]:
+			var body2: Dictionary = CampLayoutScript.rock_body(float(rock["size"]))
+			note_ok = note_ok and not CampLayoutScript.hides(pitch, rock["at"], float(body2["radius"]), float(body2["height"]), note_at, 0.4)
+		var found: Array = layout["fuel"]
+		enough = enough and found.size() == int(fuel_cfg["count"]) and found.size() >= int(fuel_cfg["needed"])
+		var seen_kinds := {}
+		var at_list: Array[Vector2] = []
+		for entry in found:
+			at_list.append(entry["at"])
+		for i in found.size():
+			var others: Array[Vector2] = []
+			for j in found.size():
+				if j != i:
+					others.append(found[j]["at"])
+			var trees: Array[Dictionary] = []
+			trees.assign(layout["trees"])
+			var rocks: Array[Dictionary] = []
+			rocks.assign(layout["rocks"])
+			fuel_ok = fuel_ok and CampLayoutScript.fuel_spot_ok(cfg, found[i]["at"], others, trees, rocks) and walk.grow(1.0).has_point(found[i]["at"])
+			seen_kinds[found[i]["id"]] = true
+			kinds_ok = kinds_ok and Content.item(found[i]["id"])["kind"] == "fuel" and not K1Data.is_ingredient(camp, found[i]["id"])
+		kinds_ok = kinds_ok and seen_kinds.size() == 3
+		same_ok = same_ok and str(CampLayoutScript.build(cfg, seed_value)) == str(layout)
+	check(clear_ok, "300 seeds: no tree or rock is on or in front of any pot spot (%s)" % worst)
+	check(note_ok, "300 seeds: nothing hides the note")
+	check(enough and fuel_ok, "300 seeds: 8 fuel pickups every time (4 are needed), each clear of the fire, the starts, the pots, the corpses, the note, each other and every prop, inside the map")
+	check(kinds_ok and same_ok, "...all three kinds of fuel, none of them an ingredient; the same seed gives the same layout")
+	check(min_trees >= 15 and min_rocks >= 8, "the camp still has its trees and rocks (at least %d trees and %d rocks on every seed)" % [min_trees, min_rocks])
+	check(str(CampLayoutScript.build(cfg, 1)["fuel"]) != str(CampLayoutScript.build(cfg, 2)["fuel"]), "another seed, another place for the fuel")
+	check(CampLayoutScript.hides(pitch, Vector2(10.0, 2.0), 1.15, 4.7, Vector2(10.0, -3.0), 0.5) and not CampLayoutScript.hides(pitch, Vector2(10.0, -3.0), 1.15, 4.7, Vector2(10.0, 2.0), 0.5) and not CampLayoutScript.hides(pitch, Vector2(14.0, 2.0), 1.15, 4.7, Vector2(10.0, -3.0), 0.5) and not CampLayoutScript.hides(pitch, Vector2(10.0, 12.0), 1.15, 4.7, Vector2(10.0, -3.0), 0.5) and CampLayoutScript.hides(pitch, Vector2(10.0, -3.0), 0.5, 0.3, Vector2(10.0, -3.0), 0.2), "the sight rule: a tree in front hides what is behind it, one behind it or beside it does not, a tall one far in front is too far, and a prop on top of a thing hides it")
+	# ---- A real scene: the pickups, the handle's glint, the prompts.
+	_k2a_hike()
+	var map: Node3D = await _kb_map(7)
+	var pickups: Array = map.fuel_pickups
+	check(pickups.size() == 8 and map.get_node("Fuel").get_child_count() == 8 and str(map.layout["fuel"].map(func(e: Dictionary) -> Vector2: return e["at"])) == str(pickups.map(func(e: Dictionary) -> Vector2: return e["at"])), "the scene has the layout's 8 fuel pickups")
+	check(map.scenery_trees.size() == map.layout["trees"].size() and map.scenery_trees.size() >= 15 and not map.is_lit and map.phase == "walk" and map.fuel.count == 0, "its trees are the layout's; nothing is lit, the ring is empty")
+	check(map.fire_view.counter.text == "Fuel 0/4" and map.fire_view.counter.visible and not map.fire_view.burning, "the counter over the ring reads Fuel 0/4")
+	var handle_node: Node3D = map.pot_node.get_node("Handle")
+	check(handle_node.get_node_or_null("../Glint") != null and not map.glint.visible, "the pot has a glint (not showing yet)")
+	var shown := 0
+	var hidden := 0
+	for i in 140:  # 7 s: two glints
+		map.step(Vector2.ZERO, 0.05)
+		if map.glint.visible:
+			shown += 1
+		else:
+			hidden += 1
+	check(shown >= 8 and hidden >= 60, "the glint shows for a moment every few seconds (%d of 140 steps)" % shown)
+	map.pot.phase = "carried"
+	map.pot.carrier = "fernanda"
+	map.step(Vector2.ZERO, 0.05)
+	check(not map.glint.visible, "...and not while the pot is in the hands")
+	map.pot.phase = "hidden"
+	map.pot.carrier = ""
+	var first: Dictionary = pickups[0]
+	await _k2a_put(map, first["at"] + Vector2(0.5, 0.0))
+	map.step(Vector2.ZERO, 0.02)
+	check(map.prompt_text() == InputPrompts.fill("[{p1_pick}] Pick up %s" % KbGroundItems.name_of(first["id"])) and map.prompt_label.visible, "near a fuel pickup the prompt offers it (%s)" % map.prompt_text())
+	check(map.pick_nearest() and GameState.inventory.count(first["id"]) == 1 and map.fuel_pickups.size() == 7 and map.fuel.count == 0, "interact takes it into the backpack (not onto the fire)")
+	check(BackpackScript.is_droppable(first["id"]) and GameState.inventory.remove(first["id"]) and map.drop_item(first["id"]) and map.ground_items.count() == 1, "it can be dropped again from the backpack...")
+	check(map.pick_nearest() and GameState.inventory.count(first["id"]) == 1 and map.ground_items.count() == 0 and map.fuel_pickups.size() == 7, "...and picked up from the ground")
+	map.free()
+	# ---- The ring: add fuel, the counter, 4 needed.
+	_k2a_hike()
+	map = await _kb_map(7)
+	map.pot.phase = "placed"
+	map.pot.at = map.pot.fire
+	map._sync_pot()
+	await _kb_to_ring(map, "fernanda")
+	check(map.ring_action() == "" and map.prompt_text() == "The fire needs 4 more fuel." and not map.pick_nearest(), "at the ring with no fuel: the prompt says what is missing, and interact does nothing")
+	GameState.inventory.add("fuel_branch", 2)
+	GameState.inventory.add("fuel_cardboard", 3)
+	map.step(Vector2.ZERO, 0.02)
+	check(map.ring_action() == "add" and map.prompt_text() == InputPrompts.fill("[{p1_pick}] Put 나뭇가지 on the fire"), "holding fuel: the prompt offers to put it on (%s)" % map.prompt_text())
+	check(map.pick_nearest() and map.fuel.count == 1 and GameState.inventory.count("fuel_branch") == 1 and map.fire_view.counter.text == "Fuel 1/4" and map.fire_view.sticks.size() == 1, "interact adds one held fuel item: the counter reads Fuel 1/4 and a stick lies on the stones")
+	map.pick_nearest()
+	map.pick_nearest()
+	check(map.fuel.count == 3 and map.fire_view.counter.text == "Fuel 3/4" and GameState.inventory.count("fuel_branch") == 0 and GameState.inventory.count("fuel_cardboard") == 2, "one item at a time, of any kind: Fuel 3/4")
+	map.pick_nearest()
+	check(map.fuel.count == 4 and map.fire_view.counter.text == "Fuel 4/4" and map.fuel.is_full() and GameState.inventory.count("fuel_cardboard") == 1 and not map.is_lit, "four fuel make Fuel 4/4; the fire is not lit by that")
+	check(map.ring_action() == "light" and map.prompt_text() == InputPrompts.fill("[{p1_pick}] Light the fire") and GameState.inventory.count("fuel_cardboard") == 1, "with the ring full and fuel to spare, interact lights (it adds no fifth)")
+	map.free()
+	# ---- Wooden tools burn, after asking.
+	_k2a_hike()
+	var hoe_uid := GameState.tools.add("hyojason")
+	GameState.tools.equip(hoe_uid)
+	map = await _kb_map(7)
+	map.pot.phase = "placed"
+	map.pot.at = map.pot.fire
+	map._sync_pot()
+	await _kb_to_ring(map, "fernanda")
+	check(map.ring_action() == "burn_ask" and map.prompt_text() == InputPrompts.fill("[{p1_pick}] Burn 효자손 for fuel"), "no loose fuel, a 효자손 equipped: the prompt offers to burn it (%s)" % map.prompt_text())
+	check(map.pick_nearest() and map.fuel.count == 0 and GameState.tools.count("hyojason") == 1 and map.fuel.is_asking(1), "the first press only asks: nothing burned, nothing added")
+	check(map.prompt_text() == "Burn 효자손? Press again" and map.ring_action() == "burn", "...the prompt reads 'Burn 효자손? Press again'")
+	_k2a_steps(map, 3.9)
+	check(map.fuel.is_asking(1) and map.ring_action() == "burn", "the question is still up after 3.9 s")
+	_k2a_steps(map, 0.3)
+	check(not map.fuel.is_asking(1) and map.ring_action() == "burn_ask" and GameState.tools.count("hyojason") == 1 and map.fuel.count == 0, "after 4 s it is taken back: nothing burned, it asks again")
+	map.pick_nearest()
+	_k2a_steps(map, 1.0)
+	check(map.pick_nearest() and map.fuel.count == 1 and GameState.tools.count("hyojason") == 0 and map.fire_view.counter.text == "Fuel 1/4", "asked, then pressed again: it burns for 1 fuel and is gone from the belt")
+	check(map.ring_action() == "" and not map.pick_nearest() and map.fuel.count == 1, "with the hands empty there is nothing more to burn")
+	var skewer := GameState.tools.add("eomuk_kkochi")
+	GameState.tools.equip(skewer)
+	map.pick_nearest()
+	var other := GameState.tools.add("hyojason")
+	GameState.tools.equip(other)
+	map.step(Vector2.ZERO, 0.02)
+	check(not map.fuel.is_asking(1) and GameState.tools.count("eomuk_kkochi") == 1, "equipping another tool takes the question back")
+	GameState.tools.equip(skewer)
+	map.pick_nearest()
+	check(map.pick_nearest() and map.fuel.count == 2 and GameState.tools.count("eomuk_kkochi") == 0, "the 어묵꼬치 burns too")
+	GameState.tools.equip(other)
+	GameState.inventory.add("fuel_bamboo")
+	map.step(Vector2.ZERO, 0.02)
+	check(map.ring_action() == "add" and map.pick_nearest() and map.fuel.count == 3 and GameState.tools.count("hyojason") == 1, "loose fuel in the bag goes first: the tool is kept")
+	map.pick_nearest()
+	check(map.fuel.is_asking(1) and map.pick_nearest() and map.fuel.count == 4 and GameState.tools.count("hyojason") == 0, "(the fourth fuel is the tool)")
+	var spare := GameState.tools.add("hyojason")
+	GameState.tools.equip(spare)
+	var full_action: String = map.ring_action()
+	check(full_action == "light" and map.pick_nearest() and map.is_lit and GameState.tools.count("hyojason") == 1, "with the ring full the tool is not burnt: interact lights the fire")
+	map.free()
+	_k2a_hike()
+	var kept := {}
+	for id in Content.items:
+		if Content.item(id)["kind"] == "tool" and not (fuel_cfg["burnable_tools"] as Array).has(id):
+			kept[id] = GameState.tools.add(id)
+	map = await _kb_map(7)
+	map.pot.phase = "placed"
+	map.pot.at = map.pot.fire
+	map._sync_pot()
+	await _kb_to_ring(map, "fernanda")
+	var never_ok := not kept.is_empty()
+	for id in kept:
+		GameState.tools.equip(kept[id])
+		map.step(Vector2.ZERO, 0.02)
+		never_ok = never_ok and map.ring_action() == "" and not map.pick_nearest() and not map.pick_nearest() and GameState.tools.count(id) == 1 and map.fuel.count == 0 and not map.fuel.is_asking(1)
+	check(never_ok, "a tool that is not wooden (%d of them) is never asked about and never burns" % kept.size())
+	map.free()
+	# ---- Lighting is refused with something missing, and says what.
+	_k2a_hike()
+	map = await _kb_map(7)
+	await _kb_to_ring(map, "fernanda")
+	map.fuel.count = 4
+	map.step(Vector2.ZERO, 0.02)
+	check(not map.light_fire() and not map.is_lit and map.prompt_text() == "The fire needs the pot." and not map.pick_nearest(), "four fuel but no pot: refused, and the prompt says the pot")
+	map.pot.phase = "placed"
+	map.pot.at = map.pot.fire
+	map._sync_pot()
+	map.fuel.count = 2
+	map.step(Vector2.ZERO, 0.02)
+	check(not map.light_fire() and not map.is_lit and map.prompt_text() == "The fire needs 2 more fuel." and not map.pick_nearest(), "the pot but two fuel: refused, and the prompt says 2 more fuel")
+	map.pot.phase = "hidden"
+	map.pot.at = map.pot.rock_spot()
+	map._sync_pot()
+	map.fuel.count = 0
+	map.step(Vector2.ZERO, 0.02)
+	check(map.prompt_text() == "The fire needs the pot, 4 more fuel." and not map.is_lit, "neither: the prompt says both")
+	await _k2a_put(map, fire + Vector2(5.0, 5.0))
+	map.pot.phase = "placed"
+	map.pot.at = map.pot.fire
+	map.fuel.count = 4
+	map.step(Vector2.ZERO, 0.02)
+	check(not map.light_fire() and not map.is_lit and map.ring_action() == "", "far from the ring a ready fire is not lit either")
+	map.free()
+	# ---- The note.
+	_k2a_hike()
+	map = await _kb_map(7)
+	var note_at := Vector2(float(cfg["note"]["at"][0]), float(cfg["note"]["at"][1]))
+	var start_at := Vector2(float(cfg["start"]["fernanda"][0]), float(cfg["start"]["fernanda"][1]))
+	check(map.note_node != null and map.note_node.visible and _xz(map.note_node).distance_to(note_at) < 0.01 and minf(note_at.distance_to(start_at), note_at.distance_to(Vector2(float(cfg["start"]["nestor"][0]), float(cfg["start"]["nestor"][1])))) < 4.5 and map.get_viewport().get_camera_3d().unproject_position(map.note_node.global_position).x > 0.0, "the note lies at its place in plain sight, near the arrival point")
+	var in_view: Rect2 = map.group_camera.view_rect()
+	check(in_view.has_point(note_at), "...inside the first view of the camera")
+	check(GameState.inventory.count(KB_NOTE) == 0 and NotebookScript.note_ids(GameState.inventory.items()).is_empty(), "(the notebook has no pages yet)")
+	await _k2a_put(map, note_at + Vector2(0.6, 0.4))
+	map.step(Vector2.ZERO, 0.02)
+	check(map.prompt_text() == InputPrompts.fill("[{p1_pick}] Pick up the note"), "near it the prompt offers it (%s)" % map.prompt_text())
+	check(map.pick_nearest() and GameState.inventory.count(KB_NOTE) == 1 and map.note_node == null and map.note_taken and NotebookScript.is_note(KB_NOTE), "interact picks it up like another note: it is a page of the notebook")
+	check(not map.pick_nearest() and GameState.inventory.count(KB_NOTE) == 1, "(it cannot be taken twice)")
+	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_visible() and map.backpack_hud.notebook_text() == doc_text, "the notebook opens on it, word for word")
+	map.close_backpack()
+	check(not map.close_backpack(), "(closed again)")
+	# lit with it already found: nothing more is added
+	_kb_prime(map, 4)
+	await _kb_to_ring(map, "fernanda")
+	for i in 5:
+		map.pick_nearest()
+	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.line_text() == "", "lighting with the note found: no second copy, no message")
+	map.free()
+	_k2a_hike()
+	map = await _kb_map(7)
+	check(GameState.inventory.count(KB_NOTE) == 0 and map.note_node != null, "(setup) the note is still on the ground")
+	_kb_prime(map, 4)
+	await _kb_to_ring(map, "fernanda")
+	for i in 5:
+		map.pick_nearest()
+	var auto_line: Dictionary = cfg["note"]["auto_line"]
+	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.note_node == null and map.note_taken, "lighting with the note unfound: it goes into the notebook then")
+	check(map.line_text() == String(auto_line["text"]) and map.line_label.visible and map.line_label.text == String(auto_line["text"]), "...with a short message (%s)" % map.line_text())
+	check(not map.open_notebook("notebook_p1"), "(the notebook waits while they walk to their seats)")
+	_kb_until(map, "sitting")
+	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_text() == doc_text, "...and the notebook shows it")
+	map.close_backpack()
+	_k2a_steps(map, float(auto_line["show_s"]) + 0.5)
+	check(map.line_text() == "" and not map.line_label.visible, "the message goes after its seconds")
+	map.free()
+	# ---- Either player lights it (co-op), and either adds fuel.
+	for lighter in [1, 2]:
+		_k2a_hike(true)
+		map = await _kb_map(7)
+		var who: String = map.p_ids[lighter - 1]
+		var idle: String = map.p_ids[2 - lighter]
+		check(map.is_coop() and map.ring_action(lighter) == "", "(co-op, P%d) nobody is at the ring yet" % lighter)
+		_kb_prime(map, 4)
+		await _kb_to_ring(map, who)
+		await _k2b_at(map, idle, _kb_quiet_spot(map))
+		map.step(Vector2.ZERO, 0.02)
+		var other_num: int = 3 - lighter
+		check(not map.pick_nearest(other_num) and map.fuel.count == 0, "(co-op, P%d) the other player, far from the ring, does nothing there" % lighter)
+		check(map.pick_nearest(lighter) and map.fuel.count == 1, "(co-op, P%d) adds fuel" % lighter)
+		for i in 3:
+			map.pick_nearest(lighter)
+		check(map.fuel.count == 4 and map.ring_action(lighter) == "light" and not map.is_lit, "(co-op, P%d) four fuel, ready" % lighter)
+		check(map.pick_nearest(lighter) and map.is_lit and map.phase == "seating", "(co-op, P%d) interact lights the fire" % lighter)
+		map.free()
+	# ---- Lighting: the signals, the locked controls, the seats (solo).
+	_k2a_hike()
+	map = await _kb_map(7)
+	var lit_count := [0]
+	var night_count := [0]
+	map.fire_lit.connect(func() -> void: lit_count[0] += 1)
+	map.night_full.connect(func() -> void: night_count[0] += 1)
+	check(not map.is_lit and map.sky_value() == 0.0 and map.seats.size() == 2 and not map.sky_clock.running, "before lighting: not lit, the sky clock at 0 and not running; the seats are known")
+	_k2a_steps(map, 30.0)
+	check(map.sky_value() == 0.0, "the sky clock does not run before the fire is lit")
+	var seat_gap: float = map.seats["nestor"].distance_to(map.seats["fernanda"])
+	check(seat_gap > 2.0 and map.seats["nestor"].distance_to(fire) < 2.5 and map.seats["fernanda"].distance_to(fire) < 2.5, "the two seats are apart, close to the fire")
+	_kb_prime(map, 4)
+	await _kb_to_ring(map, "fernanda")
+	var partner_before := _xz(map.partner)
+	for i in 4:
+		map.pick_nearest()
+	check(lit_count[0] == 0 and map.fuel.count == 4, "(four in; not lit yet)")
+	check(map.pick_nearest() and map.is_lit and lit_count[0] == 1 and map.phase == "seating" and map.controls_locked() and map.sky_clock.running and map.fire_view.burning, "interact at the full ring lights it: fire_lit once, controls locked, the clock running")
+	check(map.fire_view.flames.size() == int(cfg["fire"]["flames"]["count"]) and map.fire_view.light != null and map.fire_view.light.light_energy > 0.0 and not map.fire_view.counter.visible, "simple flames and a light, the counter gone")
+	check(map.pot_node.global_position.y > float(cfg["fire_spot"]["stone_size"][1]) * 0.5 + 0.05 and _xz(map.pot_node).distance_to(fire) < 0.01, "the pot stands on the fire")
+	check(not map.pick_nearest() and not map.open_backpack() and not map.open_notebook("notebook_p1") and not get_tree().paused, "while they walk to their seats: no interact, no backpack, no notebook")
+	var here := _xz(map.player)
+	map.step(Vector2(1.0, 0.0), 0.05)
+	check(map.sitters == ["nestor", "fernanda"] and _xz(map.partner).distance_to(partner_before) < 4.0 and here.distance_to(_xz(map.player)) < 0.5, "the stick does not walk them; both living travelers are on their way to a seat")
+	var phases := [map.phase]
+	var last_pos: Vector3 = map.camera.global_position
+	var last_size: float = map.camera.size
+	var worst_move := 0.0
+	var worst_size := 0.0
+	var flips_in_fade := true
+	var last_projection: int = map.camera.projection
+	var steps := 0
+	while map.phase != "sitting" and steps < 1200:
+		map.step(Vector2.ZERO, 0.05)
+		steps += 1
+		if map.phase != phases[phases.size() - 1]:
+			phases.append(map.phase)
+		if map.phase == "dropping" and map.camera.projection == last_projection and map._drop_stage == "dive":
+			worst_move = maxf(worst_move, map.camera.global_position.distance_to(last_pos))
+			worst_size = maxf(worst_size, absf(map.camera.size - last_size))
+		if map.camera.projection != last_projection:
+			flips_in_fade = flips_in_fade and map.fade_alpha() >= 0.99
+			last_projection = map.camera.projection
+		last_pos = map.camera.global_position
+		last_size = map.camera.size
+	check(phases == ["seating", "dropping", "sitting"] and map.phase == "sitting" and not map.controls_locked(), "seating, then the camera drops, then sitting (%s, %.1f s)" % [str(phases), steps * 0.05])
+	check(flips_in_fade and map.camera.projection == Camera3D.PROJECTION_PERSPECTIVE and map.fade_alpha() == 0.0, "the projection changes only under a full fade; the fade is gone after")
+	check(worst_move < 0.6 and worst_size < 0.3, "the drop is smooth (the camera moves at most %.2f m and %.2f in size a step)" % [worst_move, worst_size])
+	for id in ["nestor", "fernanda"]:
+		check(_xz(map.travelers[id]).distance_to(map.seats[id]) < 0.02 and map.views[id].is_seated() and map.seated.has(id), "%s sits on their seat" % id)
+		var toward: Vector2 = fire - map.seats[id]
+		var facing := Vector2(-sin(map.travelers[id].rotation.y), -cos(map.travelers[id].rotation.y))
+		check(facing.dot(toward.normalized()) > 0.98 and map.views[id].root.position.y < -0.3, "...facing the fire, sunk onto the log")
+		check(map.get_node_or_null("Seat_" + id) != null, "...a log under them")
+	check(lit_count[0] == 1, "fire_lit came once")
+	# ---- Seated: no walking, but the backpack, the notebook and the pause menu work.
+	var seat_before := _xz(map.player)
+	_k2a_steps(map, 2.0, Vector2(1.0, 1.0))
+	check(_xz(map.player).distance_to(seat_before) < 0.01 and _xz(map.partner).distance_to(map.seats["nestor"]) < 0.02, "seated: nobody walks")
+	check(not map.pick_nearest() and map.prompt_text() == "" and map.ring_action() == "" and map.pot_action() == "", "...interact does nothing, no prompt")
+	check(map.open_backpack() and get_tree().paused and map.backpack.is_open, "the backpack opens")
+	check(map.close_backpack() and not get_tree().paused, "...and closes")
+	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_visible() and get_tree().paused, "the notebook opens")
+	check(map.close_backpack() and not get_tree().paused, "...and closes")
+	check(map.open_pause_menu() and get_tree().paused, "the pause menu opens")
+	map._on_pause_chosen(map.pause_menu.activate())
+	check(not get_tree().paused and not map.pause_menu.is_open, "...and resumes")
+	# ---- The camera: low, sky above, everyone in view (1280 x 720).
+	var rect: Rect2 = map.get_viewport().get_visible_rect()
+	var fire_px: Vector2 = map.camera.unproject_position(Vector3(fire.x, 0.3, fire.y))
+	var left_px: Vector2 = map.camera.unproject_position(Vector3(map.seats["nestor"].x, 1.0, map.seats["nestor"].y))
+	var right_px: Vector2 = map.camera.unproject_position(Vector3(map.seats["fernanda"].x, 1.0, map.seats["fernanda"].y))
+	check(rect.has_point(fire_px) and rect.has_point(left_px) and rect.has_point(right_px), "the fire and both seats are in the picture")
+	check(fire_px.y > rect.size.y * 0.6 and left_px.y > rect.size.y * 0.4 and right_px.y > rect.size.y * 0.4, "...low in it (the fire at %.0f%%, the seats at %.0f%% and %.0f%% of its height)" % [100.0 * fire_px.y / rect.size.y, 100.0 * left_px.y / rect.size.y, 100.0 * right_px.y / rect.size.y])
+	check(absf(right_px.x - left_px.x) > rect.size.x * 0.2 and absf(right_px.x - left_px.x) < rect.size.x * 0.6, "...and fairly close (the seats %.0f%% of the width apart)" % [100.0 * absf(right_px.x - left_px.x) / rect.size.x])
+	var share: float = map.sky_share()
+	check(share >= float(cfg["sit"]["sky_share_min"]) and share <= 1.0, "sky fills at least the upper half of the picture (%.0f%%)" % [100.0 * share])
+	check(map.camera.projection == Camera3D.PROJECTION_PERSPECTIVE and map.camera.global_position.y < 2.0, "the camera is perspective and low (%.1f m)" % map.camera.global_position.y)
+	var env: Environment = map.get_node("WorldEnvironment").environment
+	check(env.background_mode == Environment.BG_SKY and env.sky != null and map.sky_view.mountain.visible and map.sky_view.stars.visible, "the sky is shown, with the mountain and the stars")
+	# ---- The sky clock.
+	check(absf(map.sky_value() - map.sky_clock.elapsed / 600.0) < 0.0001 and map.sky_value() > 0.0 and map.sky_value() < 0.2, "the clock has run since lighting (%.3f)" % map.sky_value())
+	var dusk: Dictionary = map.sky_clock.state(0.0)
+	var night: Dictionary = map.sky_clock.state(1.0)
+	check(dusk["stars"] == 0.0 and night["stars"] == 1.0 and (dusk["top"] as Color).get_luminance() > (night["top"] as Color).get_luminance() and float(dusk["ambient_energy"]) > float(night["ambient_energy"]), "dusk to night: the stars come in, the sky and the light go dark")
+	var star_samples: Array[float] = []
+	var top_samples: Array[float] = []
+	var light_samples: Array[float] = []
+	var mid_value := -1.0
+	var total: float = map.sky_clock.elapsed
+	var run_steps := 0
+	var monotone_clock := true
+	while not map.sky_clock.is_full() and run_steps < 700:
+		var before: float = map.sky_value()
+		map.step(Vector2.ZERO, 1.0)
+		total += 1.0
+		run_steps += 1
+		if run_steps % 60 == 0:
+			star_samples.append(map.sky_view.star_opacity())
+			top_samples.append((map.sky_clock.state()["top"] as Color).get_luminance())
+			light_samples.append(map._sun.light_energy)
+		if mid_value < 0.0 and map.sky_clock.elapsed >= 300.0:
+			mid_value = map.sky_value()
+		if map.sky_value() < before:
+			monotone_clock = false
+	check(monotone_clock, "the sky never runs back")
+	check(absf(mid_value - 0.5) < 0.01 and night_count[0] == 1 and map.sky_value() == 1.0 and map.sky_clock.is_full(), "600 s of clock: half way at 300 s, night_full once at the end (%d)" % night_count[0])
+	var monotone := true
+	for i in star_samples.size() - 1:
+		monotone = monotone and star_samples[i + 1] >= star_samples[i] and top_samples[i + 1] <= top_samples[i] and light_samples[i + 1] <= light_samples[i]
+	check(monotone and star_samples[star_samples.size() - 1] > 0.9 and star_samples[0] < 0.2, "the stars fade in, the sky and the sun fade out, all the way (%s)" % str(star_samples))
+	check(map.sky_view.star_opacity() == 1.0 and map.sky_view.glow_opacity() > 0.4 and map.sky_view.smoke.emitting and map.sky_view.glow != null, "at full night: all the stars, the summit glows dull orange, the mountain smokes")
+	_k2a_steps(map, 120.0, Vector2.ZERO, 1.0)
+	check(map.sky_value() == 1.0 and night_count[0] == 1 and map.phase == "sitting", "it stays night; the signal does not repeat; nothing else happens")
+	map.free()
+	# ---- The clock stops with the pause menu, the backpack and the notebook.
+	_k2a_hike()
+	map = await _kb_map(7, false, false, false, true)
+	var held: float = map.sky_value()
+	_k2a_steps(map, 10.0, Vector2.ZERO, 1.0)
+	var ran: float = map.sky_value()
+	check(ran > held, "(control) the clock runs while nothing is open")
+	map.open_pause_menu()
+	_k2a_steps(map, 60.0, Vector2.ZERO, 1.0)
+	check(map.sky_value() == ran, "the pause menu stops the clock")
+	map._on_pause_chosen(map.pause_menu.activate())
+	map.open_backpack()
+	_k2a_steps(map, 60.0, Vector2.ZERO, 1.0)
+	check(map.sky_value() == ran, "the backpack stops it")
+	map.close_backpack()
+	map.open_notebook("notebook_p1")
+	_k2a_steps(map, 60.0, Vector2.ZERO, 1.0)
+	check(map.sky_value() == ran, "the notebook stops it")
+	map.close_backpack()
+	_k2a_steps(map, 10.0, Vector2.ZERO, 1.0)
+	check(map.sky_value() > ran, "...and it runs again after")
+	map.free()
+	# ---- Wounded, co-op and a dead traveler (the real lighting, then the dev aid).
+	_k2a_hike(true)
+	map = await _kb_map(7, true, false, false)
+	var hidden_before := {"fernanda": map.views["fernanda"].hidden_pieces(), "nestor": map.views["nestor"].hidden_pieces()}
+	var stumps_before := {"fernanda": map.views["fernanda"].stumps.size(), "nestor": map.views["nestor"].stumps.size()}
+	_kb_prime(map, 4)
+	await _kb_to_ring(map, "fernanda")
+	await _k2b_at(map, "nestor", fire + Vector2(-1.2, 0.0))
+	map.step(Vector2.ZERO, 0.02)
+	for i in 5:
+		map.pick_nearest(1)
+	check(map.is_lit and map.sitters == ["nestor", "fernanda"], "(co-op, wounded) lit by P1")
+	check(_kb_until(map, "sitting") > 0.0, "(co-op, wounded) both sit and the camera drops")
+	for id in ["nestor", "fernanda"]:
+		check(_xz(map.travelers[id]).distance_to(map.seats[id]) < 0.02 and map.views[id].is_seated(), "(co-op, wounded) %s is on their seat" % id)
+		check(map.views[id].hidden_pieces() == hidden_before[id] and map.views[id].stumps.size() == stumps_before[id], "(co-op, wounded) %s still misses the same parts, with the stumps" % id)
+		check(map.drips.has(id) and map.drips[id].emitting and map.drips[id].get_parent() == map.views[id].root, "(co-op, wounded) %s still bleeds, the drip sitting with them" % id)
+	_k2a_steps(map, 2.0, Vector2(1.0, 0.0), 0.05)
+	map.step(Vector2(1.0, 0.0), 0.05, Vector2(-1.0, 0.0))
+	check(_xz(map.travelers["fernanda"]).distance_to(map.seats["fernanda"]) < 0.02 and _xz(map.travelers["nestor"]).distance_to(map.seats["nestor"]) < 0.02, "(co-op) neither player walks while seated")
+	map.free()
+	_k2a_hike(true)
+	map = await _kb_map(7, false, true)
+	var corpse_before := _xz(map.travelers["nestor"])
+	var corpse_rot: float = map.travelers["nestor"].rotation.y
+	_kb_prime(map, 4)
+	await _kb_to_ring(map, "fernanda")
+	for i in 5:
+		map.pick_nearest(1)
+	check(map.is_lit and map.sitters == ["fernanda"] and not map.seated.has("nestor"), "(one dead) only the living one is to sit")
+	check(_kb_until(map, "sitting") > 0.0 and _xz(map.travelers["fernanda"]).distance_to(map.seats["fernanda"]) < 0.02, "(one dead) the living one sits and the camera drops")
+	check(_xz(map.travelers["nestor"]).distance_to(corpse_before) < 0.01 and absf(map.travelers["nestor"].rotation.y - corpse_rot) < 0.001 and map.views["nestor"].is_fallen() and not map.views["nestor"].is_sitting() and map.pools.size() == 1, "(one dead) the dead stays lying where they are")
+	check(map.seats["nestor"].distance_to(corpse_before) > 1.5, "(one dead) their seat is nowhere near the body")
+	rect = map.get_viewport().get_visible_rect()
+	check(rect.has_point(map.camera.unproject_position(Vector3(map.seats["fernanda"].x, 1.0, map.seats["fernanda"].y))) and map.sky_share() >= 0.5, "(one dead) the camera still holds the living one and the sky")
+	map.free()
+	# ---- --debug-lit and --debug-sky.
+	_k2a_hike()
+	map = await _kb_map(7, false, false, false, true)
+	check(map.is_lit and map.phase == "sitting" and map.fuel.count == 4 and map.pot.is_placed() and map.fade_alpha() == 0.0 and map.camera.projection == Camera3D.PROJECTION_PERSPECTIVE, "--debug-lit: lit, seated, the camera down, the pot on the fire, the fuel in")
+	check(_xz(map.travelers["nestor"]).distance_to(map.seats["nestor"]) < 0.02 and _xz(map.travelers["fernanda"]).distance_to(map.seats["fernanda"]) < 0.02 and map.views["nestor"].is_seated() and map.views["fernanda"].is_seated() and GameState.inventory.count(KB_NOTE) == 1 and map.sky_clock.running and map.sky_clock.speed == 1.0, "...both on their seats, the note in the notebook, the clock running at speed 1")
+	check(not map.pick_nearest() and map.sky_share() >= 0.5, "...nobody walks; sky fills the upper half")
+	map.free()
+	_k2a_hike()
+	var fast_count := [0]
+	map = await _kb_map(7, false, false, false, true, 10.0)
+	map.night_full.connect(func() -> void: fast_count[0] += 1)
+	_k2a_steps(map, 30.0, Vector2.ZERO, 1.0)
+	check(map.sky_clock.speed == 10.0 and absf(map.sky_value() - 0.5) < 0.01 and fast_count[0] == 0, "--debug-sky=10: half the night after 30 s")
+	_k2a_steps(map, 40.0, Vector2.ZERO, 1.0)
+	check(map.sky_value() == 1.0 and fast_count[0] == 1, "...full night after 60 s, the signal once")
+	map.free()
+	_k2a_hike(true)
+	map = await _kb_map(7, true, true, false, true, 5.0)
+	check(map.is_lit and map.phase == "sitting" and map.is_coop() and GameState.is_dead("nestor") and map.sitters == ["fernanda"] and map.sky_clock.speed == 5.0, "--debug-lit with --coop, --debug-dead, --debug-wounded and --debug-sky=5 together: one dead, one sitting, five times as fast")
+	check(map.views["nestor"].is_fallen() and not map.views["nestor"].is_sitting() and map.views["fernanda"].is_seated() and map.views["fernanda"].hidden_pieces() == ["arm_l", "hand_l"] and map.drips.has("fernanda") and map.drips["fernanda"].emitting, "...the dead lies, the wounded one sits with their missing parts and bleeding")
+	map.free()
+	_k2a_hike(true)
+	map = await _kb_map(7, false, false, false, true)
+	check(map.is_lit and map.is_coop() == true and map.sitters == ["nestor", "fernanda"] and map.views["nestor"].is_seated() and map.views["fernanda"].is_seated(), "--debug-lit with --coop: both seated")
+	map.free()
+	_k2a_hike(true)
+	map = await _kb_map(7, true, false, false, true)
+	check(map.views["nestor"].hidden_pieces() == ["cheek"] and map.views["fernanda"].hidden_pieces() == ["arm_l", "hand_l"] and map.views["nestor"].is_seated() and map.views["fernanda"].is_seated(), "--debug-lit with --debug-wounded: seated, missing the same parts")
+	map.free()
+	_k2a_hike()
+	await _k2a_eruption(false)
+	map = await _kb_map(7, false, false, false, true, 10.0)
+	check(not map.is_lit and map.phase == "walk" and map.sky_clock.speed == 1.0, "a pending bank (a real arrival): --debug-lit and --debug-sky do nothing")
+	map.free()
+	# ---- Restart: the walking phase as on arrival.
+	_k2a_hike()
+	GameState.tools.add("hyojason")
+	GameState.inventory.add("ssanghwatang", 2)
+	GameState.set_carried("nestor", {"arm": ["left"], "hand": ["left"]}, "")
+	GameState.begin_scene("")
+	map = await _kb_map(9)
+	var start_bag: Dictionary = GameState.inventory.snapshot()
+	var start_tools: Array = GameState.tools.tools().map(func(t: Dictionary) -> String: return "%s:%d" % [t["id"], t["uses"]])
+	var start_carried: Dictionary = GameState.carried.duplicate(true)
+	var start_fuel: String = str(map.layout["fuel"])
+	var start_hidden: Array = map.views["nestor"].hidden_pieces()
+	var spot_index: int = map.pot.spot_index
+	await _k2a_put(map, note_at + Vector2(0.5, 0.0))
+	map.pick_nearest()
+	check(GameState.inventory.count(KB_NOTE) == 1, "(setup) the note taken")
+	GameState.inventory.add("fuel_branch", 2)
+	await _kb_to_ring(map, "fernanda")
+	map.pot.phase = "placed"
+	map.pot.at = map.pot.fire
+	map.pick_nearest()
+	map.pick_nearest()
+	GameState.tools.equip(GameState.tools.tools()[0]["uid"])
+	map.pick_nearest()
+	map.pick_nearest()
+	check(map.fuel.count == 3 and GameState.tools.count("hyojason") == 0, "(setup) two fuel added and the 효자손 burned")
+	GameState.inventory.add("fuel_branch", 1)
+	map.pick_nearest()
+	map.pick_nearest()
+	check(map.is_lit, "(setup) lit")
+	_kb_until(map, "sitting")
+	map.open_pause_menu()
+	var restarts := [0]
+	map.restarted.connect(func() -> void: restarts[0] += 1)
+	map._on_pause_chosen("restart")
+	check(restarts[0] == 1 and GameState.inventory.snapshot() == start_bag and GameState.tools.tools().map(func(t: Dictionary) -> String: return "%s:%d" % [t["id"], t["uses"]]) == start_tools and GameState.carried == start_carried, "Restart gives back the backpack, the tool and the wounds")
+	map.free()
+	map = await _kb_map(-1)
+	check(not map.is_lit and map.phase == "walk" and map.camera.projection == Camera3D.PROJECTION_ORTHOGONAL and map.fade_alpha() == 0.0 and map.sky_value() == 0.0 and not map.sky_clock.running, "the reloaded camp is in the walking phase, the top-down camera, the sky at 0")
+	check(map.pot.phase == "hidden" and map.pot.spot_index == spot_index and map.fuel.count == 0 and map.fire_view.counter.text == "Fuel 0/4" and map.fire_view.sticks.is_empty(), "...the pot hidden under the same rock, the ring empty")
+	check(map.fuel_pickups.size() == 8 and str(map.layout["fuel"]) == start_fuel and map.note_node != null and not map.note_taken and GameState.inventory.count(KB_NOTE) == 0, "...all 8 fuel pickups where they were, the note on the ground again")
+	check(GameState.tools.count("hyojason") == 1 and map.views["nestor"].hidden_pieces() == start_hidden and not GameState.is_dead("nestor") and map.phase == "walk", "...the burned tool back, the same wounds")
+	map.free()
+	window.size = old_size
+	Music.auto_advance = music_auto
+	_walk_restore()
+	_bare_hike()
+	_section_done("test_camp_k2b")

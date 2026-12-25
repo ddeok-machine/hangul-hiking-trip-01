@@ -30,6 +30,9 @@ var _t := 0.0
 var _fall_t := -1.0  ## < 0: upright; else seconds since fall()
 var _fall_sign := 1.0
 var _slump_t := -1.0  ## < 0: not slumped; else seconds since slump()
+var _sit_t := -1.0  ## < 0: standing; else seconds since sit()
+var _sit_drop := 0.0
+var _sit_seconds := 0.5
 var _overlay := {}  ## piece name -> [Color, amount 0..1]
 var _flash_left := 0.0
 var _flash_total := 0.001
@@ -245,6 +248,24 @@ func slump() -> void:
 		_slump_t = 0.0
 
 
+## K2b: the body sits down: it sinks `drop_m` over `seconds` (onto a log or the ground; the legs go
+## under it, placeholder) and stops hopping. Once; the lost parts stay lost.
+func sit(drop_m: float, seconds: float) -> void:
+	if _sit_t >= 0.0:
+		return
+	_sit_t = 0.0
+	_sit_drop = drop_m
+	_sit_seconds = maxf(seconds, 0.001)
+
+
+func is_sitting() -> bool:
+	return _sit_t >= 0.0
+
+
+func is_seated() -> bool:
+	return _sit_t >= _sit_seconds
+
+
 ## A revived body stands up again (D4): the slump is undone, the lost parts stay lost.
 func unslump() -> void:
 	_slump_t = -1.0
@@ -289,7 +310,7 @@ func advance(delta: float) -> void:
 		_fall_t = minf(_fall_t + delta, fall_seconds())
 		fall_u = smoothstep(0.0, 1.0, _fall_t / maxf(fall_seconds(), 0.001))
 	var idle_y := 0.0
-	if _hopping:
+	if _hopping and _sit_t < 0.0:
 		idle_y = absf(sin(_t * float(cfg["hop"]["hz"]) * PI)) * float(cfg["hop"]["height_m"])
 	else:
 		idle_y = (0.5 + 0.5 * sin(_t * float(cfg["idle"]["hz"]) * TAU)) * float(cfg["idle"]["bob_m"])
@@ -297,9 +318,13 @@ func advance(delta: float) -> void:
 	if _slump_t >= 0.0:
 		_slump_t = minf(_slump_t + delta, slump_seconds())
 		slump_u = smoothstep(0.0, 1.0, _slump_t / maxf(slump_seconds(), 0.001))
+	var sit_u := 0.0
+	if _sit_t >= 0.0:
+		_sit_t = minf(_sit_t + delta, _sit_seconds)
+		sit_u = smoothstep(0.0, 1.0, _sit_t / _sit_seconds)
 	root.rotation.z = lerpf(deg_to_rad(_lean), _fall_sign * deg_to_rad(float(cfg["fall"]["deg"])), fall_u)
 	root.rotation.x = -deg_to_rad(float(cfg["slump"]["deg"])) * slump_u  # forward is -z, the front
-	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u)
+	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u) - _sit_drop * sit_u
 	if _flash_left > 0.0:
 		_flash_left = maxf(_flash_left - delta, 0.0)
 		_paint()
