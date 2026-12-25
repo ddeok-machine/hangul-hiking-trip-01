@@ -222,6 +222,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_d5",
 	"test_disaster_k0a",
 	"test_disaster_k0b",
+	"test_camp_k1",
 	"test_music",
 	"test_music_wiring",
 ]
@@ -292,6 +293,7 @@ const HEADINGS := {
 	"test_disaster_d5": "Disaster scene: hand-off in, eruption phases, the win with the key, hand-off out (Prompt D5)",
 	"test_disaster_k0a": "Disaster scene: co-op, one traveler's death no longer kills the other (Prompt K0a)",
 	"test_disaster_k0b": "Disaster scene: lost parts and the dead carried out through the bank (Prompt K0b)",
+	"test_camp_k1": "Camp cooking: data, the gauge, dish runs, eating, regrowth and revives (Prompt K1)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
 }
@@ -308,7 +310,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 6975
+const MIN_CHECKS := 7649
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -5475,14 +5477,14 @@ const KO_FONT_FILE := "NotoSansKR-VariableFont_wght.ttf"
 
 func test_items_data() -> void:
 	var file: Array = Content.load_json(Content.ITEMS_PATH).get("items", [])
-	check(file.size() == 30 and Content.items.size() == 37, "items.json lists thirty items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i, the 도토리 and 고구마 of Prompt 9g-iii and the hotel key of D5 among them) and all of them loaded, plus the seven notes registered from data/notes")
-	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "hotel_key", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
+	check(file.size() == 47 and Content.items.size() == 54, "items.json lists forty-seven items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i, the 도토리 and 고구마 of Prompt 9g-iii, the hotel key of D5, and the sixteen dishes and the charcoal of K1 among them) and all of them loaded, plus the seven notes registered from data/notes")
+	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "hotel_key", "dish_gosariguk", "dish_gosariguk_plain", "dish_dotorimuk", "dish_dotorimuk_plain", "dish_bingtteok", "dish_bingtteok_plain", "dish_beombeok", "dish_beombeok_plain", "dish_gungoguma", "dish_gungoguma_plain", "dish_meoru_makgeolli", "dish_meoru_makgeolli_plain", "dish_sirocha", "dish_sirocha_plain", "dish_ssanghwa_namul", "dish_ssanghwa_namul_plain", "charcoal", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
 	for id in Content.items:
 		var item: Dictionary = Content.item(id)
 		check(item["id"] == id and Content.ITEM_KINDS.has(item["kind"]), "%s has its id and a valid kind" % id)
 		check(item["name_en"] is String and item["name_en"] != "" and item["description_en"] is String and (item["description_en"] != "" or item["kind"] == "note"), "%s has an English name and description (a note has no description: it never has a row)" % id)
 		check(item["name_ko"] is String, "%s has a name_ko (possibly empty)" % id)
-	check(Content.ITEM_KINDS == ["elixir", "charm", "hint", "note", "currency", "plant", "notebook", "tool", "trophy", "souvenir", "junk"], "the kinds are elixir, charm, hint, note, currency, plant, notebook, tool, trophy, souvenir and junk")
+	check(Content.ITEM_KINDS == ["elixir", "charm", "hint", "note", "currency", "plant", "notebook", "tool", "trophy", "souvenir", "junk", "dish"], "the kinds are elixir, charm, hint, note, currency, plant, notebook, tool, trophy, souvenir, junk and dish")
 	var a: Dictionary = Content.item("ssanghwatang")
 	check(a["kind"] == "elixir" and a["name_ko"] == "쌍화탕" and a["name_en"] == "Ssanghwatang" and a["description_en"] == "Herbal tonic. Restores half a heart." and a["heal_units"] == 1, "ssanghwatang is as briefed")
 	var b: Dictionary = Content.item("gongjindan")
@@ -23293,6 +23295,689 @@ func _music_length(path: String) -> float:
 			if entry["path"] == path:
 				start = float(entry.get("start_s", 0.0))
 	return (load(path) as AudioStream).get_length() - start
+
+
+const K1Data := preload("res://scenes/camp/camp_data.gd")
+const K1Run := preload("res://scenes/camp/dish_run.gd")
+const K1Gauge := preload("res://scenes/camp/gauge.gd")
+const K1Eat := preload("res://scenes/camp/eating.gd")
+
+const K1_RECIPES: Array[String] = ["gosariguk", "dotorimuk", "bingtteok", "beombeok", "gungoguma", "meoru_makgeolli", "sirocha", "ssanghwa_namul"]
+
+
+func _k1_camp() -> Dictionary:
+	return Content.mountain("hallasan")["camp"]
+
+
+func _k1_part_ids() -> Array:
+	var ids: Array = []
+	for word in Content.mountain("hallasan")["disaster"]["words"]:
+		ids.append(String(word["part"]))
+	return ids
+
+
+## A bag with two of every ingredient (and of what `extra` names).
+func _k1_bag(camp: Dictionary, extra := {}) -> Inventory:
+	var bag := Inventory.new()
+	for id in camp["ingredients"]:
+		bag.add(String(id), 2)
+	for id in extra:
+		bag.add(String(id), int(extra[id]))
+	return bag
+
+
+func _k1_belt(ids: Array):
+	var belt = ToolBeltScript.new()
+	for id in ids:
+		belt.add(String(id))
+	return belt
+
+
+## The gear that lets every recipe start.
+func _k1_all_cookware() -> Array:
+	return ["pot", "stones", "hot_rock", "coals"]
+
+
+func _k1_started(camp: Dictionary, rid: String, bag: Inventory, cookware := ["pot", "stones", "hot_rock", "coals"], belt_ids := ["jipge", "eomuk_kkochi"]):
+	var run = K1Run.new(camp, rid, bag, cookware, _k1_belt(belt_ids))
+	var started: Dictionary = run.start()
+	check(started["ok"], "(setup) %s starts" % rid)
+	return run
+
+
+## Drives a run to its end. `picks` {step index: [item ids]} replaces the right guess for a missing
+## part; `times` {step index: seconds} replaces done_at + 0.01; `types` {step index: type} picks an or_type.
+func _k1_drive(run, camp: Dictionary, picks := {}, times := {}, types := {}) -> void:
+	var guard := 0
+	while run.phase != K1Run.FINISHED and guard < 40:
+		guard += 1
+		var s: Dictionary = run.step()
+		var i: int = run.step_index
+		if run.phase == K1Run.ITEMS:
+			for id in run.step_info()["items_left"]:
+				run.add_item(String(id))
+			if s.has("missing"):
+				var guess: Array = picks.get(i, [s["missing"]["any"][0]] if s["missing"].has("any") else s["missing"]["all"])
+				for id in guess:
+					run.add_item(String(id))
+		elif run.phase == K1Run.READY:
+			var t := String(types.get(i, s["type"]))
+			if bool(camp["step_types"][t]["gauge"]):
+				run.begin_gauge(t)
+				run.tick(float(times.get(i, float(K1Data.gauge_config(camp, s, t)["done_at"]) + 0.01)))
+				run.finish_step()
+			else:
+				run.act()
+		else:
+			break
+
+
+func _k1_lost_hand_arm() -> Dictionary:
+	return {"arm": ["left"], "hand": ["left"]}
+
+
+## The state an eating test starts from: a new hike, `lost` and `cause` on `who`, hearts `units`.
+func _k1_state(who: String, lost: Dictionary, cause := "", units := 4) -> void:
+	_bare_hike()
+	GameState.set_carried(who, lost, cause)
+	if cause == "":
+		GameState.heart_units[who] = units
+	GameState.begin_scene("k1")
+
+
+func _k1_eat(who: String, item: String, part := "", side := "") -> Dictionary:
+	return K1Eat.eat(_k1_camp(), GameState, who, item, GameState.inventory, part, side)
+
+
+func test_camp_k1() -> void:
+	var camp := _k1_camp()
+	var parts := _k1_part_ids()
+	var who := "fernanda"
+	var other := "nestor"
+
+	# ---- Data ----
+	check(K1Data.problems(camp, Content.items, parts) == [], "the camp block has no problems: %s" % str(K1Data.problems(camp, Content.items, parts)))
+	check(camp["recipes"].keys() == K1_RECIPES, "eight recipes, in order, recipe 3 not built: %s" % str(camp["recipes"].keys()))
+	check(Content.ITEM_KINDS.has("dish"), "dish is an item kind")
+	check(camp["step_types"].keys() == ["add", "grate", "boil", "stir", "roast", "steep"], "the six step types")
+	for t in ["boil", "stir", "roast", "steep"]:
+		check(camp["step_types"][t]["gauge"] == true and camp["gauge"].has(t), "%s has a gauge" % t)
+	for t in ["add", "grate"]:
+		check(camp["step_types"][t]["gauge"] == false, "%s has no gauge" % t)
+	check(camp["step_types"]["steep"]["burns"] == false and camp["gauge"]["steep"].keys() == ["done_at"], "steep never burns: no burn thresholds")
+	for t in ["boil", "stir", "roast"]:
+		check(camp["step_types"][t]["burns"] == true, "%s can burn" % t)
+	check(camp["ingredients"] == ["plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "dotori", "goguma", "makgeolli", "ssanghwatang"], "the explicit ingredient list")
+	for id in Content.items:
+		if String(Content.item(id)["kind"]) == "plant":
+			check(K1Data.is_ingredient(camp, id), "plant %s is listed as an ingredient (listed, not inferred)" % id)
+	check(not K1Data.is_ingredient(camp, "ddeok") and not K1Data.is_ingredient(camp, "charcoal") and not K1Data.is_ingredient(camp, "nope"), "DDEOK, charcoal and an unknown id are no ingredient")
+	check(K1Data.is_ingredient(camp, "makgeolli") and K1Data.is_ingredient(camp, "ssanghwatang"), "the 막걸리 and the 쌍화탕 are ingredients, though not plants")
+	var units := {"gosariguk": 1, "dotorimuk": 1, "bingtteok": 1, "beombeok": 2, "gungoguma": 1, "meoru_makgeolli": 1, "sirocha": 1, "ssanghwa_namul": 4}
+	var shown := {"gosariguk": ["hand", "foot"], "dotorimuk": ["jaw", "tooth"], "bingtteok": ["forehead", "cheek"], "beombeok": ["waist", "shoulder"], "gungoguma": ["arm", "leg"], "meoru_makgeolli": ["eye"], "ssanghwa_namul": ["nose", "ear"]}
+	var types := {
+		"gosariguk": ["add", "boil", "add", "stir"], "dotorimuk": ["grate", "steep", "stir"], "bingtteok": ["grate", "roast", "add"],
+		"beombeok": ["boil", "grate", "add", "stir"], "gungoguma": ["add", "roast"], "meoru_makgeolli": ["add", "add", "boil"],
+		"sirocha": ["add", "steep"], "ssanghwa_namul": ["add", "add", "boil"]}
+	var ko := {"gosariguk": "고사리국", "dotorimuk": "도토리묵", "bingtteok": "빙떡", "beombeok": "고구마범벅", "gungoguma": "군고구마", "meoru_makgeolli": "머루 막걸리", "sirocha": "시로미차", "ssanghwa_namul": "쌍화탕 나물국"}
+	for rid in K1_RECIPES:
+		var r: Dictionary = camp["recipes"][rid]
+		check(r["units"] == units[rid] and r["name_ko"] == ko[rid], "%s: %d units, named %s" % [rid, units[rid], ko[rid]])
+		var got_types: Array = []
+		for st in r["steps"]:
+			got_types.append(st["type"])
+		check(got_types == types[rid] and r["steps"].size() >= 2 and r["steps"].size() <= 4, "%s: steps %s (2 to 4)" % [rid, str(got_types)])
+		if shown.has(rid):
+			check(r["parts"] == shown[rid] and r["part_choice"] == "auto", "%s heals %s, the game picks" % [rid, str(shown[rid])])
+		var full: Dictionary = Content.item(r["items"]["full"])
+		var plain: Dictionary = Content.item(r["items"]["plain"])
+		check(full["kind"] == "dish" and plain["kind"] == "dish" and r["items"]["full"] != r["items"]["plain"], "%s: a full and a plain dish item" % rid)
+		check(full["name_ko"] == ko[rid] and plain["name_ko"] == ko[rid], "%s: both items carry the same name_ko" % rid)
+		check(BackpackScript.is_droppable(r["items"]["full"]) and BackpackScript.is_droppable(r["items"]["plain"]), "%s: both items can be dropped" % rid)
+		check(not BackpackScript.is_elixir(r["items"]["full"]) and not BackpackScript.is_elixir(r["items"]["plain"]), "%s: neither item is an elixir (not drinkable)" % rid)
+		check(not full.has("heal_units") and not plain.has("heal_units"), "%s: no heal_units on the dish items" % rid)
+		check(K1Data.recipe_of_item(camp, r["items"]["full"]) == rid and K1Data.recipe_of_item(camp, r["items"]["plain"]) == rid, "%s: both items map back to the recipe" % rid)
+		check(K1Data.is_full_item(camp, r["items"]["full"]) and not K1Data.is_full_item(camp, r["items"]["plain"]), "%s: only the full item is the full dish" % rid)
+	check(camp["recipes"]["sirocha"]["parts"] == "any" and camp["recipes"]["sirocha"]["part_choice"] == "player" and camp["recipes"]["sirocha"]["revives"] == true, "the 시로미차 heals any part, by the player's choice, and revives")
+	var revivers: Array = []
+	var choosers: Array = []
+	var effects := {}
+	for rid in K1_RECIPES:
+		if camp["recipes"][rid].get("revives", false):
+			revivers.append(rid)
+		if camp["recipes"][rid]["part_choice"] == "player":
+			choosers.append(rid)
+		if camp["recipes"][rid].has("effect"):
+			effects[rid] = camp["recipes"][rid]["effect"]
+	check(revivers == ["sirocha"] and choosers == ["sirocha"], "only the 시로미차 revives, only it takes a choice")
+	check(effects == {"meoru_makgeolli": "dizzy"} and Content.item("dish_meoru_makgeolli")["effect"] == "dizzy" and Content.item("dish_meoru_makgeolli_plain")["effect"] == "dizzy", "only the 머루 막걸리 makes dizzy, on both its items")
+	check(camp["regrowth"] == {"hand": {"needs": "arm"}, "foot": {"needs": "leg"}, "tooth": {"needs": "jaw"}, "tongue": {"needs": "jaw"}}, "the regrowth order: hand after arm, foot after leg, tooth and tongue after jaw")
+	var charcoal: Dictionary = Content.item("charcoal")
+	check(camp["charcoal"] == "charcoal" and charcoal["name_ko"] == "숯" and charcoal["name_en"] == "Charcoal" and charcoal["description_en"] == "_todo" and BackpackScript.is_droppable("charcoal"), "charcoal: 숯, droppable, flavour _todo")
+	check(Content.item("dish_gosariguk")["description_en"] == "_todo" and Content.item("dish_gosariguk")["name_en"] == "Bracken soup" and Content.item("dish_gosariguk_plain")["name_en"] == "Bracken soup (plain)", "dish items have English names and a _todo flavour line")
+	check(not JSON.stringify(Content.mountain("hallasan")["animals"]).contains("dish_") and not JSON.stringify(Content.mountain("hallasan")["foraging"]).contains("dish_"), "no animal need or foraging reward names a dish")
+	check(ReviveScript.healing_items().filter(func(id: String) -> bool: return Content.item(id)["kind"] == "dish").is_empty(), "no dish is a revive item")
+	var only_sirocha: Array = []
+	for p in parts:
+		var sole := true
+		for rid in K1_RECIPES:
+			if rid != "sirocha" and K1Data.recipe_parts(camp, rid, parts).has(p):
+				sole = false
+		if sole:
+			only_sirocha.append(p)
+	check(only_sirocha == ["head", "neck", "belly", "mouth", "tongue"], "the parts only the 시로미차 can restore: %s" % str(only_sirocha))
+	# The checker catches bad data (made-up changes to copies).
+	var bad := func(change: Callable) -> Array:
+		var copy: Dictionary = camp.duplicate(true)
+		change.call(copy)
+		return K1Data.problems(copy, Content.items, parts)
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gungoguma"]["steps"][1]["type"] = "fry")).is_empty(), "an unknown step type is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gungoguma"]["steps"].pop_back())).is_empty(), "a recipe with one step is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gosariguk"]["steps"].append({"type": "stir"}))).is_empty(), "a recipe with five steps is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gungoguma"]["parts"] = ["arm", "wing"])).is_empty(), "an unknown body part is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gungoguma"]["steps"][0]["items"] = ["ddeok"])).is_empty(), "an item that is no ingredient is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["ingredients"].append("nope"))).is_empty(), "an ingredient that is no item is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["gauge"]["boil"]["charred_at"] = 5.0)).is_empty(), "burn thresholds out of order are a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["gauge"]["steep"]["charred_at"] = 50.0)).is_empty(), "a steep that burns is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gungoguma"]["setups"][0]["tools"] = ["usan_x"])).is_empty(), "a tool that is no tool is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gungoguma"]["setups"][0]["cookware"] = ["wok"])).is_empty(), "unknown cookware is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gosariguk"]["steps"][2]["missing"]["any"] = ["plant_gosari", "dotori"])).is_empty(), "a part both given and missing is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gosariguk"]["items"]["plain"] = "dish_gosariguk")).is_empty(), "the same item for full and plain is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["gosariguk"]["part_choice"] = "random")).is_empty(), "an unknown part_choice is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["regrowth"]["hand"]["needs"] = "wing")).is_empty(), "a regrowth that needs an unknown part is a problem")
+	check(not (bad.call(func(c: Dictionary) -> void: c["recipes"]["beombeok"]["steps"][3] = {"type": "add", "items": ["goguma"]})).is_empty(), "an item used twice in a recipe is a problem")
+	check(K1Data.of_mountain("hallasan") == camp, "of_mountain gives the mountain's camp block")
+
+	# ---- The gauge ----
+	var cfg := {"done_at": 5.0, "slightly_burnt_at": 9.0, "charred_at": 12.0}
+	var g = K1Gauge.new(cfg)
+	check(g.state() == "raw" and g.seconds == 0.0 and g.burns(), "a new gauge is raw")
+	g.advance(4.99)
+	check(g.state() == "raw", "just before done_at: raw")
+	g.advance(0.01)
+	check(g.state() == "done", "at done_at: done")
+	g.advance(3.98)
+	check(g.state() == "done", "just before slightly_burnt_at: done")
+	g.advance(0.02)
+	check(g.state() == "slightly_burnt", "at slightly_burnt_at: slightly burnt")
+	g.advance(2.98)
+	check(g.state() == "slightly_burnt", "just before charred_at: slightly burnt")
+	g.advance(0.02)
+	check(g.state() == "charred", "at charred_at: charred")
+	g.advance(100.0)
+	check(g.state() == "charred", "charred stays charred")
+	var f = K1Gauge.new(cfg)
+	f.advance(6.0)
+	f.freeze()
+	f.advance(100.0)
+	check(f.frozen and f.state() == "done" and is_equal_approx(f.seconds, 6.0), "a frozen gauge does not move")
+	f.resume()
+	f.advance(3.0)
+	check(not f.frozen and f.state() == "slightly_burnt" and is_equal_approx(f.seconds, 9.0), "a resumed gauge goes on from where it was")
+	var neg = K1Gauge.new(cfg)
+	neg.advance(-5.0)
+	check(neg.seconds == 0.0, "a negative delta is ignored")
+	var steep = K1Gauge.new(camp["gauge"]["steep"])
+	steep.advance(5.0)
+	var raw_steep: String = steep.state()
+	steep.advance(5.0)
+	var done_steep: String = steep.state()
+	steep.advance(10000.0)
+	check(not steep.burns() and raw_steep == "raw" and done_steep == "done" and steep.state() == "done", "a steep goes raw, done, and never burns")
+	var meoru_step: Dictionary = camp["recipes"]["meoru_makgeolli"]["steps"][2]
+	var meoru_cfg: Dictionary = K1Data.gauge_config(camp, meoru_step, "boil")
+	var plain_cfg: Dictionary = K1Data.gauge_config(camp, {"type": "boil"}, "boil")
+	check(float(meoru_cfg["charred_at"]) - float(meoru_cfg["done_at"]) < float(plain_cfg["charred_at"]) - float(plain_cfg["done_at"]) and float(meoru_cfg["slightly_burnt_at"]) - float(meoru_cfg["done_at"]) < float(plain_cfg["slightly_burnt_at"]) - float(plain_cfg["done_at"]), "the 머루 막걸리's boil has a shorter done window than a plain boil")
+	check(K1Data.gauge_config(camp, {"type": "add"}, "add").is_empty() and K1Data.gauge_config(camp, {"type": "grate"}, "grate").is_empty(), "add and grate have no gauge")
+	for t in ["boil", "stir", "roast"]:
+		var c: Dictionary = camp["gauge"][t]
+		check(0.0 < float(c["done_at"]) and float(c["done_at"]) < float(c["slightly_burnt_at"]) and float(c["slightly_burnt_at"]) < float(c["charred_at"]), "%s: the thresholds come in order" % t)
+
+	# ---- Every recipe, cooked right, gives the full dish ----
+	for rid in K1_RECIPES:
+		var bag := _k1_bag(camp)
+		var belt = _k1_belt(["jipge", "eomuk_kkochi"])
+		var run = K1Run.new(camp, rid, bag, _k1_all_cookware(), belt)
+		check(run.start()["ok"] and run.phase != K1Run.IDLE, "%s: starts with every cookware and tool" % rid)
+		_k1_drive(run, camp)
+		check(run.phase == K1Run.FINISHED and run.result["status"] == "full" and run.result["item"] == camp["recipes"][rid]["items"]["full"], "%s: cooked right gives the full dish (%s)" % [rid, str(run.result.get("status"))])
+		check(bag.count(run.result["item"]) == 1, "%s: the dish is in the bag" % rid)
+		check(not run.result["wrong_missing"], "%s: no wrong missing part" % rid)
+		check(run.result["completed"] == (rid in ["gosariguk", "bingtteok", "beombeok", "meoru_makgeolli", "ssanghwa_namul"]), "%s: completed is reported exactly when a missing part was guessed right" % rid)
+		var spent := 0
+		for id in camp["ingredients"]:
+			spent += 2 - bag.count(String(id))
+		var wanted := 0
+		for st in camp["recipes"][rid]["steps"]:
+			wanted += (st.get("items", []) as Array).size()
+			if st.has("missing"):
+				wanted += 1 if st["missing"].has("any") else (st["missing"]["all"] as Array).size()
+		check(spent == wanted, "%s: one of each ingredient is taken (%d)" % [rid, wanted])
+		check(belt.count("jipge") == 1 and belt.count("eomuk_kkochi") == 1, "%s: the tools are not used up" % rid)
+	var s_boil := _k1_bag(camp)
+	var run_boil = _k1_started(camp, "sirocha", s_boil)
+	_k1_drive(run_boil, camp, {}, {}, {1: "boil"})
+	check(run_boil.result["status"] == "full" and run_boil.result["steps"][1]["type"] == "boil", "the 시로미차 can be boiled instead of steeped")
+	# Every right missing guess works.
+	for rid in ["gosariguk", "bingtteok", "beombeok", "meoru_makgeolli"]:
+		for st in camp["recipes"][rid]["steps"]:
+			if st.has("missing"):
+				for id in st["missing"]["any"]:
+					var bag := _k1_bag(camp)
+					var run = _k1_started(camp, rid, bag)
+					_k1_drive(run, camp, {_k1_missing_index(camp, rid): [id]})
+					check(run.result["status"] == "full" and run.result["completed"], "%s: %s is a right missing part" % [rid, id])
+
+	# ---- Every gauge result ----
+	for rid in ["gosariguk", "dotorimuk", "bingtteok", "gungoguma"]:
+		var recipe: Dictionary = camp["recipes"][rid]
+		for gi in recipe["steps"].size():
+			var gstep: Dictionary = recipe["steps"][gi]
+			var gtype: String = gstep["type"]
+			if not bool(camp["step_types"][gtype]["gauge"]):
+				continue
+			var c: Dictionary = K1Data.gauge_config(camp, gstep, gtype)
+			var cases := {"raw": [0.5, "plain"], "done": [float(c["done_at"]) + 0.01, "full"]}
+			if c.has("charred_at"):
+				cases["slightly_burnt"] = [float(c["slightly_burnt_at"]) + 0.01, "plain"]
+				cases["charred"] = [float(c["charred_at"]) + 0.01, "charcoal"]
+			else:
+				cases["late"] = [10000.0, "full"]
+			for quality in cases:
+				var bag := _k1_bag(camp)
+				var run = _k1_started(camp, rid, bag)
+				_k1_drive(run, camp, {}, {gi: cases[quality][0]})
+				check(run.result["status"] == cases[quality][1], "%s, step %d (%s) %s gives %s (%s)" % [rid, gi + 1, gtype, quality, cases[quality][1], str(run.result.get("status"))])
+				if cases[quality][1] == "charcoal":
+					check(run.result["item"] == "charcoal" and bag.count("charcoal") == 1 and bag.count(camp["recipes"][rid]["items"]["full"]) == 0, "%s: charcoal in the bag, no dish" % rid)
+				if cases[quality][1] == "plain":
+					check(bag.count(camp["recipes"][rid]["items"]["plain"]) == 1 and bag.count(camp["recipes"][rid]["items"]["full"]) == 0, "%s: the plain dish in the bag" % rid)
+	# Charcoal beats plain: one raw step and one charred step.
+	var mix_bag := _k1_bag(camp)
+	var mix = _k1_started(camp, "gosariguk", mix_bag)
+	_k1_drive(mix, camp, {}, {1: 0.5, 3: 100.0})
+	check(mix.result["status"] == "charcoal" and mix.result["steps"][1]["quality"] == "raw" and mix.result["steps"][3]["quality"] == "charred", "a raw step and a charred step: charcoal")
+	check(mix.result["completed"], "a charred dish still reports the right missing part")
+	# The steep of the 도토리묵 never burns; the 머루 막걸리 burns quickly.
+	var late_bag := _k1_bag(camp)
+	var late = _k1_started(camp, "dotorimuk", late_bag)
+	_k1_drive(late, camp, {}, {1: 99999.0})
+	check(late.result["status"] == "full" and late.result["steps"][1]["quality"] == "done", "a very long steep is still done")
+	var quick_bag := _k1_bag(camp)
+	var quick = _k1_started(camp, "meoru_makgeolli", quick_bag)
+	_k1_drive(quick, camp, {}, {2: float(K1Data.gauge_config(camp, meoru_step, "boil")["slightly_burnt_at"]) + 0.01})
+	check(quick.result["status"] == "plain", "the 머루 막걸리 boiled a little long is plain")
+
+	# ---- Freeze and resume inside a run ----
+	var fz_bag := _k1_bag(camp)
+	var fz = _k1_started(camp, "gungoguma", fz_bag)
+	fz.add_item("goguma")
+	check(fz.phase == K1Run.READY and fz.begin_gauge()["ok"] and fz.phase == K1Run.GAUGE, "(setup) the 군고구마's roast has started")
+	fz.tick(3.0)
+	fz.freeze()
+	fz.tick(100.0)
+	check(is_equal_approx(fz.gauge.seconds, 3.0) and fz.gauge.state() == "raw", "a frozen roast does not cook")
+	fz.resume()
+	fz.tick(float(camp["gauge"]["roast"]["done_at"]) - 3.0 + 0.01)
+	check(fz.gauge.state() == "done", "a resumed roast goes on from where it stopped")
+	var fz_done: Dictionary = fz.finish_step()
+	check(fz_done["ok"] and fz_done["quality"] == "done" and fz.result["status"] == "full", "...and finishes done: the full dish")
+
+	# ---- Right, wrong and half-right guesses ----
+	var wrong_bag := _k1_bag(camp)
+	var wrong = _k1_started(camp, "gosariguk", wrong_bag)
+	_k1_drive(wrong, camp, {2: ["plant_minari"]})
+	check(wrong.result["status"] == "plain" and wrong.result["wrong_missing"] and not wrong.result["completed"], "a wrong thickener gives the plain dish, not completed")
+	check(wrong_bag.count("plant_minari") == 1 and wrong_bag.count("dish_gosariguk_plain") == 1, "the wrong guess is used up")
+	var half_bag := _k1_bag(camp)
+	var half = _k1_started(camp, "ssanghwa_namul", half_bag)
+	half.add_item("ssanghwatang")
+	var first: Dictionary = half.add_item("plant_minari")
+	check(first["ok"] and first["used"] and half.phase == K1Run.ITEMS and half.step_info()["missing_slots"] == 1, "one right green: the step still waits for the second")
+	var second: Dictionary = half.add_item("plant_ma")
+	check(second["ok"] and second["wrong"] and half.phase == K1Run.READY, "a wrong second green is taken and judged wrong")
+	_k1_drive(half, camp)
+	check(half.result["status"] == "plain" and half.result["wrong_missing"] and not half.result["completed"], "one right green and one wrong: plain, not completed")
+	var rev_bag := _k1_bag(camp)
+	var rev = _k1_started(camp, "ssanghwa_namul", rev_bag)
+	_k1_drive(rev, camp, {1: ["plant_gobi", "plant_minari"]})
+	check(rev.result["status"] == "full" and rev.result["completed"], "both greens in the other order are right")
+	var twice_bag := _k1_bag(camp)
+	var twice = _k1_started(camp, "ssanghwa_namul", twice_bag)
+	twice.add_item("ssanghwatang")
+	twice.add_item("plant_minari")
+	var again: Dictionary = twice.add_item("plant_minari")
+	check(not again["ok"] and again["reason"] == "already_used" and twice_bag.count("plant_minari") == 1 and twice.step_info()["missing_slots"] == 1, "the same green twice is refused and kept: one of each ingredient per dish")
+	for rid in ["bingtteok", "beombeok", "meoru_makgeolli"]:
+		var any_bag := _k1_bag(camp)
+		var any_run = _k1_started(camp, rid, any_bag)
+		var any_step := _k1_missing_index(camp, rid)
+		var wrong_one := "plant_gobi"
+		_k1_drive(any_run, camp, {any_step: [wrong_one]})
+		check(any_run.result["status"] == "plain" and not any_run.result["completed"], "%s: a wrong guess (%s) gives the plain dish" % [rid, wrong_one])
+	var two_wrong_bag := _k1_bag(camp)
+	var two_wrong = _k1_started(camp, "ssanghwa_namul", two_wrong_bag)
+	_k1_drive(two_wrong, camp, {1: ["plant_ma", "dotori"]})
+	check(two_wrong.result["status"] == "plain", "two wrong greens: plain")
+
+	# ---- Refused items are kept ----
+	var ref_bag := _k1_bag(camp, {"ddeok": 3, "empty_bottle": 1})
+	var ref = _k1_started(camp, "gosariguk", ref_bag)
+	var denied: Dictionary = ref.add_item("plant_ma")
+	check(not denied["ok"] and denied["reason"] == "wrong_item" and not denied["used"] and ref_bag.count("plant_ma") == 2 and ref.phase == K1Run.ITEMS, "a wrong item for a part the note gives (step 1 wants 고사리) is refused and kept")
+	for id in ["ddeok", "empty_bottle", "charcoal", "dish_gosariguk"]:
+		var held := ref_bag.count(id)
+		var no_ingredient: Dictionary = ref.add_item(id)
+		check(not no_ingredient["ok"] and no_ingredient["reason"] == "not_ingredient" and ref_bag.count(id) == held, "%s is no ingredient: refused and kept" % id)
+	check(not ref.add_item("nope")["ok"] and ref_bag.count("plant_gosari") == 2, "an unknown id is refused")
+	ref_bag.remove("plant_gosari", 2)
+	var absent: Dictionary = ref.add_item("plant_gosari")
+	check(not absent["ok"] and absent["reason"] == "not_held" and ref.phase == K1Run.ITEMS, "an ingredient the bag does not hold is refused")
+	ref_bag.add("plant_gosari", 2)
+	check(ref.add_item("plant_gosari")["ok"] and ref.phase == K1Run.READY, "the right item is taken, and the boil is ready")
+	var late_add: Dictionary = ref.add_item("plant_ma")
+	check(not late_add["ok"] and late_add["reason"] == "not_adding" and ref_bag.count("plant_ma") == 2, "nothing goes in while a step is cooking: refused and kept")
+	var bite := ref.begin_gauge("stir")
+	check(not bite["ok"] and bite["reason"] == "wrong_type" and ref.phase == K1Run.READY, "a gauge of another type is refused")
+	check(not ref.act()["ok"] and ref.act()["reason"] == "needs_gauge", "a gauge step is not done by act()")
+	check(not ref.finish_step()["ok"], "no step finishes before its gauge has started")
+	ref.begin_gauge()
+	check(not ref.begin_gauge()["ok"], "the gauge starts once")
+	ref.tick(10.0)
+	ref.finish_step()
+	var dup: Dictionary = ref.add_item("plant_gosari")
+	check(not dup["ok"] and dup["reason"] == "already_used" and ref_bag.count("plant_gosari") == 1, "a second 고사리 in the same dish is refused and kept")
+	var grate_bag := _k1_bag(camp)
+	var grate_run = _k1_started(camp, "bingtteok", grate_bag)
+	check(grate_run.add_item("plant_ma")["ok"] and grate_run.phase == K1Run.ITEMS and grate_run.step_info()["items_left"] == ["dotori"], "the 빙떡's grate takes both its items, in any order")
+	check(not grate_run.add_item("plant_gosari")["ok"] and grate_bag.count("plant_gosari") == 2, "the filling does not go in the grate step")
+	grate_run.add_item("dotori")
+	check(grate_run.phase == K1Run.READY and not grate_run.begin_gauge()["ok"] and grate_run.act()["ok"], "the grate step is done by act()")
+	var pure = _k1_started(camp, "beombeok", _k1_bag(camp))
+	pure.add_item("goguma")
+	pure.begin_gauge()
+	pure.tick(8.01)
+	pure.finish_step()
+	check(pure.phase == K1Run.READY and pure.step()["type"] == "grate" and pure.step_info()["items_left"].is_empty(), "the 범벅's second step is a bare grate")
+	pure.act()
+	check(pure.phase == K1Run.ITEMS and pure.step_info()["missing_slots"] == 1, "...then the missing part")
+	pure.abandon()
+	check(pure.phase == K1Run.ABANDONED and not pure.add_item("dotori")["ok"], "an abandoned run takes nothing more")
+
+	# ---- Missing cookware or tools ----
+	var gear_cases := [
+		["gosariguk", ["pot"], [], true], ["gosariguk", [], [], false], ["gosariguk", ["stones", "hot_rock", "coals"], ["jipge", "eomuk_kkochi"], false],
+		["dotorimuk", ["pot", "stones"], ["jipge"], true], ["dotorimuk", ["pot"], ["jipge"], false], ["dotorimuk", ["pot", "stones"], [], false], ["dotorimuk", ["stones"], ["jipge"], false],
+		["bingtteok", ["hot_rock"], [], true], ["bingtteok", ["pot", "stones", "coals"], ["jipge", "eomuk_kkochi"], false],
+		["gungoguma", ["coals"], ["eomuk_kkochi"], true], ["gungoguma", ["coals"], ["jipge"], false], ["gungoguma", ["pot", "hot_rock"], ["eomuk_kkochi"], false], ["gungoguma", ["coals"], [], false],
+		["beombeok", ["pot"], [], true], ["beombeok", ["stones"], ["jipge"], false], ["meoru_makgeolli", ["pot"], [], true], ["meoru_makgeolli", [], [], false],
+		["ssanghwa_namul", ["pot"], [], true], ["ssanghwa_namul", ["hot_rock", "coals"], ["eomuk_kkochi"], false],
+	]
+	for entry in gear_cases:
+		var gear_bag := _k1_bag(camp)
+		var gear_run := K1Run.new(camp, entry[0], gear_bag, entry[1], _k1_belt(entry[2]))
+		var gear_start: Dictionary = gear_run.start()
+		check(gear_start["ok"] == entry[3], "%s with %s and %s: %s" % [entry[0], str(entry[1]), str(entry[2]), "starts" if entry[3] else "does not start"])
+		if not entry[3]:
+			check(gear_start["reason"] == "missing_gear" and gear_run.phase == K1Run.IDLE and not gear_start["missing"].is_empty(), "%s: refused with what is missing" % entry[0])
+			check(not gear_run.add_item("plant_gosari")["ok"] and gear_bag.count("plant_gosari") == 2, "%s: nothing is taken before it starts" % entry[0])
+	var missing_report: Dictionary = K1Run.new(camp, "dotorimuk", Inventory.new(), ["pot"], _k1_belt([])).start()
+	check(missing_report["missing"] == [{"cookware": ["stones"], "tools": ["jipge"]}], "the report names what is missing: %s" % str(missing_report["missing"]))
+	check(K1Run.new(camp, "sirocha", _k1_bag(camp), ["pot"], _k1_belt([])).start()["ok"], "the 시로미차 works with a pot alone")
+	check(K1Run.new(camp, "sirocha", _k1_bag(camp), ["stones"], _k1_belt(["jipge"])).start()["ok"], "the 시로미차 works with stones and tongs")
+	check(not K1Run.new(camp, "sirocha", _k1_bag(camp), ["stones"], _k1_belt([])).start()["ok"], "stones without tongs are not enough, not even for a 시로미차")
+	check(not K1Run.new(camp, "sirocha", _k1_bag(camp), [], _k1_belt(["jipge"])).start()["ok"], "tongs alone are not enough either")
+	check(not K1Run.new(camp, "nope", _k1_bag(camp), ["pot"], _k1_belt([])).start()["ok"], "an unknown recipe does not start")
+	check(K1Run.new(camp, "gosariguk", _k1_bag(camp), ["pot"], null).start()["ok"], "a recipe that needs no tool starts with no belt")
+	var twice_start = K1Run.new(camp, "gosariguk", _k1_bag(camp), ["pot"], null)
+	twice_start.start()
+	check(not twice_start.start()["ok"], "a run starts once")
+
+	# ---- Eating: hearts, the cap, plain and full ----
+	_k1_state(who, {}, "", 4)
+	GameState.inventory.add("dish_beombeok", 1)
+	GameState.inventory.add("dish_ssanghwa_namul", 2)
+	GameState.inventory.add("dish_gosariguk_plain", 1)
+	var e1 := _k1_eat(who, "dish_beombeok")
+	check(e1["ok"] and e1["units_added"] == 2 and GameState.heart_units[who] == 6 and e1["restored"] == null and GameState.inventory.count("dish_beombeok") == 0, "the 범벅 adds 2 half hearts and is eaten up")
+	var e2 := _k1_eat(who, "dish_ssanghwa_namul")
+	check(e2["ok"] and e2["units_added"] == 4 and GameState.heart_units[who] == 10, "the 쌍화탕 나물국 adds 4")
+	var e3 := _k1_eat(who, "dish_ssanghwa_namul")
+	check(e3["ok"] and e3["units_added"] == 0 and GameState.heart_units[who] == 10 and GameState.inventory.count("dish_ssanghwa_namul") == 0, "at 10 units nothing is added, the dish is still eaten")
+	GameState.heart_units[who] = 9
+	GameState.inventory.add("dish_gungoguma", 1)
+	var e4 := _k1_eat(who, "dish_gungoguma")
+	check(e4["units_added"] == 1 and GameState.heart_units[who] == 10, "9 plus 1 reaches the cap of 10 exactly")
+	GameState.heart_units[who] = 9
+	GameState.inventory.add("dish_beombeok", 1)
+	var e5 := _k1_eat(who, "dish_beombeok")
+	check(e5["units_added"] == 1 and GameState.heart_units[who] == 10 and e5["hearts_before"] == 9 and e5["hearts_after"] == 10, "9 plus 2 is capped at 10, and only 1 is reported added")
+	check(GameState.heart_units[other] == GameState.max_units(), "the partner's hearts are untouched")
+	var plain_lost := {"hand": ["left"], "foot": ["right"]}
+	_k1_state(who, plain_lost, "", 4)
+	GameState.inventory.add("dish_gosariguk_plain", 1)
+	var ep := _k1_eat(who, "dish_gosariguk_plain")
+	check(ep["ok"] and ep["units_added"] == 1 and ep["restored"] == null and not ep["full"] and GameState.carried_of(who)["lost"] == plain_lost, "a plain dish gives hearts only: nothing grows back")
+	var echarcoal := _k1_eat(who, "charcoal")
+	check(not echarcoal["ok"] and echarcoal["reason"] == "not_a_dish", "charcoal is no dish")
+	GameState.inventory.add("charcoal", 1)
+	check(not _k1_eat(who, "charcoal")["ok"] and GameState.inventory.count("charcoal") == 1, "...and stays in the bag")
+	check(not _k1_eat(who, "plant_ma")["ok"] and not _k1_eat(who, "makgeolli")["ok"] and not _k1_eat(who, "dish_gungoguma")["ok"], "a plant, an elixir and a dish not held are not eaten")
+	GameState.inventory.add("dish_meoru_makgeolli", 1)
+	var em := _k1_eat(who, "dish_meoru_makgeolli")
+	check(em["ok"] and em["effect"] == "dizzy" and em["units_added"] == 1, "the 머루 막걸리 reports the dizzy effect")
+	GameState.inventory.add("dish_gosariguk", 1)
+	var eg := _k1_eat(who, "dish_gosariguk")
+	check(eg["effect"] == "", "other dishes have no effect")
+
+	# ---- Regrowth: which part, which side, in what order ----
+	_k1_state(who, {"hand": ["left", "right"], "foot": ["right"], "ear": ["left", "right"]}, "", 2)
+	GameState.inventory.add("dish_gosariguk", 4)
+	var order: Array = []
+	for i in 4:
+		var r := _k1_eat(who, "dish_gosariguk")
+		order.append(r["restored"] if r["restored"] == null else "%s:%s" % [r["restored"]["part"], r["restored"]["side"]])
+	check(order == ["hand:left", "hand:right", "foot:right", null], "the 고사리국 grows back the hand (left, then right), then the foot, then nothing: %s" % str(order))
+	check(GameState.carried_of(who)["lost"] == {"ear": ["left", "right"]}, "only what the dish heals came back")
+	# Hand needs the arm.
+	_k1_state(who, _k1_lost_hand_arm(), "", 2)
+	GameState.inventory.add("dish_gosariguk", 3)
+	GameState.inventory.add("dish_gungoguma", 1)
+	var blocked := _k1_eat(who, "dish_gosariguk")
+	check(blocked["ok"] and blocked["restored"] == null and blocked["units_added"] == 1 and blocked["blocked"] == [{"part": "hand", "side": "left", "blocked_by": "arm"}], "a hand on no arm: hearts only, the hand is blocked by the arm: %s" % str(blocked["blocked"]))
+	check(GameState.carried_of(who)["lost"] == _k1_lost_hand_arm() and GameState.inventory.count("dish_gosariguk") == 2, "...the dish is eaten, the parts stay lost")
+	var arm_back := _k1_eat(who, "dish_gungoguma")
+	check(arm_back["restored"] == {"part": "arm", "side": "left"} and GameState.carried_of(who)["lost"] == {"hand": ["left"]}, "the 군고구마 returns the arm")
+	check(arm_back["blocked"] == [], "...nothing of the 군고구마's parts is blocked")
+	var hand_back := _k1_eat(who, "dish_gosariguk")
+	check(hand_back["restored"] == {"part": "hand", "side": "left"} and GameState.carried_of(who)["lost"] == {}, "only now the 고사리국 returns the hand: a returned arm did not bring it back")
+	# A hand with the arm on the other side is not blocked.
+	_k1_state(who, {"arm": ["right"], "hand": ["right", "left"]}, "", 2)
+	GameState.inventory.add("dish_gosariguk", 1)
+	var other_side := _k1_eat(who, "dish_gosariguk")
+	check(other_side["restored"] == {"part": "hand", "side": "left"} and other_side["blocked"] == [{"part": "hand", "side": "right", "blocked_by": "arm"}], "the left hand grows back, the right hand waits for the right arm")
+	# The foot needs the leg; arm before leg in the 군고구마.
+	_k1_state(who, {"leg": ["left"], "foot": ["left"]}, "", 2)
+	GameState.inventory.add("dish_gosariguk", 1)
+	GameState.inventory.add("dish_gungoguma", 2)
+	var foot_wait := _k1_eat(who, "dish_gosariguk")
+	check(foot_wait["restored"] == null and foot_wait["blocked"][0]["blocked_by"] == "leg", "a foot on no leg waits")
+	var leg_back := _k1_eat(who, "dish_gungoguma")
+	check(leg_back["restored"] == {"part": "leg", "side": "left"}, "the leg comes back")
+	_k1_state(who, {"arm": ["left", "right"], "leg": ["left"]}, "", 2)
+	GameState.inventory.add("dish_gungoguma", 3)
+	var picks: Array = []
+	for i in 3:
+		var r := _k1_eat(who, "dish_gungoguma")
+		picks.append("%s:%s" % [r["restored"]["part"], r["restored"]["side"]])
+	check(picks == ["arm:left", "arm:right", "leg:left"], "the 군고구마 goes arm (left, right), then leg: %s" % str(picks))
+	# Jaw, tooth, tongue.
+	_k1_state(who, {"jaw": [""], "tooth": [""], "tongue": [""]}, "", 2)
+	GameState.inventory.add("dish_dotorimuk", 3)
+	var jaw1 := _k1_eat(who, "dish_dotorimuk")
+	check(jaw1["restored"] == {"part": "jaw", "side": ""} and jaw1["blocked"].size() == 1 and jaw1["blocked"][0] == {"part": "tooth", "side": "", "blocked_by": "jaw"}, "the 도토리묵 returns the jaw first; the tooth was waiting for it")
+	var jaw2 := _k1_eat(who, "dish_dotorimuk")
+	check(jaw2["restored"] == {"part": "tooth", "side": ""} and GameState.carried_of(who)["lost"] == {"tongue": [""]}, "...then the tooth")
+	var jaw3 := _k1_eat(who, "dish_dotorimuk")
+	check(jaw3["restored"] == null and jaw3["blocked"] == [] and GameState.carried_of(who)["lost"] == {"tongue": [""]}, "no dish but the 시로미차 heals the tongue")
+	_k1_state(who, {"jaw": [""], "tooth": [""], "tongue": [""]}, "", 2)
+	GameState.inventory.add("dish_sirocha", 3)
+	var tongue_wait := _k1_eat(who, "dish_sirocha", "tongue", "")
+	check(not tongue_wait["ok"] and tongue_wait["reason"] == "part_not_available" and GameState.inventory.count("dish_sirocha") == 3, "the 시로미차 can't grow a tongue on no jaw either: refused, kept")
+	check(_k1_eat(who, "dish_sirocha", "jaw")["restored"] == {"part": "jaw", "side": ""} and _k1_eat(who, "dish_sirocha", "tongue")["restored"] == {"part": "tongue", "side": ""}, "jaw first, then the tongue by choice")
+	# Sides and auto choice among parts.
+	_k1_state(who, {"ear": ["right", "left"], "nose": [""]}, "", 2)
+	GameState.inventory.add("dish_ssanghwa_namul", 3)
+	var ears: Array = []
+	for i in 3:
+		var r := _k1_eat(who, "dish_ssanghwa_namul")
+		ears.append("%s:%s" % [r["restored"]["part"], r["restored"]["side"]])
+	check(ears == ["nose:", "ear:left", "ear:right"], "the 쌍화탕 나물국 goes nose, then the left ear, then the right (whatever order they were lost in): %s" % str(ears))
+	_k1_state(who, {"eye": ["right"], "waist": [""], "shoulder": ["left"], "forehead": [""], "cheek": [""]}, "", 2)
+	GameState.inventory.add("dish_meoru_makgeolli", 1)
+	GameState.inventory.add("dish_beombeok", 2)
+	GameState.inventory.add("dish_bingtteok", 2)
+	check(_k1_eat(who, "dish_meoru_makgeolli")["restored"] == {"part": "eye", "side": "right"}, "the 머루 막걸리 returns the eye (the right one, as only it was lost)")
+	check(_k1_eat(who, "dish_beombeok")["restored"] == {"part": "waist", "side": ""} and _k1_eat(who, "dish_beombeok")["restored"] == {"part": "shoulder", "side": "left"}, "the 범벅 returns waist then shoulder")
+	check(_k1_eat(who, "dish_bingtteok")["restored"] == {"part": "forehead", "side": ""} and _k1_eat(who, "dish_bingtteok")["restored"] == {"part": "cheek", "side": ""}, "the 빙떡 returns forehead then cheek")
+	# A dish does not heal what it does not list.
+	_k1_state(who, {"mouth": [""], "eye": ["left"]}, "", 2)
+	GameState.inventory.add("dish_gosariguk", 1)
+	var nothing := _k1_eat(who, "dish_gosariguk")
+	check(nothing["ok"] and nothing["restored"] == null and nothing["blocked"] == [] and GameState.carried_of(who)["lost"] == {"mouth": [""], "eye": ["left"]}, "nothing the dish lists is lost: hearts only")
+	# The 시로미차 (alive): the player's choice.
+	_k1_state(who, {"ear": ["left", "right"], "mouth": [""], "arm": ["right"], "hand": ["right"]}, "", 2)
+	GameState.inventory.add("dish_sirocha", 6)
+	var ask := _k1_eat(who, "dish_sirocha")
+	check(not ask["ok"] and ask["reason"] == "choice_needed" and GameState.inventory.count("dish_sirocha") == 6 and GameState.heart_units[who] == 2, "with something to grow back, the 시로미차 asks for a choice: refused, kept, no hearts yet")
+	check(ask["options"] == [{"part": "ear", "side": "left"}, {"part": "ear", "side": "right"}, {"part": "mouth", "side": ""}, {"part": "arm", "side": "right"}] and ask["blocked"] == [{"part": "hand", "side": "right", "blocked_by": "arm"}], "...and lists the options and what is blocked: %s" % str(ask["options"]))
+	check(K1Eat.options(camp, GameState, who, "dish_sirocha")["options"] == ask["options"], "options() gives the same list")
+	var hand_try := _k1_eat(who, "dish_sirocha", "hand", "right")
+	check(not hand_try["ok"] and hand_try["reason"] == "part_not_available" and GameState.inventory.count("dish_sirocha") == 6, "a hand on no arm can't be chosen: refused, kept")
+	var not_lost := _k1_eat(who, "dish_sirocha", "nose")
+	check(not not_lost["ok"] and GameState.inventory.count("dish_sirocha") == 6, "a part that is not lost can't be chosen")
+	var wrong_side := _k1_eat(who, "dish_sirocha", "arm", "left")
+	check(not wrong_side["ok"], "a side that is not lost can't be chosen")
+	var chose := _k1_eat(who, "dish_sirocha", "mouth")
+	check(chose["ok"] and chose["restored"] == {"part": "mouth", "side": ""} and GameState.heart_units[who] == 3 and chose["units_added"] == 1 and chose["full"], "the mouth, by choice: grown back, one unit")
+	var ear_any := _k1_eat(who, "dish_sirocha", "ear")
+	check(ear_any["restored"] == {"part": "ear", "side": "left"}, "a paired part with no side takes the left first")
+	var ear_right := _k1_eat(who, "dish_sirocha", "ear", "right")
+	check(ear_right["restored"] == {"part": "ear", "side": "right"}, "or the side asked for")
+	_k1_eat(who, "dish_sirocha", "arm", "right")
+	var hand_now := _k1_eat(who, "dish_sirocha", "hand", "right")
+	check(hand_now["restored"] == {"part": "hand", "side": "right"} and GameState.carried_of(who)["lost"] == {}, "arm first, then the hand")
+	var nothing_lost := _k1_eat(who, "dish_sirocha")
+	check(nothing_lost["ok"] and nothing_lost["restored"] == null and nothing_lost["units_added"] == 1, "nothing lost: the 시로미차 is hearts only, with no choice asked")
+	_k1_state(who, {"mouth": [""]}, "", 2)
+	GameState.inventory.add("dish_sirocha_plain", 1)
+	var plain_s := _k1_eat(who, "dish_sirocha_plain")
+	check(plain_s["ok"] and plain_s["restored"] == null and plain_s["units_added"] == 1 and GameState.carried_of(who)["lost"] == {"mouth": [""]}, "a plain 시로미차 is hearts only, and asks nothing")
+
+	# ---- A dead traveler: only a full 시로미차 ----
+	for cause in ["head", "neck", "belly", "bleed_out"]:
+		var lost := {"arm": ["left"], "hand": ["left"]}
+		if cause != "bleed_out":
+			lost[cause] = [""]
+		_k1_state(who, lost, cause)
+		check(GameState.heart_units[who] == 0 and GameState.carried_of(who)["death_cause"] == cause, "(setup) %s is dead of %s" % [who, cause])
+		GameState.inventory.add("dish_sirocha", 1)
+		var rv := _k1_eat(who, "dish_sirocha")
+		var left_lost := lost.duplicate(true)
+		left_lost.erase(cause)
+		check(rv["ok"] and rv["revived"] and GameState.carried_of(who)["death_cause"] == "" and GameState.heart_units[who] == 1 and GameState.is_alive(who), "%s: a full 시로미차 revives, with its 1 unit" % cause)
+		check(GameState.carried_of(who)["lost"] == left_lost, "%s: the fatal part is back (not for a bleed out), the other lost parts stay lost: %s" % [cause, str(GameState.carried_of(who)["lost"])])
+		check((rv["restored"] == null) == (cause == "bleed_out") and (cause == "bleed_out" or rv["restored"] == {"part": cause, "side": ""}), "%s: the result names the fatal part restored" % cause)
+		check(GameState.inventory.count("dish_sirocha") == 0 and rv["units_added"] == 1, "%s: the dish is used up" % cause)
+		check(GameState.heart_units[other] == GameState.max_units() and GameState.carried_of(other)["death_cause"] == "", "%s: the partner is untouched" % cause)
+	# Refusals on a corpse: every other dish, both items.
+	_k1_state(who, {"neck": [""], "arm": ["left"]}, "neck")
+	for rid in K1_RECIPES:
+		for kind in ["full", "plain"]:
+			var item_id: String = camp["recipes"][rid]["items"][kind]
+			if item_id == "dish_sirocha":
+				continue
+			GameState.inventory.add(item_id, 1)
+			var no := _k1_eat(who, item_id)
+			check(not no["ok"] and no["reason"] == "dead_needs_full_revive" and GameState.inventory.count(item_id) == 1, "%s on a corpse: refused and kept" % item_id)
+	check(GameState.heart_units[who] == 0 and GameState.carried_of(who)["death_cause"] == "neck" and GameState.carried_of(who)["lost"] == {"neck": [""], "arm": ["left"]}, "the corpse is as it was")
+	GameState.inventory.add("charcoal", 1)
+	check(not _k1_eat(who, "charcoal")["ok"] and GameState.inventory.count("charcoal") == 1, "charcoal on a corpse is no dish")
+	var pl := _k1_eat(who, "dish_sirocha_plain")
+	check(not pl["ok"] and pl["reason"] == "dead_needs_full_revive" and GameState.inventory.count("dish_sirocha_plain") == 1 and GameState.carried_of(who)["death_cause"] == "neck", "a PLAIN 시로미차 on a corpse is refused and kept")
+	check(not GameState.is_alive(who), "...they are still dead")
+
+	# ---- A scene restart puts parts and hearts back ----
+	var start_lost := {"arm": ["left"], "hand": ["left"], "ear": ["right"]}
+	_k1_state(who, start_lost, "", 3)
+	GameState.inventory.add("dish_gungoguma", 1)
+	GameState.inventory.add("dish_gosariguk", 1)
+	GameState.begin_scene("k1_scene")
+	var snap_bag := GameState.inventory.snapshot()
+	_k1_eat(who, "dish_gungoguma")
+	_k1_eat(who, "dish_gosariguk")
+	check(GameState.carried_of(who)["lost"] == {"ear": ["right"]}, "(setup) eating changed the lost parts: %s" % str(GameState.carried_of(who)["lost"]))
+	check(GameState.heart_units[who] == 5, "(setup) and the hearts: 3 + 1 + 1")
+	GameState.restart_scene()
+	check(GameState.carried_of(who)["lost"] == start_lost and GameState.heart_units[who] == 3 and GameState.inventory.snapshot() == snap_bag, "a restart brings back the lost parts, the hearts and the uneaten dishes")
+	_k1_state(who, {"arm": ["left"], "belly": [""]}, "belly")
+	GameState.inventory.add("dish_sirocha", 1)
+	GameState.begin_scene("k1_dead")
+	check(_k1_eat(who, "dish_sirocha")["revived"] and GameState.is_alive(who), "(setup) revived in the scene")
+	GameState.restart_scene()
+	check(GameState.carried_of(who)["death_cause"] == "belly" and GameState.heart_units[who] == 0 and GameState.carried_of(who)["lost"] == {"arm": ["left"], "belly": [""]} and GameState.inventory.count("dish_sirocha") == 1, "a restart puts the dead back dead, the belly gone, the tea in the bag")
+
+	# ---- A second mountain's recipe works from data alone ----
+	var fake := {
+		"step_types": {"add": {"gauge": false}, "steep": {"gauge": true, "burns": false}, "stir": {"gauge": true, "burns": true}},
+		"gauge": {"stir": {"done_at": 2.0, "slightly_burnt_at": 3.0, "charred_at": 4.0}, "steep": {"done_at": 1.0}},
+		"ingredients": ["plant_ma", "plant_gobi", "goguma"],
+		"cookware": ["kettle"],
+		"charcoal": "charcoal",
+		"regrowth": {"tail": {"needs": "spine"}},
+		"recipes": {"fake_stew": {
+			"name_ko": "가짜", "units": 3, "parts": ["tail", "spine"], "part_choice": "auto",
+			"items": {"full": "k1_fake_full", "plain": "k1_fake_plain"},
+			"setups": [{"cookware": ["kettle"], "tools": []}],
+			"steps": [{"type": "add", "items": ["goguma"]}, {"type": "steep"}, {"type": "add", "missing": {"any": ["plant_ma", "plant_gobi"]}}, {"type": "stir", "gauge": {"done_at": 1.5, "slightly_burnt_at": 3.5, "charred_at": 4.5}}]}}}
+	Content.items["k1_fake_full"] = {"id": "k1_fake_full", "kind": "dish", "name_ko": "가짜", "name_en": "Fake stew", "description_en": "_todo"}
+	Content.items["k1_fake_plain"] = {"id": "k1_fake_plain", "kind": "dish", "name_ko": "가짜", "name_en": "Fake stew (plain)", "description_en": "_todo"}
+	var fake_parts := ["tail", "spine"]
+	check(K1Data.problems(fake, Content.items, fake_parts) == [], "(setup) the made-up camp is valid: %s" % str(K1Data.problems(fake, Content.items, fake_parts)))
+	var fake_bag := Inventory.new()
+	fake_bag.add("goguma", 1)
+	fake_bag.add("plant_ma", 1)
+	var fake_run = K1Run.new(fake, "fake_stew", fake_bag, ["kettle"], null)
+	check(fake_run.start()["ok"], "the made-up recipe starts with its kettle")
+	_k1_drive(fake_run, fake)
+	check(fake_run.result["status"] == "full" and fake_run.result["item"] == "k1_fake_full" and fake_run.result["completed"] and fake_bag.count("k1_fake_full") == 1, "...and cooks to its full dish")
+	var fake_bad_bag := Inventory.new()
+	fake_bad_bag.add("goguma", 1)
+	fake_bad_bag.add("plant_ma", 1)
+	var fake_charred = K1Run.new(fake, "fake_stew", fake_bad_bag, ["kettle"], null)
+	fake_charred.start()
+	_k1_drive(fake_charred, fake, {}, {3: 4.2})
+	check(fake_charred.result["status"] == "plain", "its own gauge override works: 4.2 s is only slightly burnt, though the type's default would char it")
+	_k1_state(who, {"tail": [""], "spine": [""]}, "", 4)
+	GameState.inventory.add("k1_fake_full", 2)
+	var fe1 := K1Eat.eat(fake, GameState, who, "k1_fake_full", GameState.inventory)
+	check(fe1["ok"] and fe1["units_added"] == 3 and fe1["restored"] == {"part": "spine", "side": ""} and fe1["blocked"] == [{"part": "tail", "side": "", "blocked_by": "spine"}] and GameState.heart_units[who] == 7, "the made-up dish: 3 units, the spine first, the tail was waiting")
+	var fe2 := K1Eat.eat(fake, GameState, who, "k1_fake_full", GameState.inventory)
+	check(fe2["restored"] == {"part": "tail", "side": ""} and GameState.heart_units[who] == 10, "...then the tail, hearts capped at 10")
+	check(K1Data.of_mountain("hallasan")["recipes"].has("gosariguk") and not fake["recipes"].has("gosariguk"), "the two camps are separate data")
+	Content.items.erase("k1_fake_full")
+	Content.items.erase("k1_fake_plain")
+	_bare_hike()
+	_section_done("test_camp_k1")
+
+
+## The index of the step with a missing part in a recipe.
+func _k1_missing_index(camp: Dictionary, rid: String) -> int:
+	var steps: Array = camp["recipes"][rid]["steps"]
+	for i in steps.size():
+		if steps[i].has("missing"):
+			return i
+	return -1
 
 
 func test_music() -> void:

@@ -30,6 +30,23 @@
     {"id": "dotori", "kind": "plant", "name_ko": "도토리", "name_en": "Acorn", "description_en": "Bitter raw. Boars don't mind."},
     {"id": "goguma", "kind": "plant", "name_ko": "고구마", "name_en": "Sweet potato", "description_en": "Steamed, still a little warm."},
     {"id": "sucheop", "kind": "notebook", "name_ko": "수첩", "name_en": "Notebook", "description_en": "A gift from the old lady. The pages smell like incense."},
-    {"id": "hotel_key", "kind": "souvenir", "name_ko": "열쇠", "name_en": "Hotel key", "description_en": "_todo", "droppable": false}
+    {"id": "hotel_key", "kind": "souvenir", "name_ko": "열쇠", "name_en": "Hotel key", "description_en": "_todo", "droppable": false},
+    {"id": "dish_gosariguk", "kind": "dish", "name_ko": "고사리국", "name_en": "Bracken soup", "description_en": "_todo", "recipe": "gosariguk", "plain": false},
+    {"id": "dish_gosariguk_plain", "kind": "dish", "name_ko": "고사리국", "name_en": "Bracken soup (plain)", "description_en": "_todo", "recipe": "gosariguk", "plain": true},
+    {"id": "dish_dotorimuk", "kind": "dish", "name_ko": "도토리묵", "name_en": "Acorn jelly", "description_en": "_todo", "recipe": "dotorimuk", "plain": false},
+    {"id": "dish_dotorimuk_plain", "kind": "dish", "name_ko": "도토리묵", "name_en": "Acorn jelly (plain)", "description_en": "_todo", "recipe": "dotorimuk", "plain": true},
+    {"id": "dish_bingtteok", "kind": "dish", "name_ko": "빙떡", "name_en": "Mountain bingtteok", "description_en": "_todo", "recipe": "bingtteok", "plain": false},
+    {"id": "dish_bingtteok_plain", "kind": "dish", "name_ko": "빙떡", "name_en": "Mountain bingtteok (plain)", "description_en": "_todo", "recipe": "bingtteok", "plain": true},
+    {"id": "dish_beombeok", "kind": "dish", "name_ko": "고구마범벅", "name_en": "Sweet potato mash", "description_en": "_todo", "recipe": "beombeok", "plain": false},
+    {"id": "dish_beombeok_plain", "kind": "dish", "name_ko": "고구마범벅", "name_en": "Sweet potato mash (plain)", "description_en": "_todo", "recipe": "beombeok", "plain": true},
+    {"id": "dish_gungoguma", "kind": "dish", "name_ko": "군고구마", "name_en": "Roast sweet potato", "description_en": "_todo", "recipe": "gungoguma", "plain": false},
+    {"id": "dish_gungoguma_plain", "kind": "dish", "name_ko": "군고구마", "name_en": "Roast sweet potato (plain)", "description_en": "_todo", "recipe": "gungoguma", "plain": true},
+    {"id": "dish_meoru_makgeolli", "kind": "dish", "name_ko": "머루 막걸리", "name_en": "Wild grape makgeolli", "description_en": "_todo", "recipe": "meoru_makgeolli", "plain": false, "effect": "dizzy"},
+    {"id": "dish_meoru_makgeolli_plain", "kind": "dish", "name_ko": "머루 막걸리", "name_en": "Wild grape makgeolli (plain)", "description_en": "_todo", "recipe": "meoru_makgeolli", "plain": true, "effect": "dizzy"},
+    {"id": "dish_sirocha", "kind": "dish", "name_ko": "시로미차", "name_en": "Crowberry tea", "description_en": "_todo", "recipe": "sirocha", "plain": false},
+    {"id": "dish_sirocha_plain", "kind": "dish", "name_ko": "시로미차", "name_en": "Crowberry tea (plain)", "description_en": "_todo", "recipe": "sirocha", "plain": true},
+    {"id": "dish_ssanghwa_namul", "kind": "dish", "name_ko": "쌍화탕 나물국", "name_en": "Ssanghwa green soup", "description_en": "_todo", "recipe": "ssanghwa_namul", "plain": false},
+    {"id": "dish_ssanghwa_namul_plain", "kind": "dish", "name_ko": "쌍화탕 나물국", "name_en": "Ssanghwa green soup (plain)", "description_en": "_todo", "recipe": "ssanghwa_namul", "plain": true},
+    {"id": "charcoal", "kind": "junk", "name_ko": "숯", "name_en": "Charcoal", "description_en": "_todo"}
   ]
 }

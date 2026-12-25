@@ -1124,5 +1124,64 @@
       "difficulty_mult": {"easy": 1.5, "so_so": 1.0, "hard": 0.75},
       "min_seconds": 1.0
     }
+  },
+  "camp": {
+    "_note": "K1: camp cooking data (logic in scenes/camp/). _todo: tune every unit count and every gauge time (seconds); all are placeholders. step_types: gauge = the step has a gauge, burns = it can burn (steep never does: past done_at stays done). gauge: per type, done_at then slightly_burnt_at then charred_at (raw before done_at); a step may override with its own gauge. ingredients: the only items that can go in a dish (never inferred from kind plant). cookware: what a camp can offer. recipe.setups: any one setup (cookware plus tools, tools are needed, not used up) is enough. recipe.steps: type (or_type = either action), items (all needed, each taken from the backpack when added; a wrong item is refused and kept), missing (the part a note leaves out: any = one of these, all = every one of these; a wrong guess is used up and makes a plain dish). recipe.units are half hearts. parts: the body parts the full dish can regrow, in the order the game tries them (or the string any); part_choice auto = the game picks, player = the eater picks. revives: a full dish of this recipe is the only one that works on a dead traveler. effect: carried by both dish items. regrowth: a part grows back only when the part it needs is on (same side).",
+    "step_types": {"add": {"gauge": false}, "grate": {"gauge": false}, "boil": {"gauge": true, "burns": true}, "stir": {"gauge": true, "burns": true}, "roast": {"gauge": true, "burns": true}, "steep": {"gauge": true, "burns": false}},
+    "gauge": {"boil": {"done_at": 8.0, "slightly_burnt_at": 14.0, "charred_at": 20.0}, "stir": {"done_at": 6.0, "slightly_burnt_at": 11.0, "charred_at": 16.0}, "roast": {"done_at": 7.0, "slightly_burnt_at": 12.0, "charred_at": 17.0}, "steep": {"done_at": 10.0}},
+    "ingredients": ["plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "dotori", "goguma", "makgeolli", "ssanghwatang"],
+    "cookware": ["pot", "stones", "hot_rock", "coals"],
+    "charcoal": "charcoal",
+    "regrowth": {"hand": {"needs": "arm"}, "foot": {"needs": "leg"}, "tooth": {"needs": "jaw"}, "tongue": {"needs": "jaw"}},
+    "recipes": {
+      "gosariguk": {"name_ko": "고사리국", "units": 1, "parts": ["hand", "foot"], "part_choice": "auto", "items": {"full": "dish_gosariguk", "plain": "dish_gosariguk_plain"}, "setups": [{"cookware": ["pot"], "tools": []}],
+        "steps": [
+        {"type": "add", "items": ["plant_gosari"]},
+        {"type": "boil"},
+        {"type": "add", "missing": {"any": ["plant_ma", "dotori"]}},
+        {"type": "stir"}
+        ]},
+      "dotorimuk": {"name_ko": "도토리묵", "units": 1, "parts": ["jaw", "tooth"], "part_choice": "auto", "items": {"full": "dish_dotorimuk", "plain": "dish_dotorimuk_plain"}, "setups": [{"cookware": ["pot", "stones"], "tools": ["jipge"]}],
+        "steps": [
+        {"type": "grate", "items": ["dotori"]},
+        {"type": "steep"},
+        {"type": "stir"}
+        ]},
+      "bingtteok": {"name_ko": "빙떡", "units": 1, "parts": ["forehead", "cheek"], "part_choice": "auto", "items": {"full": "dish_bingtteok", "plain": "dish_bingtteok_plain"}, "setups": [{"cookware": ["hot_rock"], "tools": []}],
+        "steps": [
+        {"type": "grate", "items": ["plant_ma", "dotori"]},
+        {"type": "roast"},
+        {"type": "add", "missing": {"any": ["plant_gosari", "plant_minari"]}}
+        ]},
+      "beombeok": {"name_ko": "고구마범벅", "units": 2, "parts": ["waist", "shoulder"], "part_choice": "auto", "items": {"full": "dish_beombeok", "plain": "dish_beombeok_plain"}, "setups": [{"cookware": ["pot"], "tools": []}],
+        "steps": [
+        {"type": "boil", "items": ["goguma"]},
+        {"type": "grate"},
+        {"type": "add", "missing": {"any": ["dotori", "plant_ma"]}},
+        {"type": "stir"}
+        ]},
+      "gungoguma": {"name_ko": "군고구마", "units": 1, "parts": ["arm", "leg"], "part_choice": "auto", "items": {"full": "dish_gungoguma", "plain": "dish_gungoguma_plain"}, "setups": [{"cookware": ["coals"], "tools": ["eomuk_kkochi"]}],
+        "steps": [
+        {"type": "add", "items": ["goguma"]},
+        {"type": "roast"}
+        ]},
+      "meoru_makgeolli": {"name_ko": "머루 막걸리", "units": 1, "parts": ["eye"], "part_choice": "auto", "effect": "dizzy", "items": {"full": "dish_meoru_makgeolli", "plain": "dish_meoru_makgeolli_plain"}, "setups": [{"cookware": ["pot"], "tools": []}],
+        "steps": [
+        {"type": "add", "items": ["makgeolli"]},
+        {"type": "add", "missing": {"any": ["plant_meoru", "plant_siromi"]}},
+        {"type": "boil", "gauge": {"done_at": 6.0, "slightly_burnt_at": 8.0, "charred_at": 10.0}}
+        ]},
+      "sirocha": {"name_ko": "시로미차", "units": 1, "parts": "any", "part_choice": "player", "revives": true, "items": {"full": "dish_sirocha", "plain": "dish_sirocha_plain"}, "setups": [{"cookware": ["pot"], "tools": []}, {"cookware": ["stones"], "tools": ["jipge"]}],
+        "steps": [
+        {"type": "add", "items": ["plant_siromi"]},
+        {"type": "steep", "or_type": "boil"}
+        ]},
+      "ssanghwa_namul": {"name_ko": "쌍화탕 나물국", "units": 4, "parts": ["nose", "ear"], "part_choice": "auto", "items": {"full": "dish_ssanghwa_namul", "plain": "dish_ssanghwa_namul_plain"}, "setups": [{"cookware": ["pot"], "tools": []}],
+        "steps": [
+        {"type": "add", "items": ["ssanghwatang"]},
+        {"type": "add", "missing": {"all": ["plant_minari", "plant_gobi"]}},
+        {"type": "boil"}
+        ]}
+    }
   }
 }
