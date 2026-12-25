@@ -125,6 +125,24 @@
       "device": 1
     },
     {
+      "action": "cook_done_p1",
+      "label": "Player 1 take it off the fire",
+      "slots": [
+        "key",
+        "pad"
+      ],
+      "device": 0
+    },
+    {
+      "action": "cook_done_p2",
+      "label": "Player 2 take it off the fire",
+      "slots": [
+        "key",
+        "pad"
+      ],
+      "device": 1
+    },
+    {
       "action": "spell_open",
       "label": "Spell / drop",
       "slots": [

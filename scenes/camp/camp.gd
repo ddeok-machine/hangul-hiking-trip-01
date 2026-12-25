@@ -51,6 +51,9 @@ const SkyClock := preload("res://scenes/camp/sky_clock.gd")
 const SkyView := preload("res://scenes/camp/sky_view.gd")
 const FireView := preload("res://scenes/camp/fire_view.gd")
 const CampData := preload("res://scenes/camp/camp_data.gd")
+const CookStation := preload("res://scenes/camp/cook_station.gd")
+const CookView := preload("res://scenes/camp/cook_view.gd")
+const CookProps := preload("res://scenes/camp/cook_props.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const SEED_KEY := "camp"
@@ -60,6 +63,7 @@ const WOUNDED_ARG := "--debug-wounded"
 const DEAD_ARG := "--debug-dead"
 const LIT_ARG := "--debug-lit"
 const SKY_ARG := "--debug-sky"
+const LARDER_ARG := "--debug-larder"
 ## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
 ## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
 const WALK := "walk"
@@ -75,6 +79,7 @@ static var debug_kit_override := false
 static var debug_wounded_override := false
 static var debug_dead_override := false
 static var debug_lit_override := false
+static var debug_larder_override := false
 ## Set by tests: > 0 acts as --debug-sky=N.
 static var debug_sky_override := 0.0
 
@@ -118,6 +123,10 @@ var seated: Dictionary = {}  ## id -> true once on their seat
 var fade_layer: CanvasLayer
 var fade_rect: ColorRect
 var glint: Node3D
+var cook_cfg: Dictionary = {}  ## camp.cook
+var stations: Dictionary = {}  ## player number -> CookStation (K3a: only player 1's)
+var cook_views: Dictionary = {}  ## player number -> CookView
+var cook_props  ## CookProps
 var rock_node: MeshInstance3D  ## the rock the pot lies under
 var rock_nodes: Array[MeshInstance3D] = []  ## every rock of a pot spot (the lifted one included)
 var trail_spots: Array[MeshInstance3D] = []  ## blood on the ground
@@ -149,6 +158,10 @@ signal fire_lit
 ## The sky clock reached full night (it stays night; nothing else happens yet).
 signal night_full
 
+## A dish was cooked: the player number and DishRun's result ({status, item, recipe, completed, ...}).
+@warning_ignore("unused_signal")
+signal dish_cooked(num: int, result: Dictionary)
+
 var _ui: Dictionary = {}
 var _float_config: Dictionary = {}
 var _body_cfg: Dictionary = {}
@@ -175,6 +188,7 @@ func _ready() -> void:
 	if config.is_empty():
 		push_error("No camp.walk data for %s" % GameState.game_id)
 		return
+	cook_cfg = CampData.of_mountain(GameState.game_id).get("cook", {})
 	_ui = mountain[String(config["ui_from"])]
 	_disaster = mountain[String(config["body_from"])]
 	_body_cfg = _disaster["scene"]["body"]
@@ -194,6 +208,7 @@ func _ready() -> void:
 	debug_kit = debug_kit_on()
 	_apply_debug_states()  # before the scene-start snapshot, so a restart keeps them
 	_give_debug_kit()
+	_give_debug_larder()
 	GameState.begin_scene(String(config["begin_id"]))  # a pending bank for this scene is applied here
 	_choose_seed()
 	layout = Layout.build(config, camp_seed)
@@ -213,6 +228,7 @@ func _ready() -> void:
 	_build_fuel()
 	_build_note()
 	_build_fire_view()
+	_build_cook()
 	hearts_hud = HeartsHud.new()
 	add_child(hearts_hud)
 	hearts_hud.setup(_ui["hearts_hud"])
@@ -267,6 +283,8 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause"):
 		open_pause_menu()
+		get_viewport().set_input_as_handled()
+	elif phase == SITTING and _cook_input(event):
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("p1_pick"):  # no echo: holding the key acts once
 		pick_nearest(1)
@@ -323,6 +341,8 @@ func player_of(id: String) -> int:
 func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_downed()  # first: control goes to a standing traveler before anybody is driven
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
+	for num in stations:  # (a menu freezes the gauge, the cues and the stones' heat)
+		stations[num].set_frozen(not menus_closed or restarting)
 	if not restarting and menus_closed:
 		if phase == WALK:
 			if is_coop():  # two players: each drives their own traveler, if it stands (a dead one's player does nothing)
@@ -342,6 +362,8 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 			views[id].advance(delta)
 		line_left = maxf(line_left - delta, 0.0)
 		fuel.tick(delta, GameState.tools)
+		for num in stations:
+			stations[num].tick(delta)
 		_tick_glint(delta)
 		if is_lit:
 			fire_view.advance(delta)
@@ -354,6 +376,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	if phase == WALK or phase == SEATING:
 		update_camera(delta)
 	_sync_pot()
+	_sync_cook()
 	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
 
@@ -370,6 +393,10 @@ func debug_wounded_on() -> bool:
 
 func debug_dead_on() -> bool:
 	return debug_dead_override or OS.get_cmdline_user_args().has(DEAD_ARG) or OS.get_cmdline_args().has(DEAD_ARG)
+
+
+func debug_larder_on() -> bool:
+	return debug_larder_override or OS.get_cmdline_user_args().has(LARDER_ARG) or OS.get_cmdline_args().has(LARDER_ARG)
 
 
 func debug_lit_on() -> bool:
@@ -421,6 +448,19 @@ func _give_debug_kit() -> void:
 	for entry in kit_from["debug_kit"]["items"]:
 		GameState.inventory.add(String(entry["item"]), int(entry["count"]))
 	for tool_id in kit_from["debug_kit"]["tools"]:
+		GameState.tools.add(String(tool_id))
+
+
+## --debug-larder: some of every camp ingredient and the tools the recipes ask for, once per hike.
+## Not when a bank is waiting (a real arrival).
+func _give_debug_larder() -> void:
+	if not debug_larder_on() or _debug_blocked or GameState.kits_given.has("camp_debug_larder"):
+		return
+	GameState.kits_given["camp_debug_larder"] = true
+	var larder: Dictionary = cook_cfg["larder"]
+	for id in CampData.of_mountain(GameState.game_id).get("ingredients", []):
+		GameState.inventory.add(String(id), int(larder["count"]))
+	for tool_id in larder["tools"]:
 		GameState.tools.add(String(tool_id))
 
 
@@ -515,6 +555,8 @@ func pot_action(num := 0) -> String:
 func prompt_text(num := 0) -> String:
 	var action := pot_action(num)
 	var text := String(config["prompts"][action]) if action != "" else _site_prompt(num)
+	if phase == SITTING:
+		text = _cook_prompt(num)
 	if text == "":
 		return ""
 	if is_coop():
@@ -563,6 +605,95 @@ func _sync_pot() -> void:
 	else:
 		rock_node.position = rock_at
 		rock_node.rotation = Vector3.ZERO
+
+
+# ---- Cooking at the fire (K3a) ----
+
+## The recipes the players may cook. All of them for now; the one place K4 replaces (a recipe is
+## known once its note has been read).
+func known_recipes() -> Array:
+	return CampData.of_mountain(GameState.game_id).get("recipes", {}).keys()
+
+
+## The cookware the camp can offer now: the pot once it is placed, and the camp's own.
+func cookware_now() -> Array:
+	var out: Array = []
+	if pot != null and pot.is_placed():
+		out.append("pot")
+	out.append_array(cook_cfg["camp_cookware"])
+	return out
+
+
+func _build_cook() -> void:
+	cook_props = CookProps.new()
+	cook_props.setup(cook_cfg["props"])
+	add_child(cook_props)
+	cook_props.position = Vector3(fire_at.x, 0.0, fire_at.y)
+	var host := {
+		"inventory": GameState.inventory,
+		"tools": GameState.tools,
+		"cookware": cookware_now,
+		"known": known_recipes,
+		"name": func(item_id: String) -> String: return GroundItems.name_of(item_id),
+	}
+	var station = CookStation.new(cook_cfg, CampData.of_mountain(GameState.game_id), 1, host)
+	station.finished.connect(_on_dish_finished.bind(1))
+	stations[1] = station
+	var view = CookView.new()
+	add_child(view)
+	view.setup(station, cook_cfg, host["name"], func() -> int: return InputPrompts.DEVICE_PAD if _pad_of[1] else InputPrompts.DEVICE_KEYBOARD)
+	cook_views[1] = view
+
+
+## True while player `num`'s station may be used: seated at the lit fire, a traveler who can act.
+func station_allowed(num: int) -> bool:
+	return stations.has(num) and phase == SITTING and not restarting and can_act(actor_of(num))
+
+
+## Input for the stations: one verb per press of that player's own keys. Only the players who have a
+## station do anything (K3a: player 1; player 2's keys do nothing here).
+func _cook_input(event: InputEvent) -> bool:
+	if restarting or pause_menu.is_open or backpack.is_open:
+		return false
+	for num in stations:
+		var actions: Dictionary = cook_cfg["actions"][str(num)]
+		for verb in ["done", "cancel", "interact", "up", "right", "down", "left"]:
+			if InputPrompts.pressed(event, String(actions[verb])):
+				if not station_allowed(num):
+					return false
+				var did: String = stations[num].handle(verb)
+				_sync_cook()
+				return did != ""
+	return false
+
+
+## The prompt that opens the cooking list ("" when the station is open or none may be used).
+func _cook_prompt(num: int) -> String:
+	var n := _num(num)
+	if not station_allowed(n) or stations[n].is_open():
+		return ""
+	return String(cook_cfg["prompts"]["open"]).replace("{interact}", "p1_pick")
+
+
+func _sync_cook() -> void:
+	if stations.is_empty():
+		return
+	var cooking: Dictionary = {}
+	for num in stations:
+		if stations[num].is_cooking():
+			cooking[actor_of(num)] = true
+		cook_views[num].refresh()
+	for id in views:
+		views[id].set_working(cooking.has(id), float(cook_cfg["arms"]["deg"]), float(cook_cfg["arms"]["hz"]))
+	cook_props.set_active(stations[1].active_prop())
+
+
+func _on_dish_finished(result: Dictionary, num: int) -> void:
+	var item := String(result["item"])
+	var id := actor_of(num)
+	var lift := Vector3(0.0, float(config["float_lift_m"]) - 1.0, 0.0)
+	FloatLabel.make(self, "+1 %s" % GroundItems.name_of(item), travelers[id].global_position + lift, _float_config)
+	dish_cooked.emit(num, result)
 
 
 # ---- Fuel, the note, the ring and the fire (K2b) ----
@@ -1146,6 +1277,9 @@ func _on_pause_chosen(result: String) -> void:
 ## with and the scene is reloaded (the pot lies under the same rock: the seed is kept for the hike).
 func _restart() -> void:
 	GameState.restart_scene()
+	for num in stations:
+		stations[num].reset()
+	_sync_cook()
 	ground_items.clear()
 	backpack.reset()
 	backpack_hud.refresh()

@@ -33,6 +33,10 @@ var _slump_t := -1.0  ## < 0: not slumped; else seconds since slump()
 var _sit_t := -1.0  ## < 0: standing; else seconds since sit()
 var _sit_drop := 0.0
 var _sit_seconds := 0.5
+var _working := false  ## the arms move a little (cooking)
+var _work_u := 0.0  ## 0..1, how far into the working movement
+var _work_deg := 16.0
+var _work_hz := 1.6
 var _overlay := {}  ## piece name -> [Color, amount 0..1]
 var _flash_left := 0.0
 var _flash_total := 0.001
@@ -258,6 +262,22 @@ func sit(drop_m: float, seconds: float) -> void:
 	_sit_seconds = maxf(seconds, 0.001)
 
 
+## The arms move a little while `on` (a traveler who works with their hands). `deg` is how far, `hz` how fast.
+func set_working(on: bool, deg := 16.0, hz := 1.6) -> void:
+	_working = on
+	_work_deg = deg
+	_work_hz = hz
+
+
+func is_working() -> bool:
+	return _working
+
+
+## True while an arm piece is turned from rest by the working movement.
+func arms_moving() -> bool:
+	return _work_u > 0.001
+
+
 func is_sitting() -> bool:
 	return _sit_t >= 0.0
 
@@ -325,6 +345,12 @@ func advance(delta: float) -> void:
 	root.rotation.z = lerpf(deg_to_rad(_lean), _fall_sign * deg_to_rad(float(cfg["fall"]["deg"])), fall_u)
 	root.rotation.x = -deg_to_rad(float(cfg["slump"]["deg"])) * slump_u  # forward is -z, the front
 	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u) - _sit_drop * sit_u
+	_work_u = move_toward(_work_u, 1.0 if _working else 0.0, delta * 6.0)
+	if _work_u > 0.0 or _working:
+		for arm in ["upper_arm_l", "upper_arm_r", "arm_l", "arm_r", "hand_l", "hand_r"]:
+			if _pieces.has(arm):
+				var side := 1.0 if arm.ends_with("_l") else -1.0
+				_pieces[arm].rotation.x = deg_to_rad(_work_deg) * _work_u * sin(_t * _work_hz * TAU + (0.0 if side > 0.0 else PI))
 	if _flash_left > 0.0:
 		_flash_left = maxf(_flash_left - delta, 0.0)
 		_paint()

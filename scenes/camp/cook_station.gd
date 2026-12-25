@@ -1,0 +1,669 @@
+extends RefCounted
+## One player's cooking station, no nodes and no mountain names: the recipe list, the dish being
+## cooked and what each input does. DishRun and Gauge own every rule of the dish; this only calls
+## them and feeds the gauge (how fast it moves) from what the player does. Everything it needs comes
+## from the camp's `cook` block and from `host`:
+##   inventory, tools     the backpack and the tool belt (anything with count / remove / add)
+##   cookware  Callable   () -> Array of the cookware ids the camp has right now
+##   known     Callable   () -> Array of the recipe ids the player may cook (K4 replaces it)
+##   name      Callable   (item_id) -> the item's Korean name
+##
+## The input is one verb at a time (handle): "up" "down" "left" "right" "interact" "done" "cancel".
+## A second station (K3b) is a second instance with its own number.
+
+const DishRun := preload("res://scenes/camp/dish_run.gd")
+const CampData := preload("res://scenes/camp/camp_data.gd")
+const Gauge := preload("res://scenes/camp/gauge.gd")
+
+signal finished(result: Dictionary)  ## a dish is done: DishRun's result, the item already in the backpack
+signal changed
+
+const CLOSED := "closed"
+const LIST := "list"
+const COOKING := "cooking"
+
+const DIRS: Array[String] = ["up", "right", "down", "left"]  ## the order a stirring hand goes round
+
+var num := 1
+var state := CLOSED
+var cursor := 0  ## the recipe the list points at
+var item_cursor := 0  ## the item the add list points at
+var choice_index := 0  ## the way an either-or step is pointed at
+var message := ""
+var message_left := 0.0
+var run = null  ## DishRun while a dish is on (null otherwise)
+var recipe_id := ""
+var result: Dictionary = {}  ## the last finished dish
+var giving_up := false
+var giving_up_left := 0.0
+var frozen := false
+var choosing := false  ## an either-or step waits for the player's way
+var taps := 0  ## grating taps this step
+var heat_left := 0.0  ## seconds of steep the stones in the water still give
+var stir_credit := 0.0  ## seconds of stirring the last turns still give
+var cue := "none"  ## roast: none, waiting, shown, hit or missed
+var cue_left := 0.0
+var rate_mult := 1.0
+var gauge_type := ""  ## the type of the running gauge ("" while none runs)
+
+var _cfg: Dictionary
+var _camp: Dictionary
+var _host: Dictionary
+var _gcfg: Dictionary = {}
+var _taken: Array = []  ## items given to this dish
+var _seen_step := -1
+var _stir_dir := -1
+var _stir_turn := 0.0
+var _stir_prev := INF
+var _options: Array = []
+
+
+func _init(cook_cfg: Dictionary, camp: Dictionary, number: int, host: Dictionary) -> void:
+	_cfg = cook_cfg
+	_camp = camp
+	num = number
+	_host = host
+
+
+# ---- State ----
+
+func is_open() -> bool:
+	return state != CLOSED
+
+
+func is_cooking() -> bool:
+	return state == COOKING and run != null
+
+
+## Closed, ready to open again, nothing on (what Restart scene does).
+func reset() -> void:
+	run = null
+	state = CLOSED
+	recipe_id = ""
+	result = {}
+	cursor = 0
+	_clear_step()
+	_taken = []
+	giving_up = false
+	message = ""
+	message_left = 0.0
+	choosing = false
+	_seen_step = -1
+	changed.emit()
+
+
+func open() -> bool:
+	if state != CLOSED:
+		return false
+	state = LIST
+	cursor = clampi(cursor, 0, maxi(known().size() - 1, 0))
+	_clear_message()
+	changed.emit()
+	return true
+
+
+func close() -> bool:
+	if state != LIST:
+		return false
+	state = CLOSED
+	_clear_message()
+	changed.emit()
+	return true
+
+
+func set_frozen(on: bool) -> void:
+	frozen = on
+	if run != null:
+		if on:
+			run.freeze()
+		else:
+			run.resume()
+
+
+# ---- The list ----
+
+func known() -> Array:
+	return (_host["known"] as Callable).call()
+
+
+func recipes() -> Array:
+	var out: Array = []
+	for id in known():
+		var reason := reason_for(String(id))
+		out.append({"id": String(id), "name": String(CampData.recipe(_camp, String(id)).get("name_ko", id)), "ok": reason == "", "reason": reason})
+	return out
+
+
+## Why a recipe can't be cooked now ("" if it can): a tool or cookware missing, an ingredient it names
+## missing, or nothing left to put in the part its note leaves out. Never says what that part takes.
+func reason_for(id: String) -> String:
+	var probe = DishRun.new(_camp, id, _host["inventory"], _host["cookware"].call(), _host["tools"])
+	var texts: Dictionary = _cfg["texts"]
+	var out: Array = []
+	var best: Dictionary = {}
+	var best_count := 99999
+	var lack: Array = probe.lacking()
+	for entry in lack:
+		var count: int = (entry["cookware"] as Array).size() + (entry["tools"] as Array).size()
+		if count < best_count:
+			best_count = count
+			best = entry
+	if best_count > 0 and not best.is_empty():
+		var names: Array = []
+		for c in best["cookware"]:
+			names.append(String(_cfg["cookware_names"].get(c, c)))
+		for t in best["tools"]:
+			names.append(String((_host["name"] as Callable).call(t)))
+		out.append(String(texts["missing_gear"]).replace("{list}", ", ".join(names)))
+	var named: Array = []
+	var slots := 0
+	for step in CampData.recipe(_camp, id).get("steps", []):
+		named.append_array(step.get("items", []))
+		if step.has("missing"):
+			slots += 1 if step["missing"].has("any") else (step["missing"]["all"] as Array).size()
+	var absent: Array = []
+	for item in named:
+		if int(_host["inventory"].count(item)) < 1:
+			absent.append(String((_host["name"] as Callable).call(item)))
+	if not absent.is_empty():
+		out.append(String(texts["missing_item"]).replace("{list}", ", ".join(absent)))
+	if slots > 0:
+		var spare := 0
+		for item in _camp.get("ingredients", []):
+			if not named.has(item) and int(_host["inventory"].count(item)) >= 1:
+				spare += 1
+		if spare < slots:
+			out.append(String(texts["no_guess"]))
+	return " ".join(out)
+
+
+## Moves the list's pointer (columns wide): dx across, dy down. It wraps.
+func move(dx: int, dy: int) -> void:
+	var columns := int(_cfg["columns"])
+	if state == LIST:
+		var n := known().size()
+		if n > 0:
+			cursor = posmod(cursor + dx + dy * columns, n)
+	elif is_cooking() and choosing:
+		choice_index = posmod(choice_index + dx + dy, maxi(_options.size(), 1))
+	elif is_cooking() and run.phase == DishRun.ITEMS:
+		var n := add_items().size()
+		if n > 0:
+			item_cursor = posmod(item_cursor + dx + dy * columns, n)
+	_clear_message()
+	changed.emit()
+
+
+## Starts the recipe at `index` or says why it can't be cooked.
+func select(index: int) -> Dictionary:
+	var list := recipes()
+	if index < 0 or index >= list.size():
+		return {"ok": false, "reason": ""}
+	cursor = index
+	var entry: Dictionary = list[index]
+	if not bool(entry["ok"]):
+		_say(String(entry["reason"]), 0.0)
+		return {"ok": false, "reason": String(entry["reason"])}
+	run = DishRun.new(_camp, String(entry["id"]), _host["inventory"], _host["cookware"].call(), _host["tools"])
+	var started: Dictionary = run.start()
+	if not bool(started["ok"]):
+		run = null
+		return {"ok": false, "reason": String(started["reason"])}
+	recipe_id = String(entry["id"])
+	state = COOKING
+	_taken = []
+	item_cursor = 0
+	giving_up = false
+	_seen_step = -1
+	_clear_message()
+	if frozen:
+		run.freeze()
+	_sync()
+	return {"ok": true, "reason": ""}
+
+
+# ---- Input ----
+
+## One verb of this player's input; returns what happened ("" = nothing).
+func handle(action: String) -> String:
+	if state == CLOSED:
+		return "open" if action == "interact" and open() else ""
+	if action == "cancel":
+		return cancel()
+	if giving_up:
+		giving_up = false  # any other press takes the question back
+		_clear_message()
+	match action:
+		"interact":
+			return interact()
+		"done":
+			return done()
+		"up", "down", "left", "right":
+			return _direction(action)
+	return ""
+
+
+func interact() -> String:
+	if state == LIST:
+		return "start" if bool(select(cursor)["ok"]) else "refused"
+	if not is_cooking():
+		return ""
+	if choosing:
+		return "chose" if choose_type(String(_options[choice_index])) else ""
+	match run.phase:
+		DishRun.ITEMS:
+			return add_selected()
+		DishRun.READY:
+			if String(run.step()["type"]) == "grate":
+				return _tap()
+		DishRun.GAUGE:
+			if gauge_type == "steep":
+				return _stone()
+	return ""
+
+
+## Takes the dish off the fire (a running gauge only): the gauge says how it went.
+func done() -> String:
+	if not is_cooking() or run.phase != DishRun.GAUGE:
+		if is_cooking():
+			_say(String(_cfg["texts"]["nothing_to_take"]), 1.5)
+		return ""
+	run.finish_step()
+	_sync()
+	return "done"
+
+
+## Closes the list; during a dish the first press asks, the second gives up.
+func cancel() -> String:
+	if state == LIST:
+		return "closed" if close() else ""
+	if not is_cooking():
+		return ""
+	if not giving_up:
+		giving_up = true
+		giving_up_left = float(_cfg["texts"]["giveup_s"])
+		_say(String(_cfg["texts"]["giveup"]), 0.0)
+		return "ask"
+	giving_up = false
+	run.abandon()
+	run = null
+	state = LIST
+	_clear_step()
+	_clear_message()
+	changed.emit()
+	return "gave_up"
+
+
+func _direction(action: String) -> String:
+	var dx := 1 if action == "right" else (-1 if action == "left" else 0)
+	var dy := 1 if action == "down" else (-1 if action == "up" else 0)
+	if state == LIST:
+		move(dx, dy)
+		return "moved"
+	if not is_cooking():
+		return ""
+	if choosing or run.phase == DishRun.ITEMS:
+		move(dx, dy)
+		return "moved"
+	if run.phase == DishRun.GAUGE:
+		if gauge_type == "roast" and dx != 0:
+			return "turned" if turn("left" if dx < 0 else "right") else ""
+		if gauge_type == "stir":
+			return "stirred" if stir_dir(action) else ""
+	return ""
+
+
+# ---- The steps ----
+
+## The held ingredients the add list shows (Korean names are the view's business), not yet in this dish.
+func add_items() -> Array:
+	var out: Array = []
+	for id in _camp.get("ingredients", []):
+		if int(_host["inventory"].count(id)) >= 1 and not _taken.has(id):
+			out.append(String(id))
+	return out
+
+
+func add_selected() -> String:
+	var items := add_items()
+	if items.is_empty():
+		_say(String(_cfg["texts"]["no_items"]), 2.0)
+		return "refused"
+	item_cursor = clampi(item_cursor, 0, items.size() - 1)
+	return add_item(String(items[item_cursor]))
+
+
+func add_item(item_id: String) -> String:
+	if not is_cooking():
+		return ""
+	var r: Dictionary = run.add_item(item_id)
+	if not bool(r["ok"]):
+		var key := "already_used" if String(r["reason"]) == "already_used" else "refused"
+		_say(String(_cfg["texts"][key]), 2.5)
+		return "refused"
+	_taken.append(item_id)
+	item_cursor = clampi(item_cursor, 0, maxi(add_items().size() - 1, 0))
+	_clear_message()
+	_sync()
+	return "add"
+
+
+func _tap() -> String:
+	taps += 1
+	if taps >= int(_cfg["grate_taps"]):
+		run.act()
+		_sync()
+		return "grated"
+	changed.emit()
+	return "tap"
+
+
+func stones_in_water() -> int:
+	return ceili(heat_left / float(_cfg["stone"]["stone_s"]) - 0.0001)
+
+
+func _stone() -> String:
+	if stones_in_water() >= int(_cfg["stone"]["max_stones"]):
+		_say(String(_cfg["texts"]["no_hot_stones"]), 1.5)
+		return ""
+	heat_left = float(stones_in_water()) * float(_cfg["stone"]["stone_s"]) + float(_cfg["stone"]["stone_s"])
+	changed.emit()
+	return "stone"
+
+
+## Roast: a turn left or right. Counts only while the cue is up.
+func turn(_side: String) -> bool:
+	if not is_cooking() or gauge_type != "roast" or cue != "shown":
+		return false
+	cue = "hit"
+	cue_left = 0.0
+	changed.emit()
+	return true
+
+
+## Stir with the keys or a stick: the next direction round either way gives a quarter turn.
+func stir_dir(dir: String) -> bool:
+	if not is_cooking() or gauge_type != "stir":
+		return false
+	var index := DIRS.find(dir)
+	if index < 0:
+		return false
+	var before := _stir_dir
+	_stir_dir = index
+	if before < 0:
+		return false
+	var step := posmod(index - before, 4)
+	if step == 1 or step == 3:
+		_give_quarter()
+		return true
+	return false
+
+
+## Stir with the mouse: the angle (radians) of the pointer round the pot. A quarter_deg of travel
+## the same way gives a quarter turn; going back and forth gives nothing.
+func stir_angle(angle: float) -> void:
+	if not is_cooking() or gauge_type != "stir":
+		return
+	if _stir_prev == INF:
+		_stir_prev = angle
+		return
+	var delta := wrapf(angle - _stir_prev, -PI, PI)
+	_stir_prev = angle
+	if signf(delta) != signf(_stir_turn) and _stir_turn != 0.0:
+		_stir_turn = 0.0
+	_stir_turn += delta
+	var quarter := deg_to_rad(float(_cfg["stir"]["quarter_deg"]))
+	while absf(_stir_turn) >= quarter:
+		_stir_turn -= signf(_stir_turn) * quarter
+		_give_quarter()
+
+
+func stir_release() -> void:
+	_stir_prev = INF
+	_stir_turn = 0.0
+
+
+func _give_quarter() -> void:
+	stir_credit = minf(stir_credit + float(_cfg["stir"]["quarter_s"]), float(_cfg["stir"]["credit_max_s"]))
+	changed.emit()
+
+
+## An either-or step: the player's way (steep or boil).
+func choose_type(type: String) -> bool:
+	if not is_cooking() or not choosing or not _options.has(type):
+		return false
+	choosing = false
+	var r: Dictionary = run.begin_gauge(type)
+	if not bool(r["ok"]):
+		return false
+	_start_gauge(type)
+	changed.emit()
+	return true
+
+
+func options() -> Array:
+	return _options.duplicate()
+
+
+# ---- Time ----
+
+func tick(delta: float) -> void:
+	if frozen or delta <= 0.0:
+		return
+	if message_left > 0.0:
+		message_left = maxf(message_left - delta, 0.0)
+		if message_left == 0.0 and not giving_up:
+			message = ""
+	if giving_up:
+		giving_up_left -= delta
+		if giving_up_left <= 0.0:
+			giving_up = false
+			_clear_message()
+	if not is_cooking() or run.phase != DishRun.GAUGE:
+		return
+	var rate := 0.0
+	match gauge_type:
+		"boil":
+			rate = 1.0
+		"roast":
+			rate = _roast_rate(delta)
+		"steep":
+			if heat_left > 0.0:
+				rate = 1.0
+				heat_left = maxf(heat_left - delta, 0.0)
+		"stir":
+			if stir_credit > 0.0:
+				rate = 1.0
+				stir_credit = maxf(stir_credit - delta, 0.0)
+	run.tick(delta * rate)
+
+
+func _roast_rate(delta: float) -> float:
+	var r: Dictionary = _cfg["roast"]
+	var done_at := float(_gcfg.get("done_at", 1.0))
+	if cue == "waiting" and run.gauge.seconds >= float(r["cue_frac"]) * done_at:
+		cue = "shown"
+		cue_left = float(r["cue_s"])
+	elif cue == "shown":
+		cue_left -= delta
+		if cue_left <= 0.0:
+			cue = "missed"
+			rate_mult = float(r["missed_rate"])
+	return rate_mult
+
+
+# ---- What the view shows ----
+
+func step_type() -> String:
+	return String(run.step()["type"]) if is_cooking() and not run.step().is_empty() else ""
+
+
+func step_texts() -> Dictionary:
+	var t := step_type()
+	if gauge_type != "":
+		t = gauge_type
+	return _cfg["steps"].get(t, {})
+
+
+## The Korean name of the dish being cooked.
+func recipe_name() -> String:
+	return String(CampData.recipe(_camp, recipe_id).get("name_ko", ""))
+
+
+## "넣기 Add" and so on.
+func title() -> String:
+	var s := step_texts()
+	return "%s %s" % [s.get("ko", ""), s.get("en", "")] if not s.is_empty() else ""
+
+
+## The one line on the controls of the step (tokens still in it).
+func controls_line() -> String:
+	if choosing:
+		return String(_cfg["texts"]["choose"])
+	return String(step_texts().get("controls", ""))
+
+
+## Which placeholder prop is in use: pot, hot_rock, stones, coals or "".
+func active_prop() -> String:
+	if not is_cooking():
+		return ""
+	var t := gauge_type if gauge_type != "" else step_type()
+	if choosing:
+		t = String(_options[choice_index])
+	match t:
+		"boil", "stir":
+			return "pot"
+		"steep":
+			return "stones"
+		"roast":
+			return _roast_cookware()
+	return ""
+
+
+func _roast_cookware() -> String:
+	for setup in CampData.recipe(_camp, recipe_id).get("setups", []):
+		for c in setup.get("cookware", []):
+			if (_cfg["roast_cookware"] as Array).has(c):
+				return String(c)
+	return String(_cfg["roast_cookware"][0])
+
+
+## The gauge as zones and a marker: {type, seconds, max, marker (0..1), state, zones: [{state, from, to}]}, {} when none runs.
+func gauge_view() -> Dictionary:
+	if not is_cooking() or run.gauge == null:
+		return {}
+	var done_at := float(_gcfg.get("done_at", 1.0))
+	var g: Dictionary = _cfg["gauge"]
+	var burns: bool = run.gauge.burns()
+	var burnt := float(_gcfg.get("slightly_burnt_at", done_at))
+	var charred := float(_gcfg.get("charred_at", done_at))
+	var top := charred * float(g["burn_max_factor"]) if burns else done_at * float(g["max_factor"])
+	var zones: Array = [{"state": Gauge.RAW, "from": 0.0, "to": done_at}]
+	if burns:
+		zones.append({"state": Gauge.DONE, "from": done_at, "to": burnt})
+		zones.append({"state": Gauge.SLIGHTLY_BURNT, "from": burnt, "to": charred})
+		zones.append({"state": Gauge.CHARRED, "from": charred, "to": top})
+	else:
+		zones.append({"state": Gauge.DONE, "from": done_at, "to": top})
+	var seconds: float = run.gauge.seconds
+	return {"type": gauge_type, "seconds": seconds, "max": top, "marker": clampf(seconds / top, 0.0, 1.0), "state": run.gauge.state(), "zones": zones}
+
+
+# ---- Inside ----
+
+func _say(text: String, seconds: float) -> void:
+	message = text
+	message_left = seconds
+	changed.emit()
+
+
+func _clear_message() -> void:
+	message = ""
+	message_left = 0.0
+	giving_up = false
+
+
+func _clear_step() -> void:
+	taps = 0
+	heat_left = 0.0
+	stir_credit = 0.0
+	cue = "none"
+	cue_left = 0.0
+	rate_mult = 1.0
+	gauge_type = ""
+	_gcfg = {}
+	_stir_dir = -1
+	_stir_turn = 0.0
+	_stir_prev = INF
+	choosing = false
+	choice_index = 0
+	_options = []
+
+
+## After anything that may have moved DishRun on: a new step starts fresh, a gauge step starts its
+## gauge (or asks the way when both ways are possible), a finished dish is handed on.
+func _sync() -> void:
+	if run == null:
+		return
+	if run.phase == DishRun.FINISHED:
+		result = run.result
+		var key := String(result["status"])
+		var finished_run = run
+		run = null
+		state = LIST
+		_clear_step()
+		_seen_step = -1
+		_say(String(_cfg["texts"]["result"][key]), float(_cfg["texts"]["result_s"]))
+		finished.emit(finished_run.result)
+		return
+	if run.step_index != _seen_step:
+		_seen_step = run.step_index
+		_clear_step()
+	if run.phase == DishRun.READY and gauge_type == "" and not choosing:
+		var step: Dictionary = run.step()
+		var type := String(step["type"])
+		if bool(_camp.get("step_types", {}).get(type, {}).get("gauge", false)):
+			_options = _possible_types(step)
+			if _options.size() > 1:
+				choosing = true
+				choice_index = 0
+			else:
+				var chosen: String = String(_options[0]) if not _options.is_empty() else type
+				if bool(run.begin_gauge(chosen)["ok"]):
+					_start_gauge(chosen)
+	changed.emit()
+
+
+func _start_gauge(type: String) -> void:
+	gauge_type = type
+	_gcfg = CampData.gauge_config(_camp, run.step(), type)
+	cue = "waiting" if type == "roast" else "none"
+	rate_mult = 1.0
+	if frozen:
+		run.freeze()
+
+
+## The ways (step types) of a gauge step the camp can do now.
+func _possible_types(step: Dictionary) -> Array:
+	var types: Array = [String(step["type"])]
+	if step.has("or_type"):
+		types.append(String(step["or_type"]))
+	var setups: Array = CampData.recipe(_camp, recipe_id).get("setups", [])
+	var lack: Array = run.lacking()
+	var out: Array = []
+	for t in types:
+		var need := _cookware_for(String(t))
+		var possible := need == ""
+		for i in setups.size():
+			var gear: Array = setups[i].get("cookware", [])
+			if (need == "" or gear.has(need)) and (lack[i]["cookware"] as Array).is_empty() and (lack[i]["tools"] as Array).is_empty():
+				possible = true
+		if possible:
+			out.append(t)
+	return out
+
+
+func _cookware_for(type: String) -> String:
+	if type == "roast":
+		return _roast_cookware()
+	return String(_cfg["type_cookware"].get(type, ""))

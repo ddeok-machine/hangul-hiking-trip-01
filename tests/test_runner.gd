@@ -226,6 +226,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k2a",
 	"test_camp_k2a2",
 	"test_camp_k2b",
+	"test_camp_k3a",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -301,6 +302,7 @@ const HEADINGS := {
 	"test_camp_k2a": "Camp: the walking phase, wounds, the dead, the pot (Prompt K2a)",
 	"test_camp_k2a2": "Camp: two real players, one camera, the corpse lying down (Prompt K2a-ii)",
 	"test_camp_k2b": "Camp: fuel, the first note, lighting the fire, the camera drop and the sky (Prompt K2b)",
+	"test_camp_k3a": "Camp: cooking on screen for one player (Prompt K3a)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -318,7 +320,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 8082
+const MIN_CHECKS := 8266
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -19068,7 +19070,7 @@ func test_drop_backpack() -> void:
 	check(remap.row_of("spell_open")["label"] == "Spell / drop" and int(remap.row_of("spell_open")["device"]) == -1, "Controls: 'Spell / drop', on any pad")
 	check(_has_pad_button("spell_open", JOY_BUTTON_Y, -1) and InputMap.event_is_action(_pad_button(JOY_BUTTON_Y, true, 1), "spell_open") and InputMap.event_is_action(_pad_button(JOY_BUTTON_Y, true, 0), "spell_open"), "triangle on either pad is spell_open")
 	var swap: Dictionary = remap.bind_pad("p2_pick", JOY_BUTTON_Y)
-	check(swap["result"] == "swap" and swap["other"] == "spell_open" and _has_pad_button("p2_pick", JOY_BUTTON_Y, 1) and _has_pad_button("spell_open", JOY_BUTTON_A, -1) and _has_pad_button("p1_pick", JOY_BUTTON_Y, 0), "P2 takes triangle: the drop button moves to Cross on every pad, so P1's pick moves too")
+	check(swap["result"] == "swap" and ["cook_done_p2", "spell_open"].has(swap["other"]) and _has_pad_button("p2_pick", JOY_BUTTON_Y, 1) and _has_pad_button("spell_open", JOY_BUTTON_A, -1) and _has_pad_button("p1_pick", JOY_BUTTON_Y, 0), "P2 takes triangle: the drop button moves to Cross on every pad, so P1's pick moves too")
 	remap.reset_all()
 	swap = remap.bind_pad("spell_open", JOY_BUTTON_A)
 	check(swap["result"] == "swap" and _has_pad_button("spell_open", JOY_BUTTON_A, -1) and _has_pad_button("p1_pick", JOY_BUTTON_Y, 0) and _has_pad_button("p2_pick", JOY_BUTTON_Y, 1), "the drop button takes Cross: both players' pick get triangle")
@@ -21723,7 +21725,8 @@ func test_disaster_d4_coop() -> void:
 	check(Settings.remap.is_remappable("p2_tray_back", "key") and not Settings.remap.is_remappable("p2_tray_back", "pad") and Settings.remap.is_remappable("p2_give", "key"), "both new keys are remappable (the Circle is not)")
 	var period_users := InputMap.get_actions().filter(func(a: StringName) -> bool: return _has_key(a, KEY_PERIOD))
 	var comma_users := InputMap.get_actions().filter(func(a: StringName) -> bool: return _has_key(a, KEY_COMMA))
-	check(period_users == [&"p2_tray_back"] and comma_users == [&"p2_give"], "the period and the comma were free keys: no other action holds them")
+	comma_users.sort()
+	check(period_users == [&"p2_tray_back"] and comma_users.size() == 2 and comma_users.has(&"cook_done_p2") and comma_users.has(&"p2_give"), "the period was a free key (%s %s); the comma is Player 2's give key and (K3a, as asked) take-it-off-the-fire key, in different scenes" % [str(period_users), str(comma_users)])
 	# --coop builds two of everything, each on its half of the screen. (A headless window is 64 px
 	# wide, which no tray fits in: the layout checks run in a 1280 x 720 one, put back after.)
 	var window_was := get_window().size
@@ -25898,7 +25901,7 @@ func test_camp_k2b() -> void:
 	var seat_before := _xz(map.player)
 	_k2a_steps(map, 2.0, Vector2(1.0, 1.0))
 	check(_xz(map.player).distance_to(seat_before) < 0.01 and _xz(map.partner).distance_to(map.seats["nestor"]) < 0.02, "seated: nobody walks")
-	check(not map.pick_nearest() and map.prompt_text() == "" and map.ring_action() == "" and map.pot_action() == "", "...interact does nothing, no prompt")
+	check(not map.pick_nearest() and map.prompt_text().ends_with("Cook") and map.ring_action() == "" and map.pot_action() == "", "...interact picks nothing up; the only prompt is the one to cook (K3a changed this: it was no prompt at all)")
 	check(map.open_backpack() and get_tree().paused and map.backpack.is_open, "the backpack opens")
 	check(map.close_backpack() and not get_tree().paused, "...and closes")
 	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_visible() and get_tree().paused, "the notebook opens")
@@ -26094,3 +26097,904 @@ func test_camp_k2b() -> void:
 	_walk_restore()
 	_bare_hike()
 	_section_done("test_camp_k2b")
+
+
+# ---------------------------------------------------------------------------
+# Prompt K3a: cooking on screen for one player at the lit fire
+# ---------------------------------------------------------------------------
+
+var _kc_mode := "key"  ## "key" or "pad": what the helpers press with
+
+
+## A lit camp seated at the fire (--debug-lit), with the larder (--debug-larder) unless `larder` is false.
+func _kc_map(coop := false, larder := true, dead := false, sky := 0.0, wounded := false) -> Node3D:
+	_k2a_hike(coop)
+	CampScript.debug_larder_override = larder
+	var map: Node3D = await _kb_map(7, wounded, dead, false, true, sky)
+	CampScript.debug_larder_override = false
+	return map
+
+
+func _kc_tap(map: Node3D, keycode: Key) -> void:
+	map._unhandled_input(_key_event(keycode))
+	map._unhandled_input(_key_event(keycode, false))
+
+
+func _kc_pad_event(button: int, device: int, pressed: bool) -> InputEventJoypadButton:
+	var event := InputEventJoypadButton.new()
+	event.device = device
+	event.button_index = button
+	event.pressed = pressed
+	return event
+
+
+## One verb of player 1's input: the keyboard's key or the pad's button, as `_kc_mode` says.
+func _kc_press(map: Node3D, verb: String) -> void:
+	var keys := {"interact": KEY_SPACE, "done": KEY_E, "cancel": KEY_BACKSPACE, "up": KEY_W, "down": KEY_S, "left": KEY_A, "right": KEY_D}
+	var buttons := {"interact": 0, "done": 3, "cancel": 1, "up": 11, "down": 12, "left": 13, "right": 14}
+	if _kc_mode == "pad":
+		map._unhandled_input(_kc_pad_event(int(buttons[verb]), 0, true))
+		map._unhandled_input(_kc_pad_event(int(buttons[verb]), 0, false))
+	else:
+		_kc_tap(map, keys[verb])
+
+
+func _kc_secs(map: Node3D, seconds: float, dt := 0.1) -> void:
+	var left := seconds
+	while left > 0.0001:
+		var d := minf(dt, left)
+		map.step(Vector2.ZERO, d)
+		left -= d
+
+
+func _kc_start(map: Node3D, recipe_id: String) -> bool:
+	var st = map.stations[1]
+	if st.state == "closed":
+		_kc_press(map, "interact")
+	var index: int = st.known().find(recipe_id)
+	var guard := 0
+	while st.cursor != index and guard < 20:
+		_kc_press(map, "right")
+		guard += 1
+	_kc_press(map, "interact")
+	return st.is_cooking()
+
+
+func _kc_add(map: Node3D, item_id: String) -> void:
+	var st = map.stations[1]
+	var index: int = st.add_items().find(item_id)
+	var guard := 0
+	while index >= 0 and st.item_cursor != index and guard < 20:
+		_kc_press(map, "right")
+		guard += 1
+	_kc_press(map, "interact")
+
+
+func _kc_grate(map: Node3D) -> void:
+	for i in int(Content.mountain("hallasan")["camp"]["cook"]["grate_taps"]):
+		_kc_press(map, "interact")
+
+
+func _kc_until(map: Node3D, seconds: float) -> void:
+	var st = map.stations[1]
+	var guard := 0
+	while st.is_cooking() and st.run.gauge != null and st.run.gauge.seconds < seconds - 0.001 and guard < 400:
+		_kc_secs(map, 0.1)
+		guard += 1
+
+
+func _kc_off_at(map: Node3D, seconds: float) -> void:
+	_kc_until(map, seconds)
+	_kc_press(map, "done")
+
+
+func _kc_stir_to(map: Node3D, seconds: float, backward := false) -> void:
+	var st = map.stations[1]
+	var order: Array = ["up", "right", "down", "left"]
+	if backward:
+		order = ["up", "left", "down", "right"]
+	var i := 0
+	while st.is_cooking() and st.run.gauge.seconds < seconds - 0.001 and i < 300:
+		_kc_press(map, order[i % 4])
+		i += 1
+		_kc_secs(map, 0.4)
+
+
+func _kc_roast_to(map: Node3D, seconds: float, turn := true) -> void:
+	var st = map.stations[1]
+	var guard := 0
+	while st.is_cooking() and st.run.gauge.seconds < seconds - 0.001 and guard < 400:
+		if turn and st.cue == "shown":
+			_kc_press(map, "left")
+		_kc_secs(map, 0.1)
+		guard += 1
+
+
+func _kc_steep_to(map: Node3D, seconds: float) -> void:
+	for i in 3:
+		_kc_press(map, "interact")
+	_kc_until(map, seconds)
+
+
+## Cooks `id` right, by the book (the way the notes say), from the list to the pack.
+func _kc_cook(map: Node3D, id: String, wrong_guess := "") -> void:
+	_kc_start(map, id)
+	match id:
+		"gosariguk":
+			_kc_add(map, "plant_gosari")
+			_kc_off_at(map, 10.0)
+			_kc_add(map, wrong_guess if wrong_guess != "" else "plant_ma")
+			_kc_stir_to(map, 8.0)
+			_kc_press(map, "done")
+		"dotorimuk":
+			_kc_add(map, "dotori")
+			_kc_grate(map)
+			_kc_steep_to(map, 10.5)
+			_kc_press(map, "done")
+			_kc_stir_to(map, 8.0)
+			_kc_press(map, "done")
+		"bingtteok":
+			_kc_add(map, "plant_ma")
+			_kc_add(map, "dotori")
+			_kc_grate(map)
+			_kc_roast_to(map, 9.0)
+			_kc_press(map, "done")
+			_kc_add(map, wrong_guess if wrong_guess != "" else "plant_gosari")
+		"beombeok":
+			_kc_add(map, "goguma")
+			_kc_off_at(map, 10.0)
+			_kc_grate(map)
+			_kc_add(map, wrong_guess if wrong_guess != "" else "dotori")
+			_kc_stir_to(map, 8.0)
+			_kc_press(map, "done")
+		"gungoguma":
+			_kc_add(map, "goguma")
+			_kc_roast_to(map, 9.0)
+			_kc_press(map, "done")
+		"meoru_makgeolli":
+			_kc_add(map, "makgeolli")
+			_kc_add(map, wrong_guess if wrong_guess != "" else "plant_meoru")
+			_kc_off_at(map, 7.0)
+		"sirocha":
+			_kc_add(map, "plant_siromi")
+			_kc_press(map, "right")  # (steep, boil): boil
+			_kc_press(map, "interact")
+			_kc_off_at(map, 10.0)
+		"ssanghwa_namul":
+			_kc_add(map, "ssanghwatang")
+			_kc_add(map, "plant_minari")
+			_kc_add(map, "plant_gobi")
+			_kc_off_at(map, 10.0)
+
+
+## Clicks the panel's control `name` the way a mouse does. False if there is none.
+func _kc_click(map: Node3D, control_name: String) -> bool:
+	map.cook_views[1].refresh()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var control = map.cook_views[1].buttons.get(control_name)
+	if control == null:
+		return false
+	var at: Vector2 = control.get_global_rect().get_center()
+	map.get_viewport().push_input(_click_event(at))
+	map.get_viewport().push_input(_release_event(at))
+	map.cook_views[1].refresh()
+	return true
+
+
+## A pointer round the stir pad once (radians per step), pressed at the start and let go at the end.
+func _kc_drag_circle(map: Node3D, backward := false) -> void:
+	map.cook_views[1].refresh()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var pad: Control = map.cook_views[1].stir_pad
+	var middle: Vector2 = pad.get_global_rect().get_center()
+	var viewport := map.get_viewport()
+	var radius := 20.0
+	var start := middle + Vector2(radius, 0.0)
+	viewport.push_input(_click_event(start))
+	var previous := start
+	for i in range(1, 25):
+		var angle := TAU * float(i) / 24.0 * (-1.0 if backward else 1.0)
+		var at := middle + Vector2(cos(angle), sin(angle)) * radius
+		var motion := InputEventMouseMotion.new()
+		motion.position = at
+		motion.global_position = at
+		motion.relative = at - previous
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		viewport.push_input(motion)
+		previous = at
+	viewport.push_input(_release_event(previous))
+
+
+func _kc_stick(map: Node3D, axis: int, value: float) -> void:
+	var event := InputEventJoypadMotion.new()
+	event.device = 0
+	event.axis = axis
+	event.axis_value = value
+	map._unhandled_input(event)
+	var back := InputEventJoypadMotion.new()
+	back.device = 0
+	back.axis = axis
+	back.axis_value = 0.0
+	map._unhandled_input(back)
+
+
+## True once the panel of station 1 sits inside its player's half and the lower half of a screen of `size`,
+## with every control inside the panel and the content no bigger than the panel.
+func _kc_panel_ok(map: Node3D, size: Vector2) -> bool:
+	var view = map.cook_views[1]
+	view.refresh()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	view.refresh()
+	var screen: Vector2 = map.get_viewport().get_visible_rect().size
+	if screen != size or not view.is_shown():
+		return false
+	var rect: Rect2 = view.panel.get_global_rect()
+	var zone := Rect2(0.0, size.y * 0.5, size.x * 0.5, size.y * 0.5)
+	if not zone.grow(0.5).encloses(rect):
+		return false
+	if view.content_min_size().x > rect.size.x + 0.5 or view.content_min_size().y > rect.size.y + 0.5:
+		return false
+	for control in view.buttons.values():
+		if not rect.grow(1.0).encloses((control as Control).get_global_rect()):
+			return false
+	if view.gauge_bar != null and not rect.grow(1.0).encloses(view.gauge_bar.get_global_rect()):
+		return false
+	return true
+
+
+func _kc_dish_item(id: String, full := true) -> String:
+	return String(Content.mountain("hallasan")["camp"]["recipes"][id]["items"]["full" if full else "plain"])
+
+
+func test_camp_k3a() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var cook: Dictionary = camp["cook"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	_kc_mode = "key"
+	var recipe_ids: Array = camp["recipes"].keys()
+	# ---- Data, controls and the scripts.
+	check(cook["known"] == "all" and int(cook["grate_taps"]) == 8 and int(cook["stone"]["max_stones"]) == 3 and float(cook["texts"]["giveup_s"]) > 0.0, "the cook block: every recipe known, 8 grating taps, up to 3 stones")
+	var verbs := {"add": ["넣기", "Add"], "grate": ["갈기", "Grate"], "boil": ["끓이기", "Boil"], "stir": ["젓기", "Stir"], "roast": ["굽기", "Roast"], "steep": ["우리기", "Steep"]}
+	var verbs_ok := true
+	for type in verbs:
+		verbs_ok = verbs_ok and cook["steps"][type]["ko"] == verbs[type][0] and cook["steps"][type]["en"] == verbs[type][1] and String(cook["steps"][type]["controls"]) != ""
+	check(verbs_ok, "every step has its Korean verb with the English (넣기 Add, 갈기 Grate, 끓이기 Boil, 젓기 Stir, 굽기 Roast, 우리기 Steep) and a line on the controls")
+	var names_in_lines := false
+	for type in cook["steps"]:
+		for id in camp["ingredients"]:
+			for name in [Content.item(id)["name_ko"], Content.item(id)["name_en"]]:
+				names_in_lines = names_in_lines or String(cook["steps"][type]["controls"]).contains(String(name))
+	check(not names_in_lines, "no step's line on the controls names an ingredient")
+	check(cook["texts"]["refused"] == "That's not what the recipe says." and cook["texts"]["giveup"] == "Give up? Ingredients are lost.", "the refusal and the give-up question read as asked (in data)")
+	var gauge_cfg: Dictionary = cook["gauge"]
+	var patterns: Array = []
+	for state in ["raw", "done", "slightly_burnt", "charred"]:
+		patterns.append(gauge_cfg["patterns"][state])
+	check(patterns.size() == 4 and patterns.duplicate().filter(func(p): return patterns.count(p) == 1).size() == 4 and String(gauge_cfg["labels"]["raw"]) != "" and String(gauge_cfg["labels"]["charred"]) != "", "the gauge's four zones each have a label and a pattern of their own, so it reads without colour")
+	var source_clean := true
+	for path in ["res://scenes/camp/cook_station.gd", "res://scenes/camp/cook_view.gd", "res://scenes/camp/cook_props.gd"]:
+		var source := FileAccess.get_file_as_string(path).to_lower()
+		source_clean = source_clean and source != "" and not source.contains("hallasan") and not source.contains("한라") and not source.contains("동철수")
+	check(source_clean, "the cooking scripts name no mountain and no person")
+	var done_1 := _kc_binding("cook_done_p1")
+	var done_2 := _kc_binding("cook_done_p2")
+	check(done_1["keys"] == [KEY_E] and done_1["buttons"] == ["0:3"] and done_2["keys"] == [KEY_COMMA] and done_2["buttons"] == ["1:3"], "cook_done_p1 is E and pad 0's triangle; cook_done_p2 is comma and pad 1's triangle")
+	var rows_text := FileAccess.get_file_as_string("res://data/series/controls_rows.json")
+	check(rows_text.contains("\"cook_done_p1\"") and rows_text.contains("\"cook_done_p2\""), "both new actions are rows of the Controls screen")
+	var in_scene: Array = ["p1_pick", "p2_pick", "p1_up", "p1_down", "p1_left", "p1_right", "p2_up", "p2_down", "p2_left", "p2_right", "tray_back", "p2_tray_back", "pause", "backpack_p1", "backpack_p2", "notebook_p1", "notebook_p2"]
+	var scene_clash: Array = []
+	for action in ["cook_done_p1", "cook_done_p2"]:
+		for other in in_scene:
+			if _kc_shares_input(action, other):
+				scene_clash.append("%s/%s" % [action, other])
+	check(scene_clash.is_empty(), "no clash between the cooking inputs and any other input the camp scene reads (%s)" % str(scene_clash))
+	var elsewhere: Array = []
+	for action in ["cook_done_p1", "cook_done_p2"]:
+		for other in InputMap.get_actions():
+			if String(other).begins_with("cook_done") or String(other).begins_with("ui_") or String(other).begins_with("spatial_editor") or in_scene.has(String(other)):
+				continue
+			if InputMap.has_action(other) and _kc_shares_input(action, String(other)):
+				elsewhere.append("%s/%s" % [action, other])
+	elsewhere.sort()
+	check(elsewhere == ["cook_done_p1/spell_open", "cook_done_p2/p2_give"] or elsewhere == ["cook_done_p1/spell_open", "cook_done_p2/p2_give", "cook_done_p2/spell_open"], "the only clashes are in other scenes: E and the pads' triangle with the backpack's drop key, comma with Player 2's give key (%s)" % str(elsewhere))
+
+	# ---- --debug-larder, and off by default.
+	_k2a_hike()
+	var bare: Node3D = await _kc_map(false, false)
+	check(not bare.debug_larder_on() and GameState.inventory.count("plant_ma") == 0 and GameState.tools.count("jipge") == 0 and bare.phase == "sitting", "--debug-larder is off by default: the lit camp has no ingredients and no tools")
+	var closed_all := true
+	for entry in bare.stations[1].recipes():
+		closed_all = closed_all and not bool(entry["ok"]) and String(entry["reason"]) != ""
+	check(closed_all, "(bare) every recipe is greyed with a reason")
+	bare.free()
+	var map: Node3D = await _kc_map(false, true)
+	var larder_ok := true
+	for id in camp["ingredients"]:
+		larder_ok = larder_ok and GameState.inventory.count(id) == 3
+	check(larder_ok and GameState.tools.count("jipge") == 1 and GameState.tools.count("eomuk_kkochi") == 1 and map.is_lit and map.phase == "sitting", "--debug-larder with --debug-lit: 3 of every ingredient, 집게 and 어묵꼬치, seated at a lit fire")
+	var st = map.stations[1]
+	check(st.state == "closed" and map.known_recipes().size() == 8 and map.known_recipes() == recipe_ids and map.cookware_now().has("pot") and map.cookware_now().has("hot_rock"), "(setup) the station is closed, all eight recipes are known, the pot and the camp's cookware are there")
+	check(map.prompt_text(1).contains("Cook") and not map.prompt_text(1).contains("{"), "seated, the prompt says how to cook (%s)" % map.prompt_text(1))
+	var held_at_start: Dictionary = GameState.inventory.snapshot()
+	var cooked: Array = []
+	map.dish_cooked.connect(func(num: int, result: Dictionary) -> void: cooked.append([num, result]))
+
+	# ---- The list.
+	_kc_press(map, "interact")
+	check(st.state == "list" and map.cook_views[1].is_shown() and map.prompt_text(1) == "", "interact opens the recipe list; the prompt goes")
+	var list: Array = st.recipes()
+	var korean_only := list.size() == 8
+	for entry in list:
+		korean_only = korean_only and String(entry["name"]) == String(camp["recipes"][entry["id"]]["name_ko"]) and not _kc_has_latin(String(entry["name"]))
+	check(korean_only, "the list has the eight dishes, by their Korean names only")
+	for i in list.size():
+		var button: Button = map.cook_views[1].buttons.get("recipe_%d" % i)
+		korean_only = korean_only and button != null and button.text == String(list[i]["name"])
+	check(korean_only, "...and the buttons show just those names")
+	var all_ok := true
+	for entry in list:
+		all_ok = all_ok and bool(entry["ok"]) and String(entry["reason"]) == ""
+	check(all_ok, "with the larder every recipe can be cooked")
+	_kc_press(map, "cancel")
+	check(st.state == "closed" and not map.cook_views[1].is_shown(), "cancel closes the list")
+	_kc_press(map, "interact")
+	_kc_press(map, "right")
+	_kc_press(map, "down")
+	check(st.cursor == 3, "right and down move the pointer round the two-column list (%d)" % st.cursor)
+	_kc_press(map, "up")
+	_kc_press(map, "left")
+	check(st.cursor == 0, "up and left move it back")
+	_kc_press(map, "cancel")
+
+	# ---- Each of the eight recipes from the list to the pack, by key.
+	for id in recipe_ids:
+		var dish := _kc_dish_item(id)
+		var plain := _kc_dish_item(id, false)
+		var before_dish: int = GameState.inventory.count(dish)
+		var before_count := cooked.size()
+		_kc_cook(map, id)
+		check(cooked.size() == before_count + 1 and cooked[cooked.size() - 1][1]["recipe"] == id and cooked[cooked.size() - 1][1]["status"] == "full" and cooked[cooked.size() - 1][1]["item"] == dish and int(cooked[cooked.size() - 1][0]) == 1, "%s: cooked by key, signalled once with its result (full)" % id)
+		check(GameState.inventory.count(dish) == before_dish + 1 and GameState.inventory.count(plain) == 0 and st.state == "list" and st.message == String(cook["texts"]["result"]["full"]), "%s: the dish went to the backpack once; the list shows the 'done' message" % id)
+		check(bool(cooked[cooked.size() - 1][1].has("completed")), "%s: the signal's result carries 'completed' (%s)" % [id, str(cooked[cooked.size() - 1][1].get("completed"))])
+	var guessed: Array = cooked.filter(func(entry): return bool(entry[1]["completed"]))
+	check(guessed.size() == 5, "the five dishes with a missing part were guessed right (completed), the other three have none (%d)" % guessed.size())
+	check(GameState.inventory.count("dotori") == 0 and GameState.inventory.count("plant_ma") == 1 and GameState.inventory.count("plant_gosari") == 1 and GameState.inventory.count("goguma") == 1, "(the ingredients were taken as the dishes asked)")
+	map.free()
+
+	# ---- Every gauge result, with gungoguma (grate-free, one roast).
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	var outcomes := [[2.0, "plain", "raw"], [9.0, "full", "done"], [13.0, "plain", "slightly_burnt"], [18.0, "charcoal", "charred"]]
+	for outcome in outcomes:
+		GameState.inventory.add("goguma", 1)
+		_kc_start(map, "gungoguma")
+		_kc_add(map, "goguma")
+		_kc_roast_to(map, float(outcome[0]))
+		var state_then: String = st.run.gauge.state() if st.is_cooking() else ""
+		_kc_press(map, "done")
+		var last: Dictionary = st.result
+		var expect_item := String(camp["charcoal"]) if outcome[1] == "charcoal" else _kc_dish_item("gungoguma", outcome[1] == "full")
+		check(state_then == outcome[2] and last["status"] == outcome[1] and last["item"] == expect_item and GameState.inventory.count(expect_item) >= 1, "roast taken off %s: the gauge says %s, so the result is %s (%s)" % [str(outcome[0]), str(outcome[2]), str(outcome[1]), expect_item])
+		check(st.message == String(cook["texts"]["result"][outcome[1]]), "...with its own message (%s)" % st.message)
+	check(GameState.inventory.count(String(camp["charcoal"])) == 1, "only the charred one made charcoal")
+	# The gauge's picture: zones, a marker, no colour needed.
+	_kc_start(map, "gungoguma")
+	_kc_add(map, "goguma")
+	_kc_roast_to(map, 9.0)
+	var view: Dictionary = st.gauge_view()
+	var zone_names: Array = view["zones"].map(func(z): return z["state"])
+	check(zone_names == ["raw", "done", "slightly_burnt", "charred"] and absf(float(view["marker"]) - 9.0 / float(view["max"])) < 0.01 and view["state"] == "done", "the gauge view: four zones in order and the marker where the seconds are")
+	check(map.cook_views[1].gauge_bar != null and map.cook_views[1].gauge_bar.view["state"] == "done", "the panel draws that gauge")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	check(st.state == "list" and st.run == null, "(setup) gave that one up")
+	map.free()
+
+	# ---- Steps by key, pad and mouse.
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	_kc_mode = "pad"
+	_kc_start(map, "gungoguma")
+	_kc_add(map, "goguma")
+	_kc_roast_to(map, 9.0)
+	_kc_press(map, "done")
+	check(st.result["status"] == "full" and st.result["recipe"] == "gungoguma" and GameState.inventory.count("dish_gungoguma") == 1, "by pad: open, choose, add, turn with the D-pad, take off with the triangle: a full gungoguma")
+	_kc_start(map, "gosariguk")
+	_kc_add(map, "plant_gosari")
+	_kc_off_at(map, 10.0)
+	_kc_add(map, "plant_ma")
+	_kc_stir_to(map, 8.0)
+	_kc_press(map, "done")
+	check(st.result["recipe"] == "gosariguk" and st.result["status"] == "full", "by pad: a full gosariguk (boil off at the triangle, stir with the D-pad)")
+	_kc_mode = "key"
+	# The stick stirs (round, either way).
+	_kc_start(map, "gosariguk")
+	_kc_add(map, "plant_gosari")
+	_kc_off_at(map, 10.0)
+	_kc_add(map, "plant_ma")
+	check(st.is_cooking() and st.gauge_type == "stir", "(setup) a stir step")
+	_kc_stick(map, 0, 1.0)
+	_kc_stick(map, 1, 1.0)
+	_kc_stick(map, 0, -1.0)
+	_kc_stick(map, 1, -1.0)
+	check(st.stir_credit > 0.0, "a stick pushed round gives stirring")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	# The mouse, a whole dotorimuk.
+	await _kc_click(map, "cancel")  # (closes the list: it is in the list now)
+	check(st.state == "closed", "(setup) the close button closes the list")
+	_kc_press(map, "interact")
+	check(await _kc_click(map, "recipe_1") and st.is_cooking() and st.recipe_id == "dotorimuk", "by mouse: a click on the dish starts it")
+	var index: int = st.add_items().find("dotori")
+	check(await _kc_click(map, "item_%d" % index) and st.run.phase == "ready", "by mouse: a click on the item adds it")
+	for i in 8:
+		await _kc_click(map, "grate")
+	check(st.is_cooking() and st.gauge_type == "steep" and st.taps == 0, "by mouse: 8 clicks grate it, the steep begins")
+	for i in 3:
+		await _kc_click(map, "stone")
+	check(st.stones_in_water() == 3, "by mouse: three hot stones in the water")
+	await _kc_click(map, "stone")
+	check(st.stones_in_water() == 3 and st.message == String(cook["texts"]["no_hot_stones"]), "a fourth stone is not taken")
+	_kc_until(map, 10.5)
+	await _kc_click(map, "done")
+	check(st.is_cooking() and st.gauge_type == "stir" and st.run.step_index == 2, "by mouse: Take off ends the steep at done")
+	map.cook_views[1].refresh()
+	var drags := 0
+	while st.run.gauge.seconds < 8.0 and drags < 60:
+		await _kc_drag_circle(map)
+		_kc_secs(map, 0.8)
+		drags += 1
+	check(st.run.gauge.seconds >= 8.0, "by mouse: dragging in circles stirs (%d circles)" % drags)
+	var seconds_stopped: float = st.run.gauge.seconds
+	_kc_secs(map, 5.0)
+	check(st.run.gauge.seconds <= seconds_stopped + 1.7, "...and the gauge moves only while it is stirred (it stopped within one credit)")
+	await _kc_click(map, "done")
+	check(st.result["status"] == "full" and st.result["recipe"] == "dotorimuk" and GameState.inventory.count("dish_dotorimuk") == 1, "by mouse: a full dotorimuk in the pack")
+	# Mouse: turn and a gauge result, the choice.
+	_kc_start(map, "gungoguma")
+	_kc_add(map, "goguma")
+	_kc_until(map, 3.6)
+	check(st.cue == "shown" and await _kc_click(map, "turn_right") and st.cue == "hit", "by mouse: the Turn button answers the cue")
+	_kc_until(map, 9.0)
+	await _kc_click(map, "done")
+	check(st.result["recipe"] == "gungoguma" and st.result["status"] == "full", "by mouse: the roast comes out done")
+	_kc_start(map, "sirocha")
+	_kc_add(map, "plant_siromi")
+	var clicked: bool = await _kc_click(map, "choice_1")
+	check(clicked and st.gauge_type == "boil", "by mouse: the either-or step is asked and a click picks boil")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	map.free()
+
+	# ---- The boil, the stir, the roast, the steep in detail.
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	_kc_start(map, "gosariguk")
+	_kc_add(map, "plant_gosari")
+	check(st.gauge_type == "boil" and st.run.gauge.seconds == 0.0 and st.active_prop() == "pot", "a boil starts by itself on the pot")
+	_kc_secs(map, 5.0)
+	check(absf(st.run.gauge.seconds - 5.0) < 0.01, "it runs by itself (5 s)")
+	_kc_press(map, "interact")
+	check(st.run.phase == "gauge", "interact does nothing to a boil: only Take off ends it")
+	_kc_off_at(map, 10.0)
+	_kc_add(map, "plant_ma")
+	check(st.gauge_type == "stir" and st.run.gauge.seconds == 0.0, "(setup) the stir step")
+	_kc_secs(map, 3.0)
+	check(st.run.gauge.seconds == 0.0, "stirring: the gauge does not move while nobody stirs")
+	_kc_press(map, "up")
+	_kc_secs(map, 1.0)
+	check(st.run.gauge.seconds == 0.0, "...one push is no turn")
+	_kc_press(map, "right")
+	_kc_secs(map, 0.5)
+	var after_quarter: float = st.run.gauge.seconds
+	check(after_quarter > 0.4 and after_quarter <= 0.55, "...a quarter turn forward moves it (%.2f s)" % after_quarter)
+	_kc_secs(map, 3.0)
+	check(st.run.gauge.seconds <= 0.95, "...for a moment only (%.2f s)" % st.run.gauge.seconds)
+	var forward: float = st.run.gauge.seconds
+	for key in ["left", "down", "right", "up"]:  # (right, then back the other way)
+		_kc_press(map, key)
+		_kc_secs(map, 0.1)
+	check(st.run.gauge.seconds > forward, "turning back the other way counts as well")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	check(st.state == "list", "(setup) gave it up")
+	_kc_start(map, "gosariguk")
+	_kc_add(map, "plant_gosari")
+	_kc_off_at(map, 10.0)
+	_kc_add(map, "plant_ma")
+	_kc_stir_to(map, 8.0, true)
+	check(st.run.gauge.seconds >= 7.99 and st.run.gauge.state() == "done", "stirred backward (W A S D) to done (%.2f %s)" % [st.run.gauge.seconds, st.run.gauge.state()])
+	_kc_press(map, "done")
+	check(st.result["status"] == "full", "...a full gosariguk from a backward stir")
+	# Roast: the cue.
+	_kc_start(map, "gungoguma")
+	_kc_add(map, "goguma")
+	check(st.gauge_type == "roast" and st.cue == "waiting" and st.active_prop() == "coals" and map.cook_props.shown() == ["coals"], "a roast on the coals: the skewer prop is the one active")
+	_kc_secs(map, 1.0)
+	_kc_press(map, "left")
+	check(st.cue == "waiting", "a turn before the cue does nothing")
+	_kc_until(map, 3.6)
+	check(st.cue == "shown" and absf(st.cue_left - 1.9) < 0.3 and map.cook_views[1].cue_label != null and map.cook_views[1].cue_label.text == String(cook["roast"]["cue_text"]), "halfway to done the 'Turn it!' cue shows for 2 s")
+	var seconds_cue: float = st.run.gauge.seconds
+	_kc_press(map, "right")
+	check(st.cue == "hit", "right turns it as well")
+	_kc_secs(map, 4.0)
+	check(absf(st.run.gauge.seconds - seconds_cue - 4.0) < 0.15, "turned in time: the gauge keeps its pace")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	GameState.inventory.add("goguma", 1)
+	_kc_start(map, "gungoguma")
+	_kc_add(map, "goguma")
+	_kc_until(map, 3.6)
+	_kc_secs(map, 2.2)
+	check(st.cue == "missed" and st.rate_mult == 2.0, "missed: the cue closes and the gauge runs twice as fast")
+	var seconds_missed: float = st.run.gauge.seconds
+	_kc_secs(map, 2.0)
+	check(absf(st.run.gauge.seconds - seconds_missed - 4.0) < 0.25, "...(2 s later it is 4 s further on)")
+	_kc_press(map, "left")
+	check(st.cue == "missed", "a late turn changes nothing")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	# Roast on the hot rock, the pot's prop, the stones.
+	_kc_start(map, "bingtteok")
+	_kc_add(map, "plant_ma")
+	_kc_add(map, "dotori")
+	check(st.step_type() == "grate" and map.cook_props.shown() == [] and st.active_prop() == "", "grating has no prop")
+	_kc_grate(map)
+	check(st.gauge_type == "roast" and st.active_prop() == "hot_rock" and map.cook_props.shown() == ["hot_rock"], "the bingtteok roasts on the flat hot rock: only that prop is active")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	_kc_start(map, "dotorimuk")
+	_kc_add(map, "dotori")
+	_kc_grate(map)
+	check(st.gauge_type == "steep" and st.active_prop() == "stones" and map.cook_props.shown() == ["stones"], "the steep uses the stones and the water hollow: only they are active")
+	_kc_secs(map, 20.0)
+	check(st.run.gauge.seconds == 0.0 and st.run.gauge.state() == "raw", "steep running cold: with no stone in, the gauge never moves")
+	_kc_press(map, "interact")
+	_kc_secs(map, 2.0)
+	check(absf(st.run.gauge.seconds - 2.0) < 0.15 and st.stones_in_water() == 1, "a hot stone keeps it moving")
+	_kc_secs(map, 10.0)
+	check(absf(st.run.gauge.seconds - 4.0) < 0.2, "...for its few seconds only (4 s in all)")
+	_kc_press(map, "done")
+	check(st.is_cooking() and st.run.step_index == 2 and st.gauge_type == "stir", "taken out raw it goes on to the next step")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	map.free()
+
+	# ---- The pot's dish: the steep a plain dish when it runs cold, and sirocha's either-or.
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	_kc_start(map, "dotorimuk")
+	_kc_add(map, "dotori")
+	_kc_grate(map)
+	_kc_press(map, "done")
+	_kc_stir_to(map, 8.0)
+	_kc_press(map, "done")
+	check(st.result["status"] == "plain" and st.result["item"] == _kc_dish_item("dotorimuk", false) and GameState.inventory.count(_kc_dish_item("dotorimuk", false)) == 1, "a steep taken out cold makes the plain dish")
+	_kc_start(map, "sirocha")
+	_kc_add(map, "plant_siromi")
+	check(st.choosing and st.options() == ["steep", "boil"] and st.controls_line() == String(cook["texts"]["choose"]) and map.cook_props.shown() == ["stones"], "with the pot and the stones both possible, it asks: steep or boil?")
+	_kc_press(map, "interact")
+	check(st.gauge_type == "steep" and not st.choosing, "the first way is steep (stones, tongs)")
+	_kc_steep_to(map, 10.5)
+	_kc_press(map, "done")
+	check(st.result["recipe"] == "sirocha" and st.result["status"] == "full" and GameState.inventory.count("dish_sirocha") == 1, "sirocha steeped with stones: full")
+	_kc_start(map, "sirocha")
+	_kc_add(map, "plant_siromi")
+	_kc_press(map, "right")
+	_kc_press(map, "interact")
+	check(st.gauge_type == "boil" and st.active_prop() == "pot" and st.run.gauge.seconds == 0.0, "the other way plays as a boil on the pot")
+	_kc_secs(map, 5.0)
+	check(absf(st.run.gauge.seconds - 5.0) < 0.01, "...which runs by itself")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	# Only one way possible: no question.
+	for tool_entry in GameState.tools.tools():
+		if tool_entry["id"] == "jipge":
+			GameState.tools.remove(int(tool_entry["uid"]))
+	check(GameState.tools.count("jipge") == 0, "(setup) the tongs are gone")
+	check(not st.recipes()[1]["ok"] and st.recipes()[6]["ok"], "dotorimuk is greyed without the tongs, sirocha is not (the pot is enough)")
+	_kc_start(map, "sirocha")
+	_kc_add(map, "plant_siromi")
+	check(not st.choosing and st.gauge_type == "boil", "with only the pot possible, sirocha plays as a boil without asking")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	map.free()
+
+	# ---- Greyed recipes and why, never the unknown part.
+	var unknown_names := {}
+	for id in recipe_ids:
+		var names: Array = []
+		for step in camp["recipes"][id]["steps"]:
+			if step.has("missing"):
+				for item in step["missing"].get("any", step["missing"].get("all", [])):
+					names.append(String(Content.item(item)["name_ko"]))
+					names.append(String(Content.item(item)["name_en"]))
+		unknown_names[id] = names
+	_k2a_hike()
+	map = await _kc_map(false, false)
+	st = map.stations[1]
+	var no_reveal := true
+	var bare_reasons := {}
+	for entry in st.recipes():
+		bare_reasons[entry["id"]] = String(entry["reason"])
+		for name in unknown_names[entry["id"]]:
+			no_reveal = no_reveal and not _kc_mentions(String(entry["reason"]), String(name))
+	check(no_reveal and bare_reasons["dotorimuk"].contains("집게") and bare_reasons["dotorimuk"].contains("도토리") and bare_reasons["gungoguma"].contains("어묵꼬치") and bare_reasons["gungoguma"].contains("고구마"), "with nothing in the bag: the missing tool and the missing ingredient are named, the unknown part never")
+	check(bare_reasons["gosariguk"].contains("고사리") and bare_reasons["gosariguk"].contains(String(cook["texts"]["no_guess"])), "...and so is 'nothing left for the unknown part' (gosariguk)")
+	_kc_press(map, "interact")
+	_kc_press(map, "right")
+	_kc_press(map, "right")
+	_kc_press(map, "interact")
+	check(st.state == "list" and st.message == bare_reasons["bingtteok"] and st.message != "" and not st.is_cooking(), "selecting a greyed dish says why and starts nothing")
+	check(map.cook_views[1].message_label.text == bare_reasons["bingtteok"], "...in the panel")
+	_kc_press(map, "cancel")
+	# A tool only, an ingredient only, the unknown part only.
+	GameState.inventory.add("dotori", 1)
+	check(st.reason_for("dotorimuk") == String(cook["texts"]["missing_gear"]).replace("{list}", "집게"), "only the tongs missing: that and nothing else (%s)" % st.reason_for("dotorimuk"))
+	GameState.tools.add("jipge")
+	check(st.reason_for("dotorimuk") == "", "with the tongs it can be cooked")
+	GameState.inventory.remove("dotori", 1)
+	check(st.reason_for("dotorimuk") == String(cook["texts"]["missing_item"]).replace("{list}", "도토리"), "only the acorn missing: it is named")
+	GameState.inventory.add("plant_ma", 1)
+	GameState.inventory.add("dotori", 1)
+	check(st.reason_for("bingtteok") == String(cook["texts"]["no_guess"]) and not st.reason_for("bingtteok").contains("고사리") and not st.reason_for("bingtteok").contains("미나리"), "bingtteok with its two named items but nothing for the unknown part: only that is said, and not what it takes")
+	GameState.inventory.add("goguma", 1)
+	check(st.reason_for("bingtteok") == "", "any other ingredient is something to put in the unknown part")
+	GameState.inventory.add("ssanghwatang", 1)
+	GameState.inventory.remove("goguma", 1)
+	GameState.inventory.remove("dotori", 1)
+	check(st.reason_for("ssanghwa_namul") == String(cook["texts"]["no_guess"]), "ssanghwa_namul needs two things for its unknown part: one is not enough")
+	map.free()
+
+	# ---- A refused item is kept; give up; the question lapses.
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	_kc_start(map, "gosariguk")
+	var goguma_before: int = GameState.inventory.count("goguma")
+	var refused: String = st.add_item("goguma")
+	check(refused == "refused" and st.message == String(cook["texts"]["refused"]) and GameState.inventory.count("goguma") == goguma_before and st.run.phase == "items", "an item the recipe does not want is refused and kept: \"That's not what the recipe says.\"")
+	map.cook_views[1].refresh()
+	check(map.cook_views[1].message_label.text == "That's not what the recipe says.", "...said in the panel")
+	var gosari_before: int = GameState.inventory.count("plant_gosari")
+	_kc_add(map, "plant_gosari")
+	check(GameState.inventory.count("plant_gosari") == gosari_before - 1 and st.gauge_type == "boil", "(setup) the gosari is in the pot")
+	_kc_press(map, "cancel")
+	check(st.giving_up and st.is_cooking() and st.message == "Give up? Ingredients are lost.", "during a dish cancel asks \"Give up? Ingredients are lost.\"")
+	_kc_secs(map, float(cook["texts"]["giveup_s"]) + 0.5)
+	check(not st.giving_up and st.is_cooking(), "the question lapses by itself")
+	_kc_press(map, "cancel")
+	_kc_press(map, "interact")
+	check(not st.giving_up and st.is_cooking(), "another press takes the question back")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	check(st.state == "list" and st.run == null and GameState.inventory.count("plant_gosari") == gosari_before - 1 and GameState.inventory.count("dish_gosariguk") == 0, "a second press gives up: the ingredients stay lost, no dish")
+	_kc_press(map, "cancel")
+	check(st.state == "closed", "cancel in the list closes it")
+	map.free()
+
+	# ---- Menus freeze everything.
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	_kc_start(map, "gungoguma")
+	_kc_add(map, "goguma")
+	_kc_until(map, 3.6)
+	var cue_before: float = st.cue_left
+	var gauge_before: float = st.run.gauge.seconds
+	var menu_names := ["the pause menu", "the backpack", "the notebook"]
+	for which in 3:
+		match which:
+			0:
+				check(map.open_pause_menu(), "(setup) the pause menu is open")
+			1:
+				check(map.open_backpack(1), "(setup) the backpack is open")
+			2:
+				check(map.open_notebook("notebook_p1"), "(setup) the notebook is open")
+		_kc_secs(map, 5.0)
+		check(st.run.gauge.seconds == gauge_before and st.cue_left == cue_before and st.cue == "shown" and st.run.gauge.frozen, "%s freezes the gauge and the cue" % menu_names[which])
+		match which:
+			0:
+				map.pause_menu.close()
+			_:
+				map.close_backpack()
+		get_tree().paused = false
+		_kc_secs(map, 0.5)
+		check(st.run.gauge.seconds > gauge_before and not st.run.gauge.frozen, "...and closing it lets them run again")
+		gauge_before = st.run.gauge.seconds
+		cue_before = st.cue_left
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	# Stones' heat freezes too.
+	_kc_start(map, "dotorimuk")
+	_kc_add(map, "dotori")
+	_kc_grate(map)
+	_kc_press(map, "interact")
+	_kc_secs(map, 1.0)
+	var heat_before: float = st.heat_left
+	map.open_backpack(1)
+	_kc_secs(map, 5.0)
+	check(st.heat_left == heat_before, "the backpack freezes the stones' heat")
+	map.close_backpack()
+	get_tree().paused = false
+	# A pause menu key still works at the station; the notebook and the backpack work while seated.
+	check(map.open_backpack(1) and map.close_backpack(), "the backpack still opens while cooking")
+	# Restart drops the run and restores the ingredients.
+	var goguma_now: int = GameState.inventory.count("dotori")
+	check(goguma_now < 3 and st.is_cooking(), "(setup) a dish is on and the acorn is in it")
+	map._restart()
+	var restored := true
+	for id in camp["ingredients"]:
+		restored = restored and GameState.inventory.count(id) == int(held_at_start.get(id, 0))
+	check(st.state == "closed" and st.run == null and restored and GameState.inventory.count("dish_dotorimuk") == 0 and not map.cook_views[1].is_shown(), "Restart scene drops the run and gives the ingredients back")
+	map.free()
+
+	# ---- At full night a running dish carries on.
+	_k2a_hike()
+	map = await _kc_map(false, true, false, 60.0)
+	st = map.stations[1]
+	var nights := [0]
+	map.night_full.connect(func() -> void: nights[0] += 1)
+	_kc_start(map, "sirocha")
+	_kc_add(map, "plant_siromi")
+	_kc_press(map, "right")
+	_kc_press(map, "interact")
+	_kc_secs(map, 9.5)
+	check(nights[0] == 0 and st.is_cooking(), "(setup) the night is not full yet")
+	_kc_secs(map, 1.0)
+	var at_night: float = st.run.gauge.seconds
+	check(nights[0] == 1 and st.is_cooking() and map.sky_value() == 1.0, "the night is full (the signal came)")
+	_kc_secs(map, 1.0)
+	check(st.is_cooking() and st.run.gauge.seconds > at_night + 0.9, "...and the dish carries on")
+	_kc_press(map, "done")
+	check(st.result["recipe"] == "sirocha" and GameState.inventory.count("dish_sirocha") + GameState.inventory.count("dish_sirocha_plain") == 1, "...and can be finished")
+	map.free()
+
+	# ---- Player 2 does nothing; the arms move; the prop follows.
+	_k2a_hike(true)
+	map = await _kc_map(true, true, false)
+	st = map.stations[1]
+	check(map.is_coop() and map.stations.size() == 1 and map.cook_views.size() == 1, "(setup) co-op: one station, player 1's")
+	check(map.prompt_text(1).contains("Cook") and map.prompt_text(2) == "", "co-op: only player 1's prompt offers cooking")
+	for keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_COMMA, KEY_PERIOD, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]:
+		_kc_tap(map, keycode)
+	for button in [0, 1, 3, 11, 12, 13, 14]:
+		map._unhandled_input(_kc_pad_event(button, 1, true))
+		map._unhandled_input(_kc_pad_event(button, 1, false))
+	check(st.state == "closed" and not map.cook_views[1].is_shown(), "player 2's keys and buttons do not open the list")
+	_kc_press(map, "interact")
+	_kc_press(map, "right")
+	for keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_COMMA, KEY_PERIOD, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]:
+		_kc_tap(map, keycode)
+	check(st.state == "list" and st.cursor == 1, "...nor move or start anything in player 1's list")
+	_kc_start(map, "gungoguma")
+	_kc_add(map, "goguma")
+	_kc_secs(map, 2.0)
+	for keycode in [KEY_ENTER, KEY_COMMA, KEY_PERIOD, KEY_LEFT, KEY_RIGHT]:
+		_kc_tap(map, keycode)
+	map._unhandled_input(_kc_pad_event(3, 1, true))
+	_kc_secs(map, 0.1)
+	check(st.is_cooking() and absf(st.run.gauge.seconds - 2.1) < 0.05 and not st.giving_up, "...nor take off or give up player 1's dish")
+	var cook_id: String = map.actor_of(1)
+	check(map.views[cook_id].is_working() and map.views[cook_id].arms_moving(), "the cook's arms move a little while they work")
+	var other_id: String = map.actor_of(2)
+	check(not map.views[other_id].is_working(), "...the other traveler's do not")
+	_kc_press(map, "cancel")
+	_kc_press(map, "cancel")
+	_kc_secs(map, 0.5)
+	check(not map.views[cook_id].is_working() and map.cook_props.shown() == [] and not map.views[cook_id].arms_moving(), "...and stop when the dish is over; no prop is active")
+	map.free()
+	# Solo: player 2's keys do nothing either.
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	for keycode in [KEY_ENTER, KEY_COMMA, KEY_PERIOD]:
+		_kc_tap(map, keycode)
+	check(st.state == "closed", "solo: player 2's keys do not open the list")
+	map.free()
+	# Co-op with the partner dead.
+	_k2a_hike(true)
+	map = await _kc_map(true, true, true)
+	st = map.stations[1]
+	_kc_cook(map, "gungoguma")
+	check(map.sitters == ["fernanda"] and GameState.is_dead("nestor") and st.result["status"] == "full" and GameState.inventory.count("dish_gungoguma") == 1, "co-op with one dead: the living player 1 still cooks a full dish")
+	map.free()
+
+	# ---- The panel keeps to its half and the lower half at three sizes.
+	var sizes := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080)]
+	_k2a_hike()
+	map = await _kc_map()
+	st = map.stations[1]
+	for size in sizes:
+		window.size = size
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var fit := Vector2(size)
+		_kc_press(map, "interact")
+		check(await _kc_panel_ok(map, fit), "%dx%d: the list sits in the lower left quarter" % [size.x, size.y])
+		_kc_start(map, "dotorimuk")
+		check(await _kc_panel_ok(map, fit), "%dx%d: the add step fits" % [size.x, size.y])
+		_kc_add(map, "dotori")
+		check(await _kc_panel_ok(map, fit), "%dx%d: the grating step fits" % [size.x, size.y])
+		_kc_grate(map)
+		check(await _kc_panel_ok(map, fit) and map.cook_views[1].gauge_bar != null, "%dx%d: the steep with its gauge fits" % [size.x, size.y])
+		_kc_steep_to(map, 10.5)
+		_kc_press(map, "done")
+		check(await _kc_panel_ok(map, fit) and map.cook_views[1].stir_pad != null, "%dx%d: the stir step fits" % [size.x, size.y])
+		_kc_press(map, "cancel")
+		_kc_press(map, "cancel")
+		_kc_start(map, "gungoguma")
+		_kc_add(map, "goguma")
+		_kc_until(map, 3.6)
+		check(await _kc_panel_ok(map, fit) and map.cook_views[1].cue_label != null, "%dx%d: the roast with its cue fits" % [size.x, size.y])
+		_kc_press(map, "cancel")
+		_kc_press(map, "cancel")
+		_kc_start(map, "sirocha")
+		_kc_add(map, "plant_siromi")
+		check(st.choosing and await _kc_panel_ok(map, fit), "%dx%d: the either-or question fits" % [size.x, size.y])
+		_kc_press(map, "cancel")
+		_kc_press(map, "cancel")
+		_kc_press(map, "cancel")
+		check(map.sky_share() >= 0.5 and not map.cook_views[1].is_shown(), "%dx%d: the sky keeps the upper half" % [size.x, size.y])
+		GameState.inventory.add("dotori", 3 - GameState.inventory.count("dotori"))
+		GameState.inventory.add("goguma", 3 - GameState.inventory.count("goguma"))
+		GameState.inventory.add("plant_siromi", 3 - GameState.inventory.count("plant_siromi"))
+	map.free()
+	window.size = old_size
+	Music.auto_advance = music_auto
+	_walk_restore()
+	_bare_hike()
+	_section_done("test_camp_k3a")
+
+
+## The keys and pad buttons ("device:button") bound to `action`.
+func _kc_binding(action: String) -> Dictionary:
+	var keys: Array = []
+	var buttons: Array = []
+	for event in InputMap.action_get_events(action):
+		if event is InputEventKey:
+			keys.append(event.physical_keycode)
+		elif event is InputEventJoypadButton:
+			buttons.append("%d:%d" % [event.device, event.button_index])
+	return {"keys": keys, "buttons": buttons}
+
+
+## True if two actions are bound to the same key or to the same pad button (a device -1 binding is every pad's).
+func _kc_shares_input(first: String, second: String) -> bool:
+	for a in InputMap.action_get_events(first):
+		for b in InputMap.action_get_events(second):
+			if a is InputEventKey and b is InputEventKey and a.physical_keycode == b.physical_keycode and a.physical_keycode != KEY_NONE:
+				return true
+			if a is InputEventJoypadButton and b is InputEventJoypadButton and a.button_index == b.button_index and (a.device == b.device or a.device == -1 or b.device == -1):
+				return true
+	return false
+
+
+## True if `reason` names the item `name` (whole words: 마 is not in 고구마).
+func _kc_mentions(reason: String, name: String) -> bool:
+	for word in reason.replace(",", " ").replace(".", " ").split(" ", false):
+		if word == name:
+			return true
+	return reason.contains(name) and name.contains(" ")
+
+
+## True if `text` has a Latin letter (the dish names are Korean only).
+func _kc_has_latin(text: String) -> bool:
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if (code >= 65 and code <= 90) or (code >= 97 and code <= 122):
+			return true
+	return false
