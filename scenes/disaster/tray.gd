@@ -20,7 +20,7 @@ func letters_of(word: Variant) -> Array[String]:
 
 
 ## {"letters": the word's letters in order, "decoys": decoy_count letters not in the word,
-## "tiles": letters and decoys shuffled}. Decoys come from the look-alike groups of the
+## "tiles": letters and decoys shuffled; every letter of the word is a tile, as often as it needs}. Decoys come from the look-alike groups of the
 ## word's letters first, then from the other groups.
 func build(word: Variant) -> Dictionary:
 	var letters := letters_of(word)
@@ -46,8 +46,26 @@ func build(word: Variant) -> Dictionary:
 	var tiles: Array[String] = []
 	tiles.append_array(letters)
 	tiles.append_array(decoys)
+	for letter in missing_from(letters, tiles):  # (the rule below cannot fail as built; a word must never be unspellable)
+		push_error("The tray of %s lacked %s: added" % [str(word), letter])
+		tiles.append(letter)
 	_shuffle(tiles)
 	return {"letters": letters, "decoys": decoys, "tiles": tiles}
+
+
+## The rule of a tray: it holds every letter of its word as often as the word needs it. The letters
+## of `needed` that `tiles` lacks, one entry per missing tile (empty when the tray is complete).
+static func missing_from(needed: Array, tiles: Array) -> Array[String]:
+	var missing: Array[String] = []
+	var checked: Array[String] = []
+	for letter in needed:
+		var l := String(letter)
+		if checked.has(l):
+			continue
+		checked.append(l)
+		for k in needed.count(l) - tiles.count(l):
+			missing.append(l)
+	return missing
 
 
 ## Fisher-Yates with the passed-in generator (Array.shuffle uses the global one).

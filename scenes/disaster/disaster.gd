@@ -709,17 +709,11 @@ func _build_lane_ui(lane: Lane, root: Control) -> void:
 	lane.slots_row.add_theme_constant_override("separation", int(u["tile_gap_px"]))
 	lane.slots_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_child(lane.slots_row)
-	if coop:  # a long word's tray wraps inside the half
-		var flow := HFlowContainer.new()
-		flow.alignment = FlowContainer.ALIGNMENT_CENTER
-		flow.add_theme_constant_override("h_separation", int(u["tile_gap_px"]))
-		flow.add_theme_constant_override("v_separation", int(u["tile_gap_px"]))
-		lane.tray_row = flow
-	else:
-		var row := HBoxContainer.new()
-		row.alignment = BoxContainer.ALIGNMENT_CENTER
-		row.add_theme_constant_override("separation", int(u["tile_gap_px"]))
-		lane.tray_row = row
+	var flow := HFlowContainer.new()  # a long word's tray wraps inside the screen (solo) or the half (co-op), never off it
+	flow.alignment = FlowContainer.ALIGNMENT_CENTER
+	flow.add_theme_constant_override("h_separation", int(u["tile_gap_px"]))
+	flow.add_theme_constant_override("v_separation", int(u["tile_gap_px"]))
+	lane.tray_row = flow
 	lane.tray_row.name = "Tray"
 	lane.tray_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_child(lane.tray_row)

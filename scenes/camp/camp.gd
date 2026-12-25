@@ -3,7 +3,7 @@ extends Node3D
 ## top-down map in fixed dusk light with placeholder trees and rocks and an unlit ring of stones (the
 ## fire spot). The travelers arrive with what the eruption banked (hearts, backpack, tools, lost
 ## parts, the dead: GameState.begin_scene applies it). Wounds show on the mannequin (the disaster
-## scene's body_view) with some bleeding; a dead traveler sits slumped at the fire spot and can do
+## scene's body_view) with some bleeding; a dead traveler lies on the ground beside the ring and can do
 ## nothing. The pot lies under a rock at one of the data's spots; it is lifted, carried in the
 ## hands and placed on the fire spot (pot.gd).
 ##
@@ -11,6 +11,13 @@ extends Node3D
 ## countdown or timers: nobody can die here, and one dead traveler never ends anything.
 ## Everything the scene shows comes from the mountain's camp.walk block; the walking, the HUDs, the
 ## backpack, the ground items, the revive and the pause menu are the other scenes' own code, called.
+##
+## Two players (K2a-ii): in co-op (GameState.two_player, or --coop) P2 walks the second traveler with the
+## p2_* actions (arrows, Enter, pad 1) and P1 the first with the p1_* ones (WASD, Space, pad 0); there is
+## no AI follower. Both act on their own and at the same time (walk, lift the rock, carry, put down and
+## place the pot, pick up, revive). A dead traveler's player can do nothing; the living one's player
+## carries on with their own keys. One camera (scripts/group_camera.gd) keeps every living traveler in
+## view. Solo is one player and an AI partner, as before.
 ##
 ## Launch arguments (after --): --coop, --seed=N (the pot's spot), --debug-kit (as in the animal
 ## scene), --debug-wounded (P1 without the left arm and hand, P2 without a cheek, 2 hearts each),
@@ -30,6 +37,7 @@ const FloatLabel := preload("res://scenes/foraging/float_label.gd")
 const BodyView := preload("res://scenes/disaster/body_view.gd")
 const BodyState := preload("res://scenes/disaster/body_state.gd")
 const Crossing := preload("res://scenes/animals/crossing.gd")
+const GroupCamera := preload("res://scripts/group_camera.gd")
 const Pot := preload("res://scenes/camp/pot.gd")
 const CampData := preload("res://scenes/camp/camp_data.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
@@ -57,9 +65,13 @@ var ground_rect := Rect2()
 var camp_seed := 0
 var travelers: Dictionary = {}  ## id -> Traveler
 var views: Dictionary = {}  ## id -> BodyView (the mannequin)
+var corpse_middles: Dictionary = {}  ## id -> where a dead traveler's body lies (its middle, over x, z)
 var bodies: Dictionary = {}  ## id -> BodyState (what the traveler lost)
-var player: CharacterBody3D
-var partner: CharacterBody3D
+var player: CharacterBody3D  ## solo: the controlled traveler. Co-op: P1's
+var partner: CharacterBody3D  ## solo: the AI partner. Co-op: P2's
+## The traveler of player 1 and of player 2 (co-op); fixed for the scene.
+var p_ids: Array[String] = []
+var group_camera  ## GroupCamera
 var fire_at := Vector2.ZERO
 var pot  ## Pot
 var pot_node: Node3D
@@ -77,10 +89,13 @@ var hearts_hud: CanvasLayer
 var revive
 var revive_view: Node3D
 var revive_config: Dictionary = {}
-var prompt_label: Label
+var prompt_label: Label  ## player 1's (the only one in solo)
+var prompt_labels: Dictionary = {}  ## player number -> Label
 var line_label: Label
 var line_left := 0.0
 var restarting := false
+## Who opened the backpack ("" = closed): what a dropped item leaves from.
+var backpack_user := ""
 var debug_kit := false
 
 signal restarted
@@ -93,6 +108,7 @@ var _body_cfg: Dictionary = {}
 var _disaster: Dictionary = {}
 var _trail_last: Dictionary = {}
 var _trail_acc: Dictionary = {}
+var _pad_of := {1: false, 2: false}  ## player number -> true while their last input was a gamepad's
 var _slumped: Dictionary = {}  ## id -> true while a downed (not dead) body lies
 
 
@@ -114,9 +130,7 @@ func _ready() -> void:
 	var far := float(apron["far"])
 	ground_rect = Rect2(Vector2(-side, -stage_depth / 2.0 - far), Vector2(stage_width + 2.0 * side, stage_depth + far + side))
 	fire_at = Vector2(float(config["fire_spot"]["at"][0]), float(config["fire_spot"]["at"][1]))
-	var cam: Dictionary = config["camera"]
-	camera.size = float(cam["size"])
-	camera.rotation_degrees = Vector3(-float(cam["pitch_deg"]), 0.0, 0.0)
+	group_camera = GroupCamera.new(camera, config["camera"], Rect2(Vector2(0.0, -stage_depth / 2.0), Vector2(stage_width, stage_depth)))
 	_build_light()
 	if OS.get_cmdline_user_args().has(COOP_ARG) or OS.get_cmdline_args().has(COOP_ARG):
 		GameState.two_player = true
@@ -144,7 +158,7 @@ func _ready() -> void:
 	add_child(backpack_hud)
 	backpack_hud.setup(backpack, GameState.inventory, _ui["backpack_hud"])
 	backpack_hud.set_tools(GameState.tools)
-	backpack_hud.open_handler = open_backpack
+	backpack_hud.open_handler = func() -> bool: return open_backpack()
 	backpack_hud.notebook_open_handler = open_notebook
 	backpack_hud.close_requested.connect(close_backpack)
 	ground_items = GroundItems.new()
@@ -172,37 +186,93 @@ func _exit_tree() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	step(InputPrompts.walk_vector(1), delta)
+	step(InputPrompts.walk_vector(1), delta, InputPrompts.walk_vector(2) if is_coop() else Vector2.ZERO)
+
+
+func _input(event: InputEvent) -> void:
+	_note_device(event)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause"):
 		open_pause_menu()
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("p1_pick") or event.is_action_pressed("p2_pick"):  # no echo: holding the key acts once
-		pick_nearest()
+	elif event.is_action_pressed("p1_pick"):  # no echo: holding the key acts once
+		pick_nearest(1)
 		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("p2_pick"):
+		pick_nearest(2)
+		get_viewport().set_input_as_handled()
+
+
+## Which device each player used last, for the names their prompts show: a pad's own button or stick
+## is that pad's player (pad 0 is P1, pad 1 is P2); a key is the player whose keys it is.
+func _note_device(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed and (event.device == 0 or event.device == 1):
+		_pad_of[event.device + 1] = true
+	elif event is InputEventJoypadMotion and (event.device == 0 or event.device == 1) and absf(event.axis_value) >= InputPrompts.stick_threshold():
+		_pad_of[event.device + 1] = true
+	elif event is InputEventKey and event.pressed:
+		for num in [1, 2]:
+			for action in ["p%d_left", "p%d_right", "p%d_up", "p%d_down", "p%d_pick", "backpack_p%d", "notebook_p%d"]:
+				if event.is_action(action % num):
+					_pad_of[num] = false
+
+
+## True when two players play (each with their own traveler and keys).
+func is_coop() -> bool:
+	return GameState.two_player
+
+
+## The traveler `num` (1 or 2) plays now: solo, the controlled one whichever the number; co-op, that
+## player's own, 0 meaning the first of the two who can act. "" if there is none.
+func actor_of(num := 0) -> String:
+	if not is_coop():
+		return GameState.controlled
+	if num == 0:
+		for id in p_ids:
+			if can_act(id):
+				return id
+		return p_ids[0]
+	return p_ids[num - 1]
+
+
+## True if `id` stands and may act: not downed, not dead.
+func can_act(id: String) -> bool:
+	return id != "" and travelers.has(id) and not GameState.is_downed(id)
+
+
+## The player number of traveler `id` in co-op (0 in solo or for nobody).
+func player_of(id: String) -> int:
+	return p_ids.find(id) + 1 if is_coop() and p_ids.has(id) else 0
 
 
 ## One tick of the map. Public so tests can drive it without a keyboard. While the pause menu or
 ## the backpack is open nobody walks. A downed or dead traveler never does.
-func step(input: Vector2, delta: float) -> void:
+func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_downed()  # first: control goes to a standing traveler before anybody is driven
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
 	if not restarting and menus_closed:
-		if not GameState.is_downed(GameState.controlled):
-			player.drive(input, delta)
-		if not GameState.is_downed(GameState.partner_of(GameState.controlled)):
-			partner.follow(player.global_position, float(config["partner_stop_distance"]), delta)
+		if is_coop():  # two players: each drives their own traveler, if it stands (a dead one's player does nothing)
+			if can_act(p_ids[0]):
+				travelers[p_ids[0]].drive(input, delta)
+			if can_act(p_ids[1]):
+				travelers[p_ids[1]].drive(input2, delta)
+		else:
+			if not GameState.is_downed(GameState.controlled):
+				player.drive(input, delta)
+			if not GameState.is_downed(GameState.partner_of(GameState.controlled)):
+				partner.follow(player.global_position, float(config["partner_stop_distance"]), delta)
 		_tick_revive(delta)
 		for id in views:
 			views[id].advance(delta)
 		line_left = maxf(line_left - delta, 0.0)
 	_sync_downed()
 	_tick_trail()
+	_keep_in_view()  # (against the view as it was: one who walks on into the edge is held there, the other is not dragged)
 	update_camera(delta)
 	_sync_pot()
-	revive_view.refresh(revive, GameState.controlled, _world_positions(), func(_x: float) -> float: return 0.0)
+	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
 
 
@@ -280,26 +350,33 @@ func _choose_seed() -> void:
 
 # ---- The pot ----
 
-## The interact key (P1 or P2 pick). What it does, in order: while the pot is in the hands only the
-## pot (place it at the fire spot, else put it down); else a downed traveler in range (revive), the
-## pot (lift the rock, pick it up), a dropped item. True if something was done.
-func pick_nearest() -> bool:
-	if not picks_allowed():
+## The interact key of player `num` (1 or 2; solo: the one player; 0: the first who can act). What it
+## does, in order: while that traveler holds the pot only the pot (place it at the fire spot, else put
+## it down); else a downed traveler in range (revive), the pot (lift the rock, pick it up), a dropped
+## item. The other player is free to do any of it at the same time. True if something was done.
+func pick_nearest(num := 0) -> bool:
+	if not picks_allowed(num):
 		return false
-	if pot.is_carried():
-		return _pot_interact()
-	if press_revive() != "none":
+	var id := actor_of(num)
+	if _carries(id):
+		return _pot_interact(id)
+	if press_revive(num) != "none":
 		return true
-	if _pot_interact():
+	if _pot_interact(id):
 		return true
-	var dropped: int = ground_items.nearest(_flat_of(player), float(_ui["picking"]["pick_radius"]))
+	var dropped: int = ground_items.nearest(_flat_of(travelers[id]), float(_ui["picking"]["pick_radius"]))
 	if dropped >= 0:
-		return not pick_ground(dropped).is_empty()
+		return not pick_ground(dropped, num).is_empty()
 	return false
 
 
-func _pot_interact() -> bool:
-	var result: Dictionary = pot.interact(GameState.controlled, _flat_of(player), _put_down_spot())
+## True while `id` holds the pot in the hands.
+func _carries(id: String) -> bool:
+	return pot.is_carried() and pot.carrier == id
+
+
+func _pot_interact(id: String) -> bool:
+	var result: Dictionary = pot.interact(id, _flat_of(travelers[id]), _put_down_spot(id))
 	if result.is_empty():
 		return false
 	_sync_pot()
@@ -311,27 +388,34 @@ func _pot_interact() -> bool:
 	return true
 
 
-## Where a pot put down lands: put_down_m in front of the controlled traveler, on the walkable ground.
-func _put_down_spot() -> Vector2:
-	var forward := Vector3(0.0, 0.0, -1.0).rotated(Vector3.UP, player.rotation.y)
-	var spot := _flat_of(player) + Vector2(forward.x, forward.z) * float(config["pot"]["put_down_m"])
+## Where a pot put down by `id` lands: put_down_m in front of them, on the walkable ground.
+func _put_down_spot(id: String) -> Vector2:
+	var holder: Node3D = travelers[id]
+	var forward := Vector3(0.0, 0.0, -1.0).rotated(Vector3.UP, holder.rotation.y)
+	var spot := _flat_of(holder) + Vector2(forward.x, forward.z) * float(config["pot"]["put_down_m"])
 	var box := walk_bounds()
 	return Vector2(clampf(spot.x, box.position.x, box.end.x), clampf(spot.y, box.position.y, box.end.y))
 
 
-## What the interact key would do with the pot for the controlled traveler now ("" = nothing).
-func pot_action() -> String:
-	if not picks_allowed():
+## What the interact key would do with the pot for player `num` now ("" = nothing).
+func pot_action(num := 0) -> String:
+	if not picks_allowed(num):
 		return ""
-	return pot.action_for(GameState.controlled, _flat_of(player))
+	var id := actor_of(num)
+	return pot.action_for(id, _flat_of(travelers[id]))
 
 
-## The prompt on screen: the pot action's text with the key or button of the device used last.
-func prompt_text() -> String:
-	var action := pot_action()
+## The prompt of player `num`: the pot action's text with that player's own key or button names (the
+## gamepad's if their last input was one's, else the keyboard's).
+func prompt_text(num := 0) -> String:
+	var action := pot_action(num)
 	if action == "":
 		return ""
-	return InputPrompts.fill(String(config["prompts"][action]))
+	var text := String(config["prompts"][action])
+	if is_coop():
+		text = text.replace("{p1_pick}", "{p%d_pick}" % maxi(num, 1))
+		return InputPrompts.fill(text, InputPrompts.DEVICE_PAD if _pad_of[maxi(num, 1)] else InputPrompts.DEVICE_KEYBOARD)
+	return InputPrompts.fill(text)
 
 
 ## The line after placing the pot ("" once its seconds are over).
@@ -382,7 +466,7 @@ func _sync_downed() -> void:
 	for id in travelers:
 		var view = views[id]
 		if GameState.is_dead(id):
-			continue  # a corpse was made slumped when the scene was built, for good
+			continue  # a corpse was laid down when the scene was built, for good
 		if GameState.is_downed(id) and not _slumped.has(id):
 			_slumped[id] = true
 			view.slump()
@@ -393,23 +477,25 @@ func _sync_downed() -> void:
 		var grey: Dictionary = config["corpse"]["hearts_greyed"]
 		for id in GameState.TRAVELERS:
 			hearts_hud.set_greyed(id, GameState.is_dead(id), _color(grey["outline_color"]), _color(grey["name_color"]))
-	var who := Revive.controller()
-	if who != GameState.controlled:
-		GameState.controlled = who
-		player = travelers[who]
-		partner = travelers[GameState.partner_of(who)]
+	if not is_coop():  # solo: the one player is handed to the partner when their traveler is down
+		var who := Revive.controller()
+		if who != GameState.controlled:
+			GameState.controlled = who
+			player = travelers[who]
+			partner = travelers[GameState.partner_of(who)]
 	if pot != null and pot.is_carried() and GameState.is_downed(pot.carrier):
 		pot.drop_at(_flat_of(travelers[pot.carrier]))
 
 
 ## The pick action with a downed (not dead) traveler in range: starts the revive channel, or shows
 ## the no-item note. "none" if nobody is in range (nothing was done).
-func press_revive() -> String:
-	return revive.press(GameState.controlled, _flat_positions())
+func press_revive(num := 0) -> String:
+	return revive.press(actor_of(num), _flat_positions())
 
 
 func _tick_revive(delta: float) -> void:
-	for event in revive.tick(delta, GameState.controlled, _flat_positions()):
+	var rescuer: String = revive.rescuer if revive.is_channeling() else actor_of(0)
+	for event in revive.tick(delta, rescuer, _flat_positions()):
 		if String(event["event"]) == "revived":
 			var id := String(event["id"])
 			_slumped.erase(id)
@@ -436,9 +522,14 @@ func _flat_of(node: Node3D) -> Vector2:
 	return Vector2(node.global_position.x, node.global_position.z)
 
 
-## True if the controlled traveler may act now: standing, and no menu, panel or restart up.
-func picks_allowed() -> bool:
-	return not restarting and not pause_menu.is_open and not backpack.is_open and not GameState.is_downed(GameState.controlled)
+## True if player `num` may act now: their traveler stands, and no menu, panel or restart is up.
+func picks_allowed(num := 0) -> bool:
+	return not restarting and not pause_menu.is_open and not backpack.is_open and can_act(actor_of(num))
+
+
+## The traveler whose revive ring is drawn: the one who stands (the first, if both do).
+func _viewer() -> String:
+	return actor_of(0)
 
 
 # ---- Ground items and the backpack ----
@@ -446,7 +537,8 @@ func picks_allowed() -> bool:
 ## One item from the backpack lands by the controlled traveler's feet, on walkable ground. `uses` is
 ## a tool's uses left. False if the item is unknown.
 func drop_item(item_id: String, uses := -1) -> bool:
-	var spot: Vector2 = ground_items.landing_spot(_flat_of(player))
+	var dropper: String = backpack_user if backpack_user != "" else actor_of(0)
+	var spot: Vector2 = ground_items.landing_spot(_flat_of(travelers[dropper]))
 	var box := walk_bounds()
 	spot = Vector2(clampf(spot.x, box.position.x, box.end.x), clampf(spot.y, box.position.y, box.end.y))
 	return ground_items.drop(item_id, spot, uses) >= 0
@@ -455,8 +547,8 @@ func drop_item(item_id: String, uses := -1) -> bool:
 ## A dropped item goes back to the bag (a tool onto the belt with the uses it had), with a floating
 ## "+1 쌍화탕". {} if picks are not allowed now or the pot is in the hands (nothing else is picked up
 ## then); else {"item"}.
-func pick_ground(index: int) -> Dictionary:
-	if not picks_allowed() or pot.is_carried() or index < 0 or index >= ground_items.count():
+func pick_ground(index: int, num := 0) -> Dictionary:
+	if not picks_allowed(num) or _carries(actor_of(num)) or index < 0 or index >= ground_items.count():
 		return {}
 	var at: Vector3 = ground_items.node_of(index).global_position
 	var entry: Dictionary = ground_items.take(index)
@@ -481,24 +573,39 @@ func open_pause_menu() -> bool:
 	return true
 
 
-## A backpack key with the panel closed (the HUD calls this). False for a downed or dead controlled
-## traveler, while the pause menu is open or a restart was asked for.
-func open_backpack() -> bool:
-	if not _panel_allowed() or not backpack.open(true):
+## A backpack key with the panel closed (the HUD calls this). `num` is the player whose key it was
+## (co-op; 0 reads which of the two keys is down, else the first who can act). False for a player
+## whose traveler is downed or dead, while the pause menu is open or a restart was asked for.
+func open_backpack(num := 0) -> bool:
+	if num == 0:
+		num = _key_player("backpack_p1", "backpack_p2")
+	if not _panel_allowed(num) or not backpack.open(true):
 		return false
+	backpack_user = actor_of(num)
 	_pause_for_panel()
 	return true
 
 
 func open_notebook(action: String) -> bool:
-	if not _panel_allowed() or not backpack.open_notebook_quick(true, action, GameState.inventory.items()):
+	var num := 2 if action.ends_with("p2") else 1
+	if not _panel_allowed(num) or not backpack.open_notebook_quick(true, action, GameState.inventory.items()):
 		return false
+	backpack_user = actor_of(num)
 	_pause_for_panel()
 	return true
 
 
-func _panel_allowed() -> bool:
-	return not GameState.is_downed(GameState.controlled) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting
+## Which player's key is down now (0: neither, or solo).
+func _key_player(p1_action: String, p2_action: String) -> int:
+	if not is_coop():
+		return 0
+	if Input.is_action_pressed(p2_action) and not Input.is_action_pressed(p1_action):
+		return 2
+	return 1 if Input.is_action_pressed(p1_action) else 0
+
+
+func _panel_allowed(num := 0) -> bool:
+	return can_act(actor_of(num)) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting
 
 
 func _pause_for_panel() -> void:
@@ -509,6 +616,7 @@ func _pause_for_panel() -> void:
 func close_backpack() -> bool:
 	if not backpack.close():
 		return false
+	backpack_user = ""
 	get_tree().paused = false
 	backpack_hud.refresh()
 	return true
@@ -553,53 +661,29 @@ func ground_hit(screen: Vector2) -> Vector2:
 	return Vector2(hit.x, hit.z)
 
 
-## Follows the player in x, z; then fit_camera() keeps the view over the map.
+## The one camera (scripts/group_camera.gd): it follows the middle of every living traveler (a dead
+## one does not count) and pulls back as they part, up to the data's size_max.
 func update_camera(delta: float, snap: bool = false) -> void:
-	var cam: Dictionary = config["camera"]
-	var pitch := deg_to_rad(float(cam["pitch_deg"]))
-	var distance := float(cam["distance"])
-	var rate := float(cam["follow_rate"])
-	var aim := Vector2(camera.global_position.x, camera.global_position.z - distance * cos(pitch))
-	var target := Vector2(player.global_position.x, player.global_position.z - float(cam["lead"]))
-	aim = target if snap else aim.lerp(target, 1.0 - exp(-rate * delta))
-	camera.global_position = Vector3(aim.x, distance * sin(pitch), aim.y + distance * cos(pitch))
-	fit_camera()
+	var points: Array = []
+	for id in travelers:
+		if not GameState.is_dead(id):
+			points.append(_flat_of(travelers[id]))
+	group_camera.update(points, delta, get_viewport().get_visible_rect().size, snap)
 
 
-## Slides the camera so that the screen's bottom edge is no farther than the map's near edge, its
-## sides (at the player's screen row) no farther than the map's sides and its top edge no farther
-## than camera.far_overshoot_m past the far edge.
-func fit_camera() -> void:
-	for i in 4:
-		var shift := _fit_shift()
-		if shift == Vector2.ZERO:
-			return
-		camera.global_position += Vector3(shift.x, 0.0, shift.y)
-
-
-func _fit_shift() -> Vector2:
-	var view := get_viewport().get_visible_rect().size
-	var row := clampf(camera.unproject_position(player.global_position).y, 0.0, view.y)
-	var left := ground_hit(Vector2(0.0, row)).x
-	var right := ground_hit(Vector2(view.x, row)).x
-	var top := ground_hit(Vector2(view.x / 2.0, 0.0)).y
-	var bottom := ground_hit(Vector2(view.x / 2.0, view.y)).y
-	var far_limit := -stage_depth / 2.0 - float(config["camera"]["far_overshoot_m"])
-	var near_limit := stage_depth / 2.0
-	var shift := Vector2.ZERO
-	if right - left >= stage_width:  # the view is wider than the map: centre it
-		shift.x = stage_width / 2.0 - (left + right) / 2.0
-	elif left < 0.0:
-		shift.x = -left
-	elif right > stage_width:
-		shift.x = stage_width - right
-	if bottom - top >= near_limit - far_limit:
-		shift.y = (near_limit + far_limit) / 2.0 - (top + bottom) / 2.0
-	elif bottom > near_limit:
-		shift.y = near_limit - bottom
-	elif top < far_limit:
-		shift.y = far_limit - top
-	return shift if shift.length() > 0.0005 else Vector2.ZERO
+## At the camera's limit a traveler stops at the screen's edge: any standing traveler the view no
+## longer holds is moved back inside it (edge_m from the edge). Only while the view cannot
+## pull back any more (they are farther apart than size_max holds).
+func _keep_in_view() -> void:
+	if not group_camera.limited:  # (while the view can still pull back it keeps up with them)
+		return
+	for id in travelers:
+		if GameState.is_dead(id):
+			continue
+		var at := _flat_of(travelers[id])
+		var held: Vector2 = group_camera.clamp_into_view(at)
+		if held != at:
+			travelers[id].global_position = Vector3(held.x, travelers[id].global_position.y, held.y)
 
 
 # ---- Building ----
@@ -646,13 +730,19 @@ func _build_travelers() -> void:
 		traveler.bounds = walk_bounds()
 		var spot: Vector2
 		var dead := GameState.is_dead(id)
-		if dead:
+		if dead:  # lying on the ground beside the ring: the body's middle is at the data's offset
 			var offset: Array = config["corpse"]["offsets"][id]
-			spot = fire_at + Vector2(float(offset[0]), float(offset[1]))
+			var middle := fire_at + Vector2(float(offset[0]), float(offset[1]))
+			var facing := float(config["corpse"]["facing_deg"][id])
+			var along := Vector2(cos(deg_to_rad(facing)), -sin(deg_to_rad(facing)))  # the way a fallen body points: the node's +x
+			spot = middle - along * float(config["corpse"]["length_m"]) / 2.0
+			corpse_middles[id] = middle
+			traveler.rotation_degrees.y = facing
+			traveler.collision_layer = 0  # nobody bumps into it
 		else:
 			spot = Vector2(float(config["start"][id][0]), float(config["start"][id][1]))
+			traveler.rotation_degrees.y = 180.0  # the front (-z) faces the camera
 		traveler.global_position = Vector3(spot.x, 0.0, spot.y)
-		traveler.rotation_degrees.y = float(config["corpse"]["facing_deg"]) if dead else 180.0  # the front (-z) faces the camera
 		traveler.get_node("Pivot").visible = false  # the capsule: the mannequin replaces it
 		var view := BodyView.new()
 		view.setup(_body_cfg, color)
@@ -662,13 +752,14 @@ func _build_travelers() -> void:
 		_apply_body(id, traveler, view)
 	player = travelers[GameState.controlled]
 	partner = travelers[GameState.partner_of(GameState.controlled)]
+	p_ids = [GameState.controlled, GameState.partner_of(GameState.controlled)]
 	for t in travelers.values():  # settle onto the ground before the first frame
 		for i in 10:
 			t.drive(Vector2.ZERO, 1.0 / 60.0)
 
 
 ## The mannequin of `id` from what GameState says they carry: the lost parts gone with a stump on
-## the cut, a dead body missing what its death took and slumped, the bleeding.
+## the cut, a dead body missing what its death took and lying down, the bleeding.
 func _apply_body(id: String, traveler: Node3D, view: Node3D) -> void:
 	var state := BodyState.new(_disaster, RandomNumberGenerator.new())
 	var carried := GameState.carried_of(id)
@@ -691,9 +782,9 @@ func _apply_body(id: String, traveler: Node3D, view: Node3D) -> void:
 			for piece in view.remove_part(String(missing[i]), ""):
 				if i == 0:
 					view.add_stump(piece)
-		view.slump()
-		view.advance(view.slump_seconds() + 0.1)  # lying already
-		_add_pool(traveler)
+		view.fall()  # on the ground, not sitting
+		view.advance(view.fall_seconds() + 0.1)  # lying already
+		_add_pool(id)
 	elif first_cut != "":
 		_add_drip(id, view, first_cut)
 
@@ -734,7 +825,7 @@ func _add_drip(id: String, view: Node3D, piece: String) -> void:
 	drips[id] = drops
 
 
-func _add_pool(traveler: Node3D) -> void:
+func _add_pool(id: String) -> void:
 	var cfg: Dictionary = config["corpse"]["pool"]
 	var disc := CylinderMesh.new()
 	disc.top_radius = float(cfg["radius_m"])
@@ -743,7 +834,8 @@ func _add_pool(traveler: Node3D) -> void:
 	var pool := Traveler.gray_mesh(disc, _color(cfg["color"]))
 	pool.name = "BloodPool"
 	add_child(pool)
-	pool.global_position = Vector3(traveler.global_position.x, float(cfg["height_m"]) / 2.0 + 0.004, traveler.global_position.z)
+	var middle: Vector2 = corpse_middles[id]
+	pool.global_position = Vector3(middle.x, float(cfg["height_m"]) / 2.0 + 0.004, middle.y)
 	pools.append(pool)
 
 
@@ -956,6 +1048,17 @@ func _build_texts() -> void:
 	var prompts: Dictionary = config["prompts"]
 	prompt_label = _text_label("Prompt", int(prompts["font_size"]), _color(prompts["color"]), -110.0)
 	layer.add_child(prompt_label)
+	prompt_labels = {1: prompt_label}
+	if is_coop():  # each player's prompt on their own half of the screen
+		var second := _text_label("Prompt2", int(prompts["font_size"]), _color(prompts["color"]), -110.0)
+		layer.add_child(second)
+		prompt_labels[2] = second
+		for num in [1, 2]:
+			var label: Label = prompt_labels[num]
+			label.anchor_left = 0.5 * (num - 1)
+			label.anchor_right = 0.5 * num
+			label.offset_left = 0.0
+			label.offset_right = 0.0
 	var line: Dictionary = config["pot"]["placed_line"]
 	line_label = _text_label("Line", int(line["font_size"]), _color(line["color"]), -200.0)
 	layer.add_child(line_label)
@@ -982,9 +1085,10 @@ func _text_label(label_name: String, font_size: int, color: Color, top: float) -
 func _refresh_texts() -> void:
 	if prompt_label == null:
 		return
-	var prompt := prompt_text()
-	prompt_label.text = prompt
-	prompt_label.visible = prompt != ""
+	for num in prompt_labels:
+		var prompt := prompt_text(num)
+		prompt_labels[num].text = prompt
+		prompt_labels[num].visible = prompt != ""
 	var line := line_text()
 	line_label.text = line
 	line_label.visible = line != ""

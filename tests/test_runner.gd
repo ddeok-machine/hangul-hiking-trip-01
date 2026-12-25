@@ -224,6 +224,8 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_k0b",
 	"test_camp_k1",
 	"test_camp_k2a",
+	"test_camp_k2a2",
+	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
 ]
@@ -296,6 +298,8 @@ const HEADINGS := {
 	"test_disaster_k0b": "Disaster scene: lost parts and the dead carried out through the bank (Prompt K0b)",
 	"test_camp_k1": "Camp cooking: data, the gauge, dish runs, eating, regrowth and revives (Prompt K1)",
 	"test_camp_k2a": "Camp: the walking phase, wounds, the dead, the pot (Prompt K2a)",
+	"test_camp_k2a2": "Camp: two real players, one camera, the corpse lying down (Prompt K2a-ii)",
+	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
 }
@@ -312,7 +316,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 7792
+const MIN_CHECKS := 7877
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -24173,8 +24177,8 @@ func test_camp_k2a() -> void:
 	map = await _k2a_map(7, false, true)
 	check(GameState.two_player and GameState.carried["nestor"] == {"lost": {}, "death_cause": "neck"} and GameState.heart_units["nestor"] == 0 and GameState.is_dead("nestor") and not GameState.is_dead("fernanda"), "--debug-dead: P2 is dead by 'neck' with 0 hearts, and it is co-op")
 	var corpse_offset: Array = cfg["corpse"]["offsets"]["nestor"]
-	check(_xz(map.travelers["nestor"]).distance_to(fire + Vector2(float(corpse_offset[0]), float(corpse_offset[1]))) < 0.1 and _xz(map.travelers["nestor"]).distance_to(fire) < 2.5, "the corpse sits at the fire spot")
-	check(map.views["nestor"].is_slumped() and not map.views["nestor"].piece_visible("head") and not map.views["nestor"].piece_visible("nose") and not map.views["nestor"].piece_visible("eye_l") and map.views["nestor"].piece_visible("chest"), "slumped, with the head gone and the rest there")
+	check(map.corpse_middles["nestor"].distance_to(fire + Vector2(float(corpse_offset[0]), float(corpse_offset[1]))) < 0.01 and map.corpse_middles["nestor"].distance_to(fire) < 2.5, "the corpse lies beside the fire spot, its middle where the data says (K2a-ii: it no longer sits)")
+	check(map.views["nestor"].is_fallen() and not map.views["nestor"].piece_visible("head") and not map.views["nestor"].piece_visible("nose") and not map.views["nestor"].piece_visible("eye_l") and map.views["nestor"].piece_visible("chest"), "lying down, with the head gone and the rest there")
 	check(map.pools.size() == 1 and map.hearts_hud.is_greyed("nestor") and not map.hearts_hud.is_greyed("fernanda"), "a pool of blood under it, its hearts greyed")
 	check(map.views["fernanda"].hidden_pieces().is_empty() and GameState.heart_units["fernanda"] == 10, "the living one is whole")
 	map.free()
@@ -24219,7 +24223,7 @@ func test_camp_k2a() -> void:
 		map = await _k2a_map()
 		var tag := " (%s)" % cause
 		check(GameState.carried["nestor"]["death_cause"] == cause and GameState.is_dead("nestor") and GameState.heart_units["nestor"] == 0 and GameState.carried["fernanda"] == whole, "dead by '%s': the death came in, the other is whole" % cause)
-		check(map.views["nestor"].is_slumped() and map.hearts_hud.is_greyed("nestor") and _xz(map.travelers["nestor"]).distance_to(fire) < 2.5, "the corpse sits slumped at the fire spot, hearts greyed" + tag)
+		check(map.views["nestor"].is_fallen() and map.hearts_hud.is_greyed("nestor") and map.corpse_middles["nestor"].distance_to(fire) < 2.5, "the corpse lies beside the fire spot, hearts greyed" + tag)
 		var head_gone: bool = not map.views["nestor"].piece_visible("head")
 		check(head_gone == (cause == "head" or cause == "neck") and map.views["nestor"].piece_visible("chest") and map.views["nestor"].piece_visible("belly") == (cause != "belly"), "it is missing what it lost" + tag)
 		check(not GameState.is_dead("fernanda") and map.player == map.travelers["fernanda"], "the camera and controls stay with the living traveler" + tag)
@@ -24258,9 +24262,11 @@ func test_camp_k2a() -> void:
 	var corpse_at := _xz(corpse)
 	_k2a_steps(map, 1.0, Vector2(1.0, 1.0))
 	check(_xz(corpse).distance_to(corpse_at) < 0.01 and map.player == map.travelers["fernanda"], "a corpse stays where it sits while the living walk")
-	GameState.controlled = "nestor"  # control handed to the dead one
+	GameState.controlled = "nestor"  # (K2a-ii: co-op has fixed players; 'controlled' is not what they drive)
+	var walked_from := _xz(map.travelers["fernanda"])
 	map.step(Vector2(1.0, 0.0), 0.05)
-	check(GameState.controlled == "fernanda" and map.player == map.travelers["fernanda"] and _xz(corpse).distance_to(corpse_at) < 0.01, "control never rests with a corpse: it goes back to the living traveler")
+	check(map.actor_of(0) == "fernanda" and _xz(map.travelers["fernanda"]).x > walked_from.x + 0.1 and _xz(corpse).distance_to(corpse_at) < 0.01, "a corpse is never driven, whoever 'controlled' names: P1's player walks the living traveler")
+	GameState.controlled = "fernanda"
 	await _k2a_put(map, corpse_at + Vector2(0.0, 0.8), corpse_at)  # (the partner is the corpse: it stays)
 	map.step(Vector2.ZERO, 0.02)
 	var items_before: Dictionary = GameState.inventory.snapshot()
@@ -24418,7 +24424,7 @@ func test_camp_k2a() -> void:
 	check(up and in_hands and map.pot.is_carried(), "(setup) carrying")
 	GameState.damage_units("fernanda", 100, "test")
 	map.step(Vector2.ZERO, 0.02)
-	check(map.pot.phase == "down" and GameState.controlled == "nestor" and map.player == map.travelers["nestor"] and not map.restarting and ended[0] == 0, "a carrier who goes down puts the pot down; the partner takes over; no ending")
+	check(map.pot.phase == "down" and map.actor_of(0) == "nestor" and not map.picks_allowed(1) and not map.restarting and ended[0] == 0, "a carrier who goes down puts the pot down; the other player carries on (K2a-ii: nobody is handed control); no ending")
 	map.free()
 	GameState.controlled = "fernanda"
 	# a pot in the hands comes before a revive; the revive comes after it is down
@@ -24466,7 +24472,7 @@ func test_camp_k2a() -> void:
 	map = await _k2a_map(-1)
 	check(map.camp_seed == seed_before and map.pot.spot_index == spot_before and map.pot.phase == "hidden", "the reloaded camp has the pot under the same rock, hidden again")
 	var again_hidden: Array = map.views["fernanda"].hidden_pieces()
-	check(map.views["nestor"].is_slumped() and again_hidden.has("arm_l") != again_hidden.has("arm_r") and GameState.heart_units == start_hearts, "...with the same wounds and the same dead")
+	check(map.views["nestor"].is_fallen() and again_hidden.has("arm_l") != again_hidden.has("arm_r") and GameState.heart_units == start_hearts, "...with the same wounds and the same dead")
 	map.free()
 	# ---- Music.
 	Music.stop()
@@ -24481,6 +24487,542 @@ func test_camp_k2a() -> void:
 	Music.auto_advance = music_auto
 	_bare_hike()
 	_section_done("test_camp_k2a")
+
+
+# ---- Prompt K2a-ii: every word's tray holds every letter and shows it ----
+
+## Every entry of the bank a lane can be asked: the words and the gambles.
+func _ta_bank() -> Array:
+	var bank: Array = []
+	bank.append_array(_disaster_cfg()["words"])
+	bank.append_array(_disaster_cfg()["gambles"])
+	return bank
+
+
+## What is wrong with a tray built for `word` (logic only): every needed letter as often as the word
+## needs it, the decoy count, no decoy that is a letter of the word.
+func _ta_logic_problems(word: Dictionary, built: Dictionary) -> Array[String]:
+	var problems: Array[String] = []
+	var needed: Array[String] = Hangul.tiles_for(String(word["ko"]))
+	var tiles: Array = built["tiles"]
+	for letter in needed:
+		if tiles.count(letter) < needed.count(letter):
+			problems.append("%s: %s is %d times in the tray, needed %d" % [word["ko"], letter, tiles.count(letter), needed.count(letter)])
+	if tiles.size() != needed.size() + int(_disaster_cfg()["decoy_count"]) or (built["decoys"] as Array).size() != int(_disaster_cfg()["decoy_count"]):
+		problems.append("%s: %d tiles for %d letters and %d decoys" % [word["ko"], tiles.size(), needed.size(), (built["decoys"] as Array).size()])
+	for decoy in built["decoys"]:
+		if needed.has(decoy):
+			problems.append("%s: the decoy %s is a letter of the word" % [word["ko"], decoy])
+	return problems
+
+
+## What is wrong with the tray a lane shows now: a tile missing, hidden, outside the screen or its
+## half, over another tile or over the prompt, the slots or the bar, or in a glyph the font lacks.
+func _ta_screen_problems(map: Node3D, lane) -> Array[String]:
+	var problems: Array[String] = []
+	var word := String(lane.word.get("ko", ""))
+	var needed: Array[String] = Hangul.tiles_for(word)
+	var shown: Array[String] = []
+	var view: Rect2 = map.get_viewport().get_visible_rect()
+	var half: Rect2 = lane.panel.get_global_rect()
+	var buttons: Array[Button] = lane.tile_buttons
+	if buttons.size() != lane.tiles.size():
+		problems.append("%s: %d buttons for %d tiles" % [word, buttons.size(), lane.tiles.size()])
+	for i in buttons.size():
+		var b: Button = buttons[i]
+		shown.append(b.text)
+		var r := b.get_global_rect()
+		if not b.is_visible_in_tree():
+			problems.append("%s: tile %s is not visible" % [word, b.text])
+		if not view.encloses(r):
+			problems.append("%s: tile %s %s is outside the screen %s" % [word, b.text, str(r), str(view)])
+		if map.coop and not half.encloses(r):
+			problems.append("%s: tile %s %s is outside its lane %s" % [word, b.text, str(r), str(half)])
+		if b.text != String(lane.tiles[i]) or not InputPrompts.font_has(b.text):
+			problems.append("%s: tile %d says '%s' for '%s'" % [word, i, b.text, lane.tiles[i]])
+		for j in range(i + 1, buttons.size()):
+			if r.grow(-0.5).intersects(buttons[j].get_global_rect().grow(-0.5)):
+				problems.append("%s: tiles %s and %s overlap" % [word, b.text, buttons[j].text])
+		for other in [lane.prompt, lane.bar, lane.count_label, lane.slots_row]:
+			if other.is_visible_in_tree() and r.grow(-0.5).intersects(other.get_global_rect().grow(-0.5)):
+				problems.append("%s: tile %s is over %s" % [word, b.text, other.name if other.name != "" else str(other)])
+	for letter in needed:
+		if shown.count(letter) < needed.count(letter):
+			problems.append("%s: %s is on screen %d times, needed %d" % [word, letter, shown.count(letter), needed.count(letter)])
+	return problems
+
+
+## `lane` is asked `entry` next (the draw is pinned to it), and the screen has laid it out.
+func _ta_show(map: Node3D, lane, entry: Dictionary) -> void:
+	var is_gamble: bool = not entry.has("part")
+	map.draw._words = [] if is_gamble else [entry]
+	map.draw._gambles = [entry] if is_gamble else []
+	map.draw._gamble_chance = 1.0 if is_gamble else 0.0
+	lane.last_word = {}
+	map._start_word(lane)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+
+func test_disaster_tray_all() -> void:
+	var cfg := _disaster_cfg()
+	var bank := _ta_bank()
+	# ---- The tray's logic: every word, many seeds.
+	var logic_problems: Array[String] = []
+	var trays := 0
+	for seed_value in 60:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed_value
+		var tray = TrayScript.new(cfg, rng)
+		for entry in bank:
+			logic_problems.append_array(_ta_logic_problems(entry, tray.build(entry)))
+			trays += 1
+	check(logic_problems.is_empty(), "%d trays (every word and gamble, 60 seeds): every letter as often as the word needs it, 5 decoys, none of them a letter of the word %s" % [trays, str(logic_problems.slice(0, 4))])
+	check(bank.size() >= 20 and cfg["decoy_count"] == 5, "(setup) the bank has %d entries and 5 decoys" % bank.size())
+	check(TrayScript.missing_from(["ㅁ", "ㅗ", "ㄱ"], ["ㅁ", "ㄱ", "ㅏ"]) == ["ㅗ"] and TrayScript.missing_from(["ㄴ", "ㅜ", "ㄴ"], ["ㄴ", "ㅜ", "ㅏ"]) == ["ㄴ"] and TrayScript.missing_from(["ㄴ", "ㅜ", "ㄴ"], ["ㄴ", "ㅜ", "ㄴ"]).is_empty(), "the tray's rule names a missing letter once for every tile it lacks, and none when it is whole")
+	var ui_cfg: Dictionary = cfg["scene"]["ui"]
+	var used_fill: Array = ui_cfg["tile_used_color"]
+	var used_text: Array = ui_cfg["used_text_color"]
+	check(maxf(float(used_fill[0]), maxf(float(used_fill[1]), float(used_fill[2]))) >= 0.15 and maxf(float(used_text[0]), maxf(float(used_text[1]), float(used_text[2]))) >= 0.5, "a placed tile stays readable on the dark scene (it is dimmed, not gone)")
+	# ---- The screen at three 16:9 sizes (the headless window is tiny, so it is set).
+	var window := get_window()
+	var old_size := window.size
+	for size in [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		window.size = size
+		await get_tree().process_frame
+		var tag := "%dx%d" % [size.x, size.y]
+		_bare_hike()
+		GameState.two_player = false
+		var map: Node3D = await _d2_map(_d4_slow())
+		_d2_next_word(map)
+		var lane = map.lanes[0]
+		var solo_problems: Array[String] = []
+		for round in 2:
+			for entry in bank:
+				await _ta_show(map, lane, entry)
+				solo_problems.append_array(_ta_screen_problems(map, lane))
+		check(solo_problems.is_empty(), "%s solo: every word shows every tile, inside the screen, apart, in a glyph the font has %s" % [tag, str(solo_problems.slice(0, 4))])
+		map.free()
+		_d2_reset()
+		var coop_problems: Array[String] = []
+		var back_problems: Array[String] = []
+		map = await _d4_map(_d4_slow())
+		for round in 2:
+			for entry in bank:
+				for l in map.lanes:
+					await _ta_show(map, l, entry)
+					coop_problems.append_array(_ta_screen_problems(map, l))
+		check(coop_problems.is_empty(), "%s co-op: both lanes, every word shows every tile, inside its half, apart %s" % [tag, str(coop_problems.slice(0, 4))])
+		# after a take-back (a long word: two tiles can go in without finishing it)
+		for entry in bank:
+			for l in map.lanes:
+				await _ta_show(map, l, entry)
+				var put := 0
+				for i in l.tiles.size():
+					if put < l.letters.size() - 1 and put < 2:
+						put += int(map.place_tile(i, l))
+				await get_tree().process_frame
+				back_problems.append_array(_ta_screen_problems(map, l))  # (with tiles placed: the tray is whole too)
+				for k in put:
+					map.take_back_last(l)
+				await get_tree().process_frame
+				back_problems.append_array(_ta_screen_problems(map, l))
+				var free_letters: Array = []
+				for i in l.tiles.size():
+					if not l.used[i]:
+						free_letters.append(l.tiles[i])
+				for letter in l.letters:
+					if free_letters.count(letter) < l.letters.count(letter):
+						back_problems.append("%s: after the take-back %s cannot be picked" % [l.word["ko"], letter])
+				if l.placed.size() != 0:
+					back_problems.append("%s: the take-back left %d tiles placed" % [l.word["ko"], l.placed.size()])
+		check(back_problems.is_empty(), "%s after a take-back every needed letter can still be picked, and every tile is whole %s" % [tag, str(back_problems.slice(0, 4))])
+		# after the partner dies
+		_k0a_kill(map, map.lanes[1], "neck")
+		var dead_problems: Array[String] = []
+		for entry in bank:
+			await _ta_show(map, map.lanes[0], entry)
+			dead_problems.append_array(_ta_screen_problems(map, map.lanes[0]))
+		check(map.lanes[1].phase == "dead" and dead_problems.is_empty(), "%s after the partner died the living lane's tray is whole for every word %s" % [tag, str(dead_problems.slice(0, 4))])
+		map.free()
+		_d2_reset()
+	window.size = old_size
+	_bare_hike()
+	_section_done("test_disaster_tray_all")
+
+
+# ---- Prompt K2a-ii: two real players in the camp ----
+
+const K2B_LEFT := 4194319
+const K2B_UP := 4194320
+const K2B_RIGHT := 4194321
+const K2B_DOWN := 4194322
+const K2B_W := 87
+const K2B_D := 68
+
+
+## A traveler of the camp moved to `at` (the next physics frame must pass before it walks).
+func _k2b_at(map: Node3D, id: String, at: Vector2) -> void:
+	map.travelers[id].global_position = Vector3(at.x, 0.0, at.y)
+	await get_tree().physics_frame
+
+
+## `seconds` of the scene's own physics step, reading the (faked) keys and pads.
+func _k2b_walk(map: Node3D, seconds: float, dt := 0.05) -> void:
+	var left := seconds
+	while left > 0.0:
+		map._physics_process(minf(dt, left))
+		left -= dt
+
+
+## Where the pieces of a body are in the world (x, y, z), for the ones still there.
+func _k2b_pieces(map: Node3D, id: String) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var view = map.views[id]
+	for piece_name in view._pieces:
+		if view.piece_visible(piece_name):
+			out.append(view.piece(piece_name).global_position)
+	return out
+
+
+func test_camp_k2a2() -> void:
+	var cfg := _k2a_cfg()
+	var cam: Dictionary = cfg["camera"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	var fire := Vector2(float(cfg["fire_spot"]["at"][0]), float(cfg["fire_spot"]["at"][1]))
+	# ---- The data and the scripts.
+	check(float(cam["size_min"]) == 9.0 and float(cam["size_max"]) > float(cam["size_min"]) and float(cam["margin_m"]) > 0.0 and float(cam["edge_m"]) > 0.0 and float(cam["zoom_rate"]) > 0.0, "the camera's settings (the nearest and farthest view, the room, the edge, the speeds) are in data")
+	var cam_source := FileAccess.get_file_as_string("res://scripts/group_camera.gd")
+	check(not cam_source.contains("res://") and not cam_source.contains("GameState") and not cam_source.to_lower().contains("hallasan"), "the camera script is its own: it names no scene, no game state, no mountain")
+	var corpse_cfg: Dictionary = cfg["corpse"]
+	var corpse_data_ok := true
+	for id in GameState.TRAVELERS:
+		var offset := Vector2(float(corpse_cfg["offsets"][id][0]), float(corpse_cfg["offsets"][id][1]))
+		corpse_data_ok = corpse_data_ok and offset.length() > float(cfg["fire_spot"]["place_radius_m"]) and offset.length() < 3.5 and corpse_cfg["facing_deg"].has(id)
+	check(corpse_data_ok and float(corpse_cfg["length_m"]) > 1.0, "the corpse's place (beside the ring, outside the place radius) and length are in data")
+	for path in ["res://scenes/camp/camp.gd", "res://scripts/group_camera.gd"]:
+		var source := FileAccess.get_file_as_string(path).to_lower()
+		check(not source.contains("hallasan") and not source.contains("한라") and not source.contains("동철수"), "%s names no mountain or character" % path)
+	# ---- Co-op: each player walks their own traveler.
+	_k2a_hike(true)
+	var map: Node3D = await _k2a_map(5)
+	check(map.is_coop() and map.p_ids == ["fernanda", "nestor"] and map.actor_of(1) == "fernanda" and map.actor_of(2) == "nestor", "co-op: P1 plays Fernanda, P2 Nestor")
+	var p1_start := _xz(map.travelers["fernanda"])
+	var p2_start := _xz(map.travelers["nestor"])
+	_walk_fake([K2B_RIGHT], {}, {})
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["nestor"]).x > p2_start.x + 3.0 and _xz(map.travelers["fernanda"]).distance_to(p1_start) < 0.01, "P2 walks by the arrow keys (4.5 m/s) and the arrows never move P1")
+	p2_start = _xz(map.travelers["nestor"])
+	_walk_fake([K2B_D], {}, {})
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["fernanda"]).x > p1_start.x + 3.0 and _xz(map.travelers["nestor"]).distance_to(p2_start) < 0.01, "P1 walks by WASD and P2 stays: there is no AI follower in co-op")
+	p1_start = _xz(map.travelers["fernanda"])
+	_walk_fake([K2B_D, K2B_UP], {}, {})
+	_k2b_walk(map, 1.0)
+	var moved1 := _xz(map.travelers["fernanda"]) - p1_start
+	var moved2 := _xz(map.travelers["nestor"]) - p2_start
+	check(moved1.x > 3.0 and absf(moved1.y) < 0.05 and moved2.y < -3.0 and absf(moved2.x) < 0.05, "both walk at once, each their own way (%s / %s)" % [str(moved1), str(moved2)])
+	p1_start = _xz(map.travelers["fernanda"])
+	p2_start = _xz(map.travelers["nestor"])
+	_walk_fake([], {}, {"1:14": true})
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["nestor"]).x > p2_start.x + 3.0 and _xz(map.travelers["fernanda"]).distance_to(p1_start) < 0.01, "P2 walks by pad 1 (the D-pad), and pad 1 never moves P1")
+	p2_start = _xz(map.travelers["nestor"])
+	_walk_fake([], {"1:0": 0.0}, {})
+	_k2b_walk(map, 0.1)
+	_walk_fake([], {"1:0": 0.0}, {})  # (a stick pushed from rest, not one held through a pause)
+	InputPrompts.walk_vector(2)
+	var stick: Dictionary = {"1:1": 0.0}
+	_walk_fake([], stick, {})
+	InputPrompts.walk_vector(2)
+	stick["1:1"] = 1.0
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["nestor"]).y > p2_start.y + 3.0 and _xz(map.travelers["fernanda"]).distance_to(p1_start) < 0.01, "P2 walks by pad 1's left stick too")
+	p1_start = _xz(map.travelers["fernanda"])
+	p2_start = _xz(map.travelers["nestor"])
+	_walk_fake([], {}, {"0:14": true, "1:13": true})
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["fernanda"]).x > p1_start.x + 3.0 and _xz(map.travelers["nestor"]).x < p2_start.x - 3.0 and absf(_xz(map.travelers["nestor"]).y - p2_start.y) < 0.05, "pad 0 walks P1 and pad 1 walks P2, at the same time")
+	_walk_restore()
+	check(map.travelers["fernanda"].collision_layer != 0 and map.find_children("*", "Camera3D", true, false).size() == 1 and map.get_viewport().get_camera_3d() == map.camera, "one camera for both players")
+	map.free()
+	# ---- Solo: unchanged (one player, an AI partner; the arrows do nothing).
+	_k2a_hike()
+	map = await _k2a_map(5)
+	check(not map.is_coop() and map.prompt_labels.size() == 1 and map.actor_of(2) == "fernanda", "solo: one player, one prompt")
+	p1_start = _xz(map.travelers["fernanda"])
+	p2_start = _xz(map.travelers["nestor"])
+	_walk_fake([K2B_RIGHT], {}, {"1:14": true})
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["fernanda"]).distance_to(p1_start) < 0.01, "solo: the arrows and pad 1 do not move Fernanda (the AI partner only walks to her)")
+	_walk_fake([K2B_D], {}, {})
+	_k2b_walk(map, 3.0)
+	check(_xz(map.travelers["fernanda"]).distance_to(p1_start) > 6.0 and _xz(map.travelers["nestor"]).distance_to(_xz(map.travelers["fernanda"])) < 4.0, "solo: WASD walks Fernanda and the AI partner follows her (%s %s from %s)" % [str(_xz(map.travelers["fernanda"])), str(_xz(map.travelers["nestor"])), str(p1_start)])
+	_walk_restore()
+	map.free()
+	# ---- Co-op: the whole pot job by P2, and both players at once.
+	_k2a_hike(true)
+	GameState.inventory.add("ssanghwatang", 2)
+	map = await _k2a_map(11)
+	var rock_spot: Vector2 = map.pot.rock_spot()
+	await _k2b_at(map, "nestor", rock_spot + Vector2(0.0, 1.0))
+	await _k2b_at(map, "fernanda", rock_spot + Vector2(0.0, 12.0))
+	map.step(Vector2.ZERO, 0.02)
+	check(map.pot_action(2) == "lift" and map.pot_action(1) == "", "reach is per player: near the rock, P2 can lift it and P1 cannot")
+	check(not map.pick_nearest(1) and map.pot.phase == "hidden", "P1's interact key does nothing out of reach")
+	check(map.pick_nearest(2) and map.pot.phase == "lifted" and map.pick_nearest(2) and map.pot.is_carried() and map.pot.carrier == "nestor", "P2 lifts the rock and picks the pot up")
+	var items_before: int = map.ground_items.count()
+	var drop_at: Vector2 = rock_spot + Vector2(0.0, 12.0)
+	map.ground_items.drop("ssanghwatang", drop_at, -1)
+	map.step(Vector2.ZERO, 0.02)
+	check(map.pot_action(1) == "" and map.pick_nearest(1) and map.ground_items.count() == items_before and GameState.inventory.count("ssanghwatang") == 3, "at the same time P1 picks up a dropped item (3 쌍화탕 now)")
+	check(map.pot.is_carried() and map.pot.carrier == "nestor", "...while P2 still carries the pot")
+	map.ground_items.drop("ssanghwatang", _xz(map.travelers["nestor"]), -1)
+	check(map.pick_nearest(2) and map.pot.phase == "down" and map.ground_items.count() == 1 and GameState.inventory.count("ssanghwatang") == 3, "P2, carrying, cannot take the item at their feet: the key puts the pot down")
+	map.ground_items.clear()
+	map.step(Vector2.ZERO, 0.02)
+	check(map.pot_action(2) == "take" and map.pick_nearest(2) and map.pot.carrier == "nestor", "...and picks it up again")
+	await _k2b_at(map, "nestor", fire + Vector2(1.2, 0.0))
+	map.step(Vector2.ZERO, 0.02)
+	var placed := [0]
+	map.pot_placed.connect(func() -> void: placed[0] += 1)
+	check(map.pot_action(2) == "place" and map.prompt_text(2).contains("Place the pot") and map.pick_nearest(2) and map.pot.is_placed() and placed[0] == 1, "P2 places the pot at the fire spot")
+	check(map.line_text() == "Now it needs a fire." and map.line_label.visible, "...and the line shows")
+	map.free()
+	# both players act in the same frame: P1 lifts the rock, P2 takes a dropped item
+	_k2a_hike(true)
+	GameState.inventory.add("ssanghwatang", 1)
+	map = await _k2a_map(12)
+	rock_spot = map.pot.rock_spot()
+	await _k2b_at(map, "fernanda", rock_spot + Vector2(0.0, 1.0))
+	await _k2b_at(map, "nestor", rock_spot + Vector2(6.0, 6.0))
+	map.ground_items.drop("ssanghwatang", rock_spot + Vector2(6.0, 6.0), -1)
+	map.step(Vector2.ZERO, 0.02)
+	var both: Array[bool] = [map.pick_nearest(1), map.pick_nearest(2)]
+	check(both[0] and both[1] and map.pot.phase == "lifted" and map.ground_items.count() == 0 and GameState.inventory.count("ssanghwatang") == 2, "both act in one frame: P1 lifts the rock, P2 picks up an item")
+	# P1 carries; P2 is free to do other things meanwhile
+	check(map.pick_nearest(1) and map.pot.carrier == "fernanda" and map.pot_action(2) == "" and not map.pick_nearest(2), "P1 carries the pot; P2 has nothing to do with it")
+	check(map.pot_action(1) == "put_down" and map.pot_action(2) == "", "P1 is offered 'put it down' away from the fire; P2 is offered nothing")
+	map.free()
+	# ---- Prompts: each player's own keys, on their own half.
+	_k2a_hike(true)
+	map = await _k2a_map(13)
+	rock_spot = map.pot.rock_spot()
+	await _k2b_at(map, "fernanda", rock_spot + Vector2(-1.0, 0.5))
+	await _k2b_at(map, "nestor", rock_spot + Vector2(1.0, 0.5))
+	map.step(Vector2.ZERO, 0.02)
+	var p1_key: String = InputPrompts.key_label_of("p1_pick")
+	var p2_key: String = InputPrompts.key_label_of("p2_pick")
+	check(p1_key != p2_key and map.prompt_text(1).contains("[%s]" % p1_key) and map.prompt_text(2).contains("[%s]" % p2_key), "each prompt names its own player's key (%s / %s)" % [map.prompt_text(1), map.prompt_text(2)])
+	check(map.prompt_labels.size() == 2 and map.prompt_labels[1].visible and map.prompt_labels[2].visible and map.prompt_labels[1].anchor_right == 0.5 and map.prompt_labels[2].anchor_left == 0.5, "two prompts on screen, P1's on the left half and P2's on the right")
+	var pad_press := InputEventJoypadButton.new()
+	pad_press.device = 1
+	pad_press.button_index = JOY_BUTTON_A
+	pad_press.pressed = true
+	map._note_device(pad_press)
+	map.step(Vector2.ZERO, 0.02)
+	check(map.prompt_text(2).contains("[%s]" % InputPrompts.pad_label_of("p2_pick")) and map.prompt_text(1).contains("[%s]" % p1_key), "P2 on a pad sees the pad's button while P1 still sees their key (%s / %s)" % [map.prompt_text(1), map.prompt_text(2)])
+	var key_press := InputEventKey.new()
+	key_press.physical_keycode = K2B_RIGHT
+	key_press.pressed = true
+	map._note_device(key_press)
+	check(map.prompt_text(2).contains("[%s]" % p2_key), "...and the key again once P2 uses the keyboard")
+	check(map.pick_nearest(1) and map.prompt_text(1).contains("Pick up the pot") and map.prompt_text(2).contains("Pick up the pot"), "after P1 lifts the rock both are offered the pot")
+	map.free()
+	# ---- Revive per player; the ring shows for the one who can revive.
+	_k2a_hike(true)
+	GameState.inventory.add("ssanghwatang", 1)
+	map = await _k2a_map(14)
+	await _k2b_at(map, "fernanda", Vector2(10.0, 4.0))
+	await _k2b_at(map, "nestor", Vector2(10.6, 4.0))
+	GameState.heart_units["fernanda"] = 0
+	map._sync_downed()
+	map.step(Vector2.ZERO, 0.02)
+	check(map.actor_of(0) == "nestor" and map.press_revive(1) == "none" and not map.picks_allowed(1) and map.picks_allowed(2), "P1 is down: P1's keys do nothing, P2's act")
+	check(map.revive_view.range_ring.visible and map.revive_view.range_ring.global_position.is_equal_approx(map.travelers["fernanda"].global_position), "the reach ring shows round the downed traveler for the one standing")
+	check(map.pick_nearest(2) and map.revive.is_channeling() and map.revive.rescuer == "nestor", "P2's interact key starts the revive")
+	_k2a_steps(map, float(Content.rules["revive"]["channel_s"]) + 0.3)
+	check(not GameState.is_downed("fernanda") and GameState.inventory.count("ssanghwatang") == 0 and map.travelers["fernanda"].global_position.y >= 0.0, "...it finishes: Fernanda stands and the elixir is used")
+	check(map.picks_allowed(1) and map.picks_allowed(2) and not map.revive_view.range_ring.visible, "both players act again, no ring")
+	map.free()
+	# ---- One dead: only the living one's player acts, on their own keys.
+	_k2a_hike(true)
+	GameState.inventory.add("ssanghwatang", 1)
+	map = await _k2a_map(7, false, true, true)
+	var corpse: Node3D = map.travelers["nestor"]
+	var corpse_at := _xz(corpse)
+	p1_start = _xz(map.travelers["fernanda"])
+	_walk_fake([K2B_RIGHT, K2B_UP], {}, {"1:14": true})
+	_k2b_walk(map, 1.0)
+	check(_xz(corpse).distance_to(corpse_at) < 0.001 and _xz(map.travelers["fernanda"]).distance_to(p1_start) < 0.01, "P2 is dead: the arrows and pad 1 do nothing at all")
+	_walk_fake([K2B_D], {}, {})
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["fernanda"]).x > p1_start.x + 3.0 and _xz(corpse).distance_to(corpse_at) < 0.001, "...and P1's keys walk the living traveler")
+	_walk_restore()
+	await _k2b_at(map, "fernanda", map.corpse_middles["nestor"] + Vector2(0.0, 0.8))
+	map.step(Vector2.ZERO, 0.02)
+	check(not map.picks_allowed(2) and map.pot_action(2) == "" and not map.pick_nearest(2) and map.press_revive(2) == "none" and not map.open_backpack(2) and not map.backpack.is_open, "P2's interact and backpack keys do nothing")
+	check(not map.pick_nearest(1) and GameState.is_dead("nestor") and GameState.inventory.count("ssanghwatang") == 4, "P1 cannot revive the corpse (nothing used up)")
+	check(map.open_backpack(1) and map.backpack_user == "fernanda" and map.backpack.is_open, "P1's backpack key opens the backpack")
+	map.close_backpack()
+	map.free()
+	# the other way round: P1 dead, P2 alive
+	_k2a_hike(true)
+	GameState.set_carried("fernanda", {}, "neck")
+	GameState.heart_units["fernanda"] = 0
+	GameState.heart_units["nestor"] = 6
+	map = await _k2a_map(7)
+	var dead_p1: Node3D = map.travelers["fernanda"]
+	var dead_at := _xz(dead_p1)
+	p2_start = _xz(map.travelers["nestor"])
+	_walk_fake([K2B_D, K2B_W], {}, {"0:14": true})
+	_k2b_walk(map, 1.0)
+	check(_xz(dead_p1).distance_to(dead_at) < 0.001 and _xz(map.travelers["nestor"]).distance_to(p2_start) < 0.01, "P1 is dead: WASD and pad 0 do nothing")
+	_walk_fake([K2B_RIGHT], {}, {})
+	_k2b_walk(map, 1.0)
+	check(_xz(map.travelers["nestor"]).x > p2_start.x + 3.0 and _xz(dead_p1).distance_to(dead_at) < 0.001, "...and P2's arrows walk the living traveler")
+	_walk_restore()
+	await _k2b_at(map, "nestor", map.pot.rock_spot() + Vector2(0.0, 1.0))
+	map.step(Vector2.ZERO, 0.02)
+	check(not map.pick_nearest(1) and not map.open_backpack(1) and map.pot_action(1) == "" and map.prompt_text(1) == "" and map.pick_nearest(2) and map.pot.phase == "lifted", "P1's interact and backpack keys do nothing; P2 lifts the rock")
+	check(map.prompt_text(2).contains("[%s]" % InputPrompts.key_label_of("p2_pick")), "...and is shown their own key")
+	map.free()
+	# ---- The backpack: a drop leaves from whoever opened it.
+	_k2a_hike(true)
+	GameState.inventory.add("ssanghwatang", 2)
+	map = await _k2a_map(3)
+	await _k2b_at(map, "fernanda", Vector2(6.0, 6.0))
+	await _k2b_at(map, "nestor", Vector2(28.0, -6.0))
+	check(map.open_backpack(2) and map.backpack_user == "nestor", "P2's backpack key opens the backpack as Nestor")
+	map.drop_item("ssanghwatang")
+	check(map.ground_items.spot_of(0).distance_to(_xz(map.travelers["nestor"])) < 2.5, "what P2 drops lands by Nestor")
+	map.close_backpack()
+	check(map.backpack_user == "" and map.open_backpack(1), "P1 opens it again")
+	map.drop_item("ssanghwatang")
+	check(map.ground_items.spot_of(1).distance_to(_xz(map.travelers["fernanda"])) < 2.5, "what P1 drops lands by Fernanda")
+	map.close_backpack()
+	map.free()
+	# ---- The camera.
+	_k2a_hike(true)
+	map = await _k2a_map(4)
+	var gc = map.group_camera
+	var view_rect: Rect2 = map.get_viewport().get_visible_rect()
+	check(view_rect.size == Vector2(1280.0, 720.0), "(setup) a 16:9 window")
+	await _k2b_at(map, "fernanda", Vector2(0.6, -11.4))
+	await _k2b_at(map, "nestor", Vector2(35.4, 11.4))
+	_k2a_steps(map, 3.0, Vector2.ZERO, 0.02)
+	var in_view := func(id: String) -> bool:
+		return view_rect.grow(-1.0).has_point(map.camera.unproject_position(map.travelers[id].global_position))
+	check(in_view.call("fernanda") and in_view.call("nestor") and not gc.limited, "both travelers at the map's far corners are in view")
+	check(gc.size > float(cam["size_min"]) + 5.0 and gc.size <= float(cam["size_max"]) + 0.01 and _xz(map.travelers["fernanda"]).distance_to(Vector2(0.6, -11.4)) < 0.01 and _xz(map.travelers["nestor"]).distance_to(Vector2(35.4, 11.4)) < 0.01, "...the camera pulled back (size %.1f) and nobody was moved (%s %s limited %s)" % [gc.size, str(_xz(map.travelers["fernanda"])), str(_xz(map.travelers["nestor"])), str(gc.limited)])
+	# together again: it comes back in
+	await _k2b_at(map, "nestor", Vector2(1.6, -10.4))
+	_k2a_steps(map, 3.0, Vector2.ZERO, 0.02)
+	check(absf(gc.size - float(cam["size_min"])) < 0.05 and in_view.call("fernanda") and in_view.call("nestor"), "together again the view is back at its nearest (size %.2f)" % gc.size)
+	# smooth: nobody's pace makes the view jump
+	await _k2b_at(map, "fernanda", Vector2(10.0, 0.0))
+	await _k2b_at(map, "nestor", Vector2(11.0, 0.0))
+	_k2a_steps(map, 2.0, Vector2.ZERO, 0.02)
+	_walk_fake([K2B_D, K2B_LEFT], {}, {})
+	var worst_aim := 0.0
+	var worst_size := 0.0
+	var all_in_view := true
+	for i in 250:
+		var aim_before: Vector2 = gc.aim
+		var size_before: float = gc.size
+		map._physics_process(0.02)
+		worst_aim = maxf(worst_aim, gc.aim.distance_to(aim_before))
+		worst_size = maxf(worst_size, absf(gc.size - size_before))
+		all_in_view = all_in_view and in_view.call("fernanda") and in_view.call("nestor")
+	_walk_restore()
+	check(worst_aim < 0.3 and worst_size < 0.25, "walking apart, the view glides: at most %.3f m and %.3f of size a frame" % [worst_aim, worst_size])
+	check(all_in_view and gc.size > float(cam["size_min"]), "...and both stayed in view all the way (size %.1f)" % gc.size)
+	# at the limit a traveler stops at the screen's edge
+	gc.settings["size_max"] = 11.0
+	await _k2b_at(map, "fernanda", Vector2(0.6, 0.0))
+	await _k2b_at(map, "nestor", Vector2(35.4, 0.0))
+	_k2a_steps(map, 4.0, Vector2.ZERO, 0.02)
+	check(gc.limited and in_view.call("fernanda") and in_view.call("nestor"), "at the camera's limit both are still held in view")
+	check(_xz(map.travelers["nestor"]).x < 35.0 or _xz(map.travelers["fernanda"]).x > 1.0, "...by stopping at the screen edge (%.1f / %.1f)" % [_xz(map.travelers["fernanda"]).x, _xz(map.travelers["nestor"]).x])
+	_walk_fake([K2B_RIGHT], {}, {})
+	_k2b_walk(map, 2.0)
+	var edge_x := _xz(map.travelers["nestor"]).x
+	var p1_held := _xz(map.travelers["fernanda"])
+	_k2b_walk(map, 1.0)
+	check(absf(_xz(map.travelers["nestor"]).x - edge_x) < 0.3 and in_view.call("nestor") and _xz(map.travelers["fernanda"]).distance_to(p1_held) < 0.3, "walking on into the edge goes nowhere, and the other is not dragged along (%.2f -> %.2f; P1 %s -> %s)" % [edge_x, _xz(map.travelers["nestor"]).x, str(p1_held), str(_xz(map.travelers["fernanda"]))])
+	_walk_restore()
+	map.free()
+	# a dead traveler does not count
+	_k2a_hike(true)
+	map = await _k2a_map(7, false, true)
+	gc = map.group_camera
+	await _k2b_at(map, "fernanda", Vector2(30.0, -6.0))
+	_k2a_steps(map, 3.0, Vector2.ZERO, 0.02)
+	check(absf(gc.size - float(cam["size_min"])) < 0.05 and view_rect.grow(-1.0).has_point(map.camera.unproject_position(map.travelers["fernanda"].global_position)), "the corpse is not kept in view: the living one alone is (size %.2f)" % gc.size)
+	check(absf(gc.aim.x - clampf(30.0, gc.view_half().x - float(cam["edge_m"]), 36.0 + float(cam["edge_m"]) - gc.view_half().x)) < 0.3, "the view is on the living traveler, not between them and the corpse")
+	map.free()
+	# ---- The corpse lies on the ground, beside the ring.
+	_k2a_hike(true)
+	map = await _k2a_map(7, false, true)
+	var body: Array[Vector3] = _k2b_pieces(map, "nestor")
+	var highest := 0.0
+	var nearest := INF
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for at in body:
+		highest = maxf(highest, at.y)
+		nearest = minf(nearest, Vector2(at.x, at.z).distance_to(fire))
+		lo = Vector2(minf(lo.x, at.x), minf(lo.y, at.z))
+		hi = Vector2(maxf(hi.x, at.x), maxf(hi.y, at.z))
+	check(map.views["nestor"].is_fallen() and not map.views["nestor"].is_slumped() and highest < 0.8, "the corpse lies on the ground, not sitting (highest piece %.2f m)" % highest)
+	var extent := lo.distance_to(hi)
+	check(extent > 0.9 and extent < float(corpse_cfg["length_m"]) + 0.5, "...stretched out along the ground (%.2f m)" % extent)
+	var stones: float = float(cfg["fire_spot"]["ring_radius_m"]) + float(cfg["fire_spot"]["stone_size"][0])
+	check(nearest > stones + 0.5 and nearest > float(cfg["fire_spot"]["place_radius_m"]), "...clear of the stones and of the place radius (nearest piece %.2f m from the fire spot)" % nearest)
+	var room := true
+	var worst_gap := INF
+	for k in 36:
+		var angle := TAU * float(k) / 36.0
+		var stand := fire + Vector2(cos(angle), sin(angle)) * 1.2
+		for at in body:
+			worst_gap = minf(worst_gap, Vector2(at.x, at.z).distance_to(stand))
+	room = worst_gap > 0.6
+	check(room, "...so the whole ring round the fire spot can be stood on (closest %.2f m to the body)" % worst_gap)
+	check(map.corpse_middles["nestor"].distance_to(_xz(map.pools[0])) < 0.01 and map.pools[0].global_position.y < 0.05 and map.travelers["nestor"].collision_layer == 0, "the blood pool is under its middle, and nobody bumps into it")
+	var gone_ok: bool = not map.views["nestor"].piece_visible("head") and map.views["nestor"].piece_visible("chest")
+	check(gone_ok, "it is missing the same parts as before (neck: the head)")
+	# it can be walked round and the pot placed with the corpse there
+	_k2a_hike(true)
+	map.free()
+	map = await _k2a_map(7, false, true)
+	var pot_taken: bool = false
+	await _k2b_at(map, "fernanda", map.pot.rock_spot() + Vector2(0.0, 1.0))
+	pot_taken = map.pick_nearest(1) and map.pick_nearest(1) and map.pot.is_carried()
+	var reached := false
+	var spot_gap := INF
+	for k in 36:  # a place to stand at the fire spot, away from the body, reachable in a straight line from the ring side
+		var angle := TAU * float(k) / 36.0
+		var stand := fire + Vector2(cos(angle), sin(angle)) * 1.3
+		var clear := true
+		for at in _k2b_pieces(map, "nestor"):
+			clear = clear and Vector2(at.x, at.z).distance_to(stand) > 0.6
+		if clear:
+			await _k2b_at(map, "fernanda", stand)
+			map.step(Vector2.ZERO, 0.02)
+			reached = map.pot_action(1) == "place"
+			break
+	check(pot_taken and reached and map.pick_nearest(1) and map.pot.is_placed(), "with the corpse beside the ring the pot can still be placed")
+	map.free()
+	window.size = old_size
+	Music.auto_advance = music_auto
+	_walk_restore()
+	_bare_hike()
+	_section_done("test_camp_k2a2")
 
 
 func test_music() -> void:

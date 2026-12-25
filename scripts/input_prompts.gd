@@ -16,6 +16,11 @@ extends Node
 
 signal device_changed(gamepad: bool)
 
+## label_for / fill: name the controls of the device used last (the default), or of one device.
+const DEVICE_LAST := -1
+const DEVICE_KEYBOARD := 0
+const DEVICE_PAD := 1
+
 const DATA_PATH := "res://data/series/input_prompts.json"
 const PadDebug := preload("res://scripts/pad_debug.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
@@ -131,20 +136,23 @@ func reset() -> void:
 
 ## The name of the control for `action` on the device used last: "Space", "E",
 ## "Tab" on the keyboard; "✕", "△", "R1", "Options" on a gamepad. An action with no
-## control on that device shows its other one; "" if it has none at all.
-func label_for(action: String) -> String:
+## control on that device shows its other one; "" if it has none at all. `device` picks the device
+## to name instead of the one used last: DEVICE_KEYBOARD or DEVICE_PAD (a scene with two players,
+## each with their own, names each player's controls for that player's own device).
+func label_for(action: String, device := DEVICE_LAST) -> String:
 	if not InputMap.has_action(action):
 		return ""
 	var pad := _pad_label(action)
 	var key := _key_label(action)
-	if gamepad_active:
+	var on_pad := gamepad_active if device == DEVICE_LAST else device == DEVICE_PAD
+	if on_pad:
 		return pad if pad != "" else key
 	return key if key != "" else pad
 
 
-## Replaces every `{action}` in `text` by label_for(action). A brace that is not an
+## Replaces every `{action}` in `text` by label_for(action, device). A brace that is not an
 ## action is left alone.
-func fill(text: String) -> String:
+func fill(text: String, device := DEVICE_LAST) -> String:
 	if not text.contains("{"):
 		return text
 	var out := ""
@@ -155,7 +163,7 @@ func fill(text: String) -> String:
 		if open < 0 or close < 0:
 			break
 		var action := rest.substr(open + 1, close - open - 1)
-		var label := label_for(action)
+		var label := label_for(action, device)
 		out += rest.substr(0, open) + (label if label != "" else rest.substr(open, close - open + 1))
 		rest = rest.substr(close + 1)
 	return out + rest
