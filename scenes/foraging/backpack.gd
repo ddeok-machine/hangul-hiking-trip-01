@@ -312,6 +312,8 @@ func open_choice(nestor_units: int, fernanda_units: int) -> bool:
 		return false
 	choosing = true
 	choice = preselect(nestor_units, fernanda_units)
+	if GameState.is_dead(String(CHOICES[choice]).to_lower()) and not GameState.is_dead(String(CHOICES[1 - choice]).to_lower()):
+		choice = 1 - choice  # K2a: never start on a corpse
 	return true
 
 

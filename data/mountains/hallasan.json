@@ -8,6 +8,7 @@
     "death_fade_s": 1.5,
     "playlists": {
       "menu": [{"path": "res://audio/music/menu1.ogg", "start_s": 138.5}],
+      "camp": [],
       "foraging": [{"path": "res://audio/music/foraging1.ogg", "start_s": 138.5}, {"path": "res://audio/music/foraging2.ogg", "start_s": 138.5}],
       "animal": [{"path": "res://audio/music/animal1.ogg"}, {"path": "res://audio/music/animal2.ogg"}, {"path": "res://audio/music/animal3.ogg", "start_s": 138.5}, {"path": "res://audio/music/animal4.ogg", "start_s": 138.5}],
       "disaster": [{"path": "res://audio/music/disaster1.ogg", "start_s": 138.5}, {"path": "res://audio/music/disaster2.ogg", "start_s": 138.5}]
@@ -960,7 +961,7 @@
         "key": {"item": "hotel_key", "at": [1.8, 0.06, 2.2], "glint_s": 1.0, "pickup_text": "+1 열쇠", "color": [1.0, 0.82, 0.25], "ring_radius_m": 0.07, "shaft": [0.22, 0.03, 0.025], "energy_low": 1.0, "energy_high": 4.0, "glint_hz": 3.0, "spin_deg_s": 120.0, "float_lift_m": 0.5},
         "after_take_s": 0.8,
         "fade_s": 1.0,
-        "scene_paths": {},
+        "scene_paths": {"cutscene_eruption_to_cooking": "res://scenes/camp/camp.tscn"},
         "hold_text": "next: %s (not built)",
         "hold_font_size": 18,
         "hold_color": [0.62, 0.62, 0.66]
@@ -1127,6 +1128,55 @@
   },
   "camp": {
     "_note": "K1: camp cooking data (logic in scenes/camp/). _todo: tune every unit count and every gauge time (seconds); all are placeholders. step_types: gauge = the step has a gauge, burns = it can burn (steep never does: past done_at stays done). gauge: per type, done_at then slightly_burnt_at then charred_at (raw before done_at); a step may override with its own gauge. ingredients: the only items that can go in a dish (never inferred from kind plant). cookware: what a camp can offer. recipe.setups: any one setup (cookware plus tools, tools are needed, not used up) is enough. recipe.steps: type (or_type = either action), items (all needed, each taken from the backpack when added; a wrong item is refused and kept), missing (the part a note leaves out: any = one of these, all = every one of these; a wrong guess is used up and makes a plain dish). recipe.units are half hearts. parts: the body parts the full dish can regrow, in the order the game tries them (or the string any); part_choice auto = the game picks, player = the eater picks. revives: a full dish of this recipe is the only one that works on a dead traveler. effect: carried by both dish items. regrowth: a part grows back only when the part it needs is on (same side).",
+    "walk": {
+      "_note": "K2a: the camp's walking phase (scenes/camp/camp.gd), placeholder art. Metres as in the animal scene: x 0..stage.width, z -depth/2 (far)..+depth/2 (near), flat ground. 'begin_id' is the cutscene id that leads here (GameState.begin_scene applies its bank: hearts, backpack, tools, lost parts, the dead). 'ui_from' is the mountain block whose HUD data is reused (hearts, pause menu, backpack, ground items, floating label, picking radius), 'body_from' the one with the mannequin (scene.body) and the body parts, 'debug_kit_from' the one whose debug_kit is handed out by --debug-kit. Fixed dusk light, no clock, no threats, no timers. light: the sun and the ambient light. trees / rocks: seeded scenery, visual only (no collision), kept clear_m from the fire spot, the starts and the pot spots. fire_spot: the unlit ring of stones; place_radius_m is how near it the pot may be placed. pot: the 동철수 양은냄비 (name_ko) lies under the rock at one of 'spots' (chosen by the scene's seed, kept for the hike so a restart keeps it) with its handle out; reach_m is how near a traveler lifts the rock or takes the pot; carried in the hands (carry_*), never in the backpack; placed_line is the line shown when it is placed (placeholder wording, _todo). prompts: {p1_pick} is filled by InputPrompts. wounds: the bleeding of a body that lost a part (a drip at the cut, spots on the ground every every_m walked, at most max). corpse: where a dead traveler sits (offset from the fire spot), 'missing' what each death_cause took (body part ids; the first part's stump caps the cut), the pool under it, the greyed hearts. debug: the dev aids (--debug-wounded, --debug-dead). music_playlist: the playlist the camp asks for (empty list in music.playlists: silence, no camp track yet). All numbers, colours and texts are placeholders.",
+      "begin_id": "cutscene_eruption_to_cooking",
+      "ui_from": "foraging",
+      "body_from": "disaster",
+      "debug_kit_from": "animals",
+      "music_playlist": "camp",
+      "stage": {"width": 36.0, "depth": 24.0},
+      "apron": {"sides": 8.0, "far": 5.0},
+      "camera": {"pitch_deg": 28.0, "distance": 30.0, "size": 9.0, "follow_rate": 6.0, "lead": 4.0, "far_overshoot_m": 1.5},
+      "light": {"sun_color": [1.0, 0.6, 0.36], "sun_energy": 0.85, "sun_rotation_deg": [-20.0, -55.0, 0.0], "ambient_color": [0.38, 0.33, 0.5], "ambient_energy": 0.85, "backdrop_color": [0.16, 0.13, 0.24]},
+      "ground_color": [0.3, 0.27, 0.22],
+      "traveler_colors": {"nestor": [0.36, 0.45, 0.65], "fernanda": [0.95, 0.55, 0.7]},
+      "start": {"nestor": [14.0, 8.0], "fernanda": [12.5, 9.5]},
+      "partner_stop_distance": 1.6,
+      "float_lift_m": 2.3,
+      "fire_spot": {"at": [18.0, 0.0], "stone_count": 9, "ring_radius_m": 0.8, "stone_size": [0.3, 0.2, 0.24], "stone_color": [0.42, 0.41, 0.43], "ash_color": [0.1, 0.09, 0.09], "ash_radius_m": 0.62, "place_radius_m": 1.7},
+      "trees": {"count": 30, "clear_m": 3.2, "min_spacing_m": 2.4, "trunk_radius_m": 0.2, "trunk_height_m": 2.6, "crown_radius_m": 1.15, "crown_height_m": 2.4, "trunk_color": [0.22, 0.15, 0.1], "crown_color": [0.12, 0.2, 0.15]},
+      "rocks": {"count": 14, "clear_m": 2.2, "size_m": [0.5, 1.1], "color": [0.38, 0.38, 0.4]},
+      "pot": {
+        "name_ko": "양은냄비",
+        "spots": [[5.0, -8.0], [30.5, -9.0], [4.5, 3.0], [31.5, 6.5], [25.5, -5.0], [10.0, -4.5]],
+        "reach_m": 1.5,
+        "rock": {"size_m": [0.55, 0.32, 0.45], "color": [0.4, 0.4, 0.42], "lift_offset_m": [0.45, 0.0, 0.3], "lift_tilt_deg": 38.0, "lift_raise_m": 0.12},
+        "body": {"radius_m": 0.2, "height_m": 0.17, "color": [0.6, 0.61, 0.65], "dent_color": [0.38, 0.38, 0.42], "soot_color": [0.17, 0.16, 0.16]},
+        "handle": {"size_m": [0.3, 0.025, 0.05], "color": [0.2, 0.13, 0.08], "at": [0.4, 0.03, 0.12]},
+        "carry": {"forward_m": 0.45, "lift_m": 1.0},
+        "put_down_m": 0.7,
+        "placed_line": {"text": "Now it needs a fire.", "_todo": "placeholder wording", "show_s": 3.5, "font_size": 26, "color": [1.0, 0.9, 0.6]}
+      },
+      "prompts": {"font_size": 24, "color": [1.0, 0.95, 0.75], "lift": "[{p1_pick}] Lift the rock", "take": "[{p1_pick}] Pick up the pot", "place": "[{p1_pick}] Place the pot", "put_down": "[{p1_pick}] Put the pot down"},
+      "wounds": {"drip": {"amount": 8, "lifetime_s": 0.6, "radius_m": 0.022, "color": [0.55, 0.02, 0.05], "fall_m": 0.5}, "trail": {"every_m": 1.1, "max_step_m": 2.0, "radius_m": 0.07, "height_m": 0.008, "color": [0.3, 0.01, 0.03], "max": 24}},
+      "corpse": {
+        "offsets": {"nestor": [-1.4, 1.3], "fernanda": [1.4, 1.3]},
+        "facing_deg": 200.0,
+        "missing": {
+          "head": ["head", "forehead", "ear", "eye", "nose", "cheek", "mouth", "tooth", "jaw", "tongue"],
+          "neck": ["head", "forehead", "ear", "eye", "nose", "cheek", "mouth", "tooth", "jaw", "tongue"],
+          "belly": ["belly"],
+          "bleed_out": []
+        },
+        "pool": {"radius_m": 0.6, "height_m": 0.01, "color": [0.26, 0.01, 0.03]},
+        "hearts_greyed": {"outline_color": [0.38, 0.38, 0.4], "name_color": [0.5, 0.5, 0.52]}
+      },
+      "debug": {
+        "wounded": {"hearts": 2, "p1_lost": {"arm": ["left"], "hand": ["left"]}, "p2_lost": {"cheek": [""]}},
+        "dead": {"cause": "neck"}
+      }
+    },
     "step_types": {"add": {"gauge": false}, "grate": {"gauge": false}, "boil": {"gauge": true, "burns": true}, "stir": {"gauge": true, "burns": true}, "roast": {"gauge": true, "burns": true}, "steep": {"gauge": true, "burns": false}},
     "gauge": {"boil": {"done_at": 8.0, "slightly_burnt_at": 14.0, "charred_at": 20.0}, "stir": {"done_at": 6.0, "slightly_burnt_at": 11.0, "charred_at": 16.0}, "roast": {"done_at": 7.0, "slightly_burnt_at": 12.0, "charred_at": 17.0}, "steep": {"done_at": 10.0}},
     "ingredients": ["plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "dotori", "goguma", "makgeolli", "ssanghwatang"],

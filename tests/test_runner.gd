@@ -223,6 +223,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_disaster_k0a",
 	"test_disaster_k0b",
 	"test_camp_k1",
+	"test_camp_k2a",
 	"test_music",
 	"test_music_wiring",
 ]
@@ -294,6 +295,7 @@ const HEADINGS := {
 	"test_disaster_k0a": "Disaster scene: co-op, one traveler's death no longer kills the other (Prompt K0a)",
 	"test_disaster_k0b": "Disaster scene: lost parts and the dead carried out through the bank (Prompt K0b)",
 	"test_camp_k1": "Camp cooking: data, the gauge, dish runs, eating, regrowth and revives (Prompt K1)",
+	"test_camp_k2a": "Camp: the walking phase, wounds, the dead, the pot (Prompt K2a)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
 }
@@ -310,7 +312,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 7649
+const MIN_CHECKS := 7792
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -20740,6 +20742,8 @@ func _d2_map(override := {}, manual := true, difficulty := "so_so") -> Node3D:
 	map.manual_step = manual
 	add_child(map)
 	await get_tree().process_frame
+	map.win_cfg = map.win_cfg.duplicate(true)  # (K2a: the data builds the camp now; the hold tests need a target with none)
+	map.win_cfg["scene_paths"] = {}
 	return map
 
 
@@ -23031,7 +23035,7 @@ func test_disaster_d5() -> void:
 	check(String(cfg["scene_id"]) == "hallasan_eruption" and String(_animals_config()["ending"]["next"]) == String(cfg["scene_id"]), "the animal exit's target is the disaster scene's own id, hallasan_eruption")
 	check(_animals_config()["ending"]["scene_paths"] == {"hallasan_eruption": "res://scenes/disaster/disaster.tscn"} and ResourceLoader.exists("res://scenes/disaster/disaster.tscn"), "...mapped through scene_paths to the disaster scene, which exists")
 	check(EndingScript.new(_animals_config()["ending"]).scene_path(String(cfg["scene_id"])) == "res://scenes/disaster/disaster.tscn", "the Ending rules resolve it (no 'not built' hold)")
-	check(String(cfg["next_id"]) == "cutscene_eruption_to_cooking" and win_cfg["scene_paths"] == {}, "disaster.next_id is cutscene_eruption_to_cooking and no scene is mapped for it yet")
+	check(String(cfg["next_id"]) == "cutscene_eruption_to_cooking" and win_cfg["scene_paths"] == {"cutscene_eruption_to_cooking": "res://scenes/camp/camp.tscn"}, "disaster.next_id is cutscene_eruption_to_cooking and it is mapped to the camp scene (K2a)")
 	check(is_equal_approx(float(win_cfg["settle_s"]), 3.0) and is_equal_approx(float(win_cfg["key"]["glint_s"]), 1.0) and win_cfg["key"]["pickup_text"] == "+1 열쇠", "the data: a 3 s settle, a 1 s glint, '+1 열쇠'")
 	var phases: Array = scene_cfg["eruption"]["phases"]
 	var ids: Array = phases.map(func(p) -> String: return String(p["id"]))
@@ -23066,7 +23070,7 @@ func test_disaster_d5() -> void:
 	check(events == ["key_shown", "key_taken", "fade_started", "faded"] and clock.phase == "black" and is_equal_approx(clock.fade_alpha(), 1.0), "the clock: key shown, key taken, fade started, faded, once each and in that order")
 	clock = WinSequenceScript.new(win_cfg)
 	check(clock.tick(100.0) == ["key_shown", "key_taken", "fade_started", "faded"], "...even in one long tick")
-	check(clock.hold_text("x") == "next: x (not built)" and clock.scene_path("cutscene_eruption_to_cooking") == "", "the hold line, and no scene for the next id")
+	check(clock.hold_text("x") == "next: x (not built)" and clock.scene_path("cutscene_eruption_to_cooking") == "res://scenes/camp/camp.tscn" and clock.scene_path("nowhere") == "", "the hold line, the camp scene for the next id (K2a), none for an unknown one")
 	# ---- Hand-off in: the animal scene's bank is applied by the disaster scene's begin_scene.
 	GameState.new_hike()  # (not _bare_hike: the 수첩 is in the backpack, as in a real hike)
 	GameState.two_player = true
@@ -23980,6 +23984,505 @@ func _k1_missing_index(camp: Dictionary, rid: String) -> int:
 	return -1
 
 
+# ---- K2a: the camp, walking phase ----
+
+const CampScript := preload("res://scenes/camp/camp.gd")
+const CampPotScript := preload("res://scenes/camp/pot.gd")
+const K2A_PATH := "res://scenes/camp/camp.tscn"
+const K2A_BEGIN := "cutscene_eruption_to_cooking"
+
+
+func _k2a_cfg() -> Dictionary:
+	return Content.mountain("hallasan")["camp"]["walk"]
+
+
+## A camp scene, built the way a launch builds it: `wounded` / `dead` / `kit` act as the dev launch
+## arguments. P1 is Fernanda (the controlled one) unless GameState.controlled says otherwise.
+func _k2a_map(seed_value := 7, wounded := false, dead := false, kit := false) -> Node3D:
+	CampScript.seed_override = seed_value
+	CampScript.debug_wounded_override = wounded
+	CampScript.debug_dead_override = dead
+	CampScript.debug_kit_override = kit
+	var map: Node3D = load(K2A_PATH).instantiate()
+	add_child(map)
+	CampScript.seed_override = -1
+	CampScript.debug_wounded_override = false
+	CampScript.debug_dead_override = false
+	CampScript.debug_kit_override = false
+	map.set_physics_process(false)
+	map.set_process(false)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	return map
+
+
+## A whole new hike (Fernanda controlled), nothing banked.
+func _k2a_hike(coop := false) -> void:
+	_bare_hike()
+	GameState.controlled = "fernanda"
+	GameState.two_player = coop
+	GameState.begin_scene("")
+
+
+## The player moved to `at`, the partner a few metres off (the next physics frame must pass before
+## anybody walks).
+func _k2a_put(map: Node3D, at: Vector2, partner_at := Vector2(INF, INF)) -> void:
+	map.player.global_position = Vector3(at.x, 0.0, at.y)
+	var other := partner_at if partner_at.x != INF else at + Vector2(3.0, 3.0)
+	map.partner.global_position = Vector3(other.x, 0.0, other.y)
+	await get_tree().physics_frame
+
+
+func _k2a_steps(map: Node3D, seconds: float, input := Vector2.ZERO, dt := 0.05) -> void:
+	var left := seconds
+	while left > 0.0:
+		map.step(input, minf(dt, left))
+		left -= dt
+
+
+## Plays an eruption (co-op with `losses` a Callable(map, p1, p2), or solo) through to the black hold
+## with the bank stored for the camp, then frees it. `elixirs` 쌍화탕 are in the backpack.
+func _k2a_eruption(coop: bool, losses := Callable(), elixirs := 2) -> void:
+	var map: Node3D
+	if coop:
+		map = await _d4_map(_d4_slow(), elixirs)
+	else:
+		_bare_hike()
+		GameState.two_player = false
+		GameState.inventory.add("ssanghwatang", elixirs)
+		map = await _d2_map(_d4_slow())
+		_d2_next_word(map)
+	if losses.is_valid():
+		losses.call(map, map.lanes[0], map.lanes[1] if coop else null)
+	_d5_win(map)
+	_k0b_to_hold(map)
+	map.free()
+	_d2_reset()
+
+
+## Eruption losses: the first traveler loses the waist and the arm, the second a cheek; a tool is held.
+func _k2a_loss_mixed(map: Node3D, p1, p2) -> void:
+	GameState.tools.add("jamjarichae")
+	map._apply_miss(_d3_entry("waist"), p1)
+	map._apply_miss(_d3_entry("cheek"), p2)
+	map._apply_miss(_d3_entry("arm"), p1)
+
+
+## Eruption losses: the second traveler dies of `cause` ("bleed_out": the downed countdown), the first wins.
+func _k2a_loss_dead(map: Node3D, p1, p2, cause: String) -> void:
+	if cause == "bleed_out":
+		_k0a_down(map, p2)
+		_d4_score(map, p1, 5)
+		_d4_play(map, func() -> bool: return map.is_won(), 40.0, 0.1)
+	else:
+		_k0a_kill(map, p2, cause)
+		_d4_score(map, p1, 5)
+
+
+## Eruption losses: an arm for the first, a neck death for the second.
+func _k2a_loss_arm_neck(map: Node3D, p1, p2) -> void:
+	map._apply_miss(_d3_entry("arm"), p1)
+	_k0a_kill(map, p2, "neck")
+	_d4_score(map, p1, 5)
+
+
+func _k2a_loss_waist(map: Node3D, p1, _p2) -> void:
+	map._apply_miss(_d3_entry("waist"), p1)
+
+
+func test_camp_k2a() -> void:
+	var cfg := _k2a_cfg()
+	var whole := {"lost": {}, "death_cause": ""}
+	var real_paths: Dictionary = _disaster_cfg()["scene"]["win"]["scene_paths"]
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	var ended := [0]
+	_connect(GameState.travelers_died, func(_a: String, _b: String, _c: String) -> void: ended[0] += 1)
+	# ---- The data and the wiring.
+	check(float(cfg["stage"]["width"]) == 36.0 and float(cfg["stage"]["depth"]) == 24.0, "the camp map is 36 x 24 m, in data")
+	check(String(cfg["begin_id"]) == K2A_BEGIN and String(cfg["begin_id"]) == String(_disaster_cfg()["next_id"]), "the camp begins at the id the eruption hands off to")
+	check(real_paths == {K2A_BEGIN: K2A_PATH} and ResourceLoader.exists(K2A_PATH), "winning the eruption is mapped to the camp scene, which exists")
+	check(Content.mountain("hallasan")["music"]["playlists"].get("camp") == [], "no camp track yet: the camp playlist is empty")
+	var spots: Array = cfg["pot"]["spots"]
+	var spot_ok := spots.size() >= 4
+	var fire := Vector2(float(cfg["fire_spot"]["at"][0]), float(cfg["fire_spot"]["at"][1]))
+	for spot in spots:
+		var at := Vector2(float(spot[0]), float(spot[1]))
+		spot_ok = spot_ok and at.x > 1.0 and at.x < 35.0 and absf(at.y) < 11.0 and at.distance_to(fire) > 4.0
+		for id in GameState.TRAVELERS:
+			spot_ok = spot_ok and at.distance_to(Vector2(float(cfg["start"][id][0]), float(cfg["start"][id][1]))) > 3.0
+	check(spot_ok, "several pot spots, inside the map, away from the fire spot and the starts")
+	check(String(cfg["pot"]["placed_line"]["text"]) == "Now it needs a fire." and cfg["pot"]["placed_line"].has("_todo"), "the placed line is 'Now it needs a fire.' and marked _todo")
+	for action in ["lift", "take", "place", "put_down"]:
+		check(String(cfg["prompts"][action]).contains("{p1_pick}"), "the %s prompt uses the interact action's token" % action)
+	for path in ["res://scenes/camp/camp.gd", "res://scenes/camp/pot.gd"]:
+		var source := FileAccess.get_file_as_string(path).to_lower()
+		check(not source.contains("hallasan") and not source.contains("한라") and not source.contains("동철수"), "%s names no mountain or character" % path)
+	var bare = CampScript.new()
+	check(not bare.debug_kit and not bare.debug_wounded_on() and not bare.debug_dead_on(), "the dev aids are off by default")
+	bare.free()
+	# ---- A direct launch: whole.
+	_k2a_hike()
+	var map: Node3D = await _k2a_map()
+	check(map.travelers.size() == 2 and map.player == map.travelers["fernanda"] and map.partner == map.travelers["nestor"], "both travelers are in the camp, Fernanda controlled")
+	check(GameState.carried == {"nestor": whole, "fernanda": whole} and GameState.heart_units["nestor"] == 10 and GameState.heart_units["fernanda"] == 10, "launched directly: whole, alive, full hearts")
+	check(map.views["nestor"].hidden_pieces().is_empty() and map.views["fernanda"].hidden_pieces().is_empty() and map.drips.is_empty() and map.pools.is_empty(), "whole bodies: nothing missing, no bleeding")
+	check(map.fire_at == fire and map.get_node("FireSpot").get_child_count() == int(cfg["fire_spot"]["stone_count"]) + 1, "an unlit ring of stones at the fire spot (stones and the ash)")
+	check(map.pot.phase == "hidden" and map.pot_node != null and map.pot_node.get_parent() == map and GameState.scene_seeds["camp"] == 7, "the pot is in the scene, hidden, and the seed is kept for the hike")
+	check(map.revive.bleed_out_s == 0.0 and not map.has_node("EndingHud") and map.get_node_or_null("Bear") == null, "no bleed-out clock, no ending, no bear")
+	var start_fern := Vector2(float(cfg["start"]["fernanda"][0]), float(cfg["start"]["fernanda"][1]))
+	check(_xz(map.player).distance_to(start_fern) < 0.5, "Fernanda starts where the data says")
+	var before := _xz(map.player)
+	_k2a_steps(map, 1.0, Vector2(1.0, 0.0))
+	check(_xz(map.player).x > before.x + 3.0, "she walks (4.5 m/s)")
+	var view_rect: Rect2 = map.get_viewport().get_visible_rect()
+	check(map.camera.current and view_rect.has_point(map.camera.unproject_position(map.player.global_position)), "the camera is on her")
+	_k2a_steps(map, 8.0, Vector2(-1.0, -1.0))
+	check(map.walk_bounds().grow(0.01).has_point(_xz(map.player)), "she cannot leave the map")
+	check(_xz(map.partner).distance_to(_xz(map.player)) < 4.0, "the partner follows")
+	check(view_rect.has_point(map.camera.unproject_position(map.player.global_position)), "the camera keeps her in view at the map's corner")
+	map.free()
+	# ---- A direct launch with each flag.
+	_k2a_hike()
+	map = await _k2a_map(7, true)
+	check(GameState.carried["fernanda"] == {"lost": {"arm": ["left"], "hand": ["left"]}, "death_cause": ""} and GameState.carried["nestor"] == {"lost": {"cheek": [""]}, "death_cause": ""}, "--debug-wounded: P1 without the left arm and hand, P2 without a cheek")
+	check(GameState.heart_units["fernanda"] == 4 and GameState.heart_units["nestor"] == 4, "...2 hearts each")
+	var p1_hidden: Array = map.views["fernanda"].hidden_pieces()
+	check(p1_hidden == ["arm_l", "hand_l"] and map.views["nestor"].hidden_pieces() == ["cheek"], "...the mannequins miss exactly those pieces: %s / %s" % [str(p1_hidden), str(map.views["nestor"].hidden_pieces())])
+	check(map.views["fernanda"].stumps.size() == 1 and map.views["nestor"].stumps.size() == 1, "...the arm has a stump (its hand went with it), the cheek has one")
+	check(map.drips.has("fernanda") and map.drips.has("nestor") and map.drips["fernanda"].emitting, "...both bleed: a drip at the cut")
+	_k2a_steps(map, 2.0, Vector2(1.0, 0.0))
+	check(map.trail_spots.size() >= 2, "...and leave blood on the ground as they walk (%d spots)" % map.trail_spots.size())
+	var walked_spots: int = map.trail_spots.size()
+	_k2a_steps(map, 6.0, Vector2(-1.0, 0.0))
+	_k2a_steps(map, 6.0, Vector2(1.0, 0.0))
+	check(map.trail_spots.size() <= int(cfg["wounds"]["trail"]["max"]) and map.trail_spots.size() >= walked_spots, "...at most %d of them" % int(cfg["wounds"]["trail"]["max"]))
+	check(not map.views["fernanda"].is_hopping(), "a lost arm does not make the body hop")
+	map.free()
+	_k2a_hike()
+	GameState.set_carried("nestor", {"leg": ["left"], "foot": ["left"]}, "")
+	map = await _k2a_map()
+	check(map.views["nestor"].is_hopping(), "a lost leg changes the look (the body hops)")
+	var walker: Node3D = map.partner
+	walker.global_position = Vector3(10.0, 0.0, 0.0)
+	await get_tree().physics_frame
+	walker.drive(Vector2(1.0, 0.0), 1.0)
+	check(absf(walker.global_position.x - (10.0 + walker.speed)) < 0.2, "...but not the speed: %.2f m in a second" % (walker.global_position.x - 10.0))
+	map.free()
+	_k2a_hike()
+	map = await _k2a_map(7, false, true)
+	check(GameState.two_player and GameState.carried["nestor"] == {"lost": {}, "death_cause": "neck"} and GameState.heart_units["nestor"] == 0 and GameState.is_dead("nestor") and not GameState.is_dead("fernanda"), "--debug-dead: P2 is dead by 'neck' with 0 hearts, and it is co-op")
+	var corpse_offset: Array = cfg["corpse"]["offsets"]["nestor"]
+	check(_xz(map.travelers["nestor"]).distance_to(fire + Vector2(float(corpse_offset[0]), float(corpse_offset[1]))) < 0.1 and _xz(map.travelers["nestor"]).distance_to(fire) < 2.5, "the corpse sits at the fire spot")
+	check(map.views["nestor"].is_slumped() and not map.views["nestor"].piece_visible("head") and not map.views["nestor"].piece_visible("nose") and not map.views["nestor"].piece_visible("eye_l") and map.views["nestor"].piece_visible("chest"), "slumped, with the head gone and the rest there")
+	check(map.pools.size() == 1 and map.hearts_hud.is_greyed("nestor") and not map.hearts_hud.is_greyed("fernanda"), "a pool of blood under it, its hearts greyed")
+	check(map.views["fernanda"].hidden_pieces().is_empty() and GameState.heart_units["fernanda"] == 10, "the living one is whole")
+	map.free()
+	_k2a_hike()
+	map = await _k2a_map(7, true, true)
+	check(GameState.carried["nestor"] == {"lost": {"cheek": [""]}, "death_cause": "neck"} and GameState.heart_units["nestor"] == 0 and GameState.heart_units["fernanda"] == 4, "both flags together: P2 lost the cheek and is dead, P1 wounded with 2 hearts")
+	map.free()
+	_k2a_hike()
+	map = await _k2a_map(7, false, false, true)
+	check(GameState.inventory.count("ssanghwatang") == 3 and GameState.inventory.count("ddeok") == 30 and GameState.tools.tools().size() == 3, "--debug-kit gives the animal scene's kit (3 쌍화탕, 30 DDEOK, 3 tools)")
+	map.free()
+	# ---- A bank waiting: the dev aids do not touch a real arrival.
+	await _k2a_eruption(true, _k2a_loss_waist)
+	var bank_carried: Dictionary = GameState.pending_bank["carried"].duplicate(true)
+	map = await _k2a_map(7, true, true)
+	check(GameState.carried == bank_carried and not GameState.has_pending_bank(), "a pending bank wins over --debug-wounded and --debug-dead")
+	map.free()
+	# ---- Arrival from a real eruption win.
+	await _k2a_eruption(false)
+	var solo_keys: int = GameState.pending_bank["inventory"].get("hotel_key", 0)
+	map = await _k2a_map()
+	check(GameState.current_scene == K2A_BEGIN and not GameState.has_pending_bank() and GameState.carried == {"nestor": whole, "fernanda": whole}, "solo, whole: the bank is applied by begin_scene")
+	check(GameState.inventory.count("hotel_key") == solo_keys and solo_keys == 1 and GameState.inventory.count("ssanghwatang") == 2, "...the key and the elixirs came in")
+	check(map.travelers.size() == 2 and map.views["fernanda"].hidden_pieces().is_empty() and GameState.heart_units["fernanda"] > 0, "...both travelers stand whole")
+	map.free()
+	await _k2a_eruption(true)
+	map = await _k2a_map()
+	check(GameState.carried == {"nestor": whole, "fernanda": whole} and GameState.heart_units["fernanda"] > 0 and GameState.heart_units["nestor"] > 0, "co-op, whole: both arrive whole and alive")
+	map.free()
+	await _k2a_eruption(true, _k2a_loss_mixed)
+	var tools_banked: Dictionary = GameState.pending_bank["tools"].duplicate(true)
+	var hearts_banked: Dictionary = GameState.pending_bank["units"].duplicate()
+	map = await _k2a_map()
+	check(GameState.heart_units == hearts_banked and GameState.tools.snapshot() == tools_banked and GameState.tools.count("jamjarichae") == 1, "co-op, wounded: the hearts and the tool came in")
+	check(GameState.carried["fernanda"]["lost"].has("waist") and GameState.carried["fernanda"]["lost"].has("arm") and GameState.carried["nestor"]["lost"] == {"cheek": [""]}, "...with the lost parts")
+	var arrived_hidden: Array = map.views["fernanda"].hidden_pieces()
+	check(arrived_hidden.has("waist") and arrived_hidden.has("arm_l") != arrived_hidden.has("arm_r") and map.views["nestor"].hidden_pieces() == ["cheek"], "...visible on the bodies")
+	check(map.drips.size() == 2 and not map.hearts_hud.is_greyed("nestor"), "...and bleeding, nobody greyed")
+	map.free()
+	for cause in ["head", "neck", "belly", "bleed_out"]:
+		await _k2a_eruption(true, _k2a_loss_dead.bind(cause))
+		map = await _k2a_map()
+		var tag := " (%s)" % cause
+		check(GameState.carried["nestor"]["death_cause"] == cause and GameState.is_dead("nestor") and GameState.heart_units["nestor"] == 0 and GameState.carried["fernanda"] == whole, "dead by '%s': the death came in, the other is whole" % cause)
+		check(map.views["nestor"].is_slumped() and map.hearts_hud.is_greyed("nestor") and _xz(map.travelers["nestor"]).distance_to(fire) < 2.5, "the corpse sits slumped at the fire spot, hearts greyed" + tag)
+		var head_gone: bool = not map.views["nestor"].piece_visible("head")
+		check(head_gone == (cause == "head" or cause == "neck") and map.views["nestor"].piece_visible("chest") and map.views["nestor"].piece_visible("belly") == (cause != "belly"), "it is missing what it lost" + tag)
+		check(not GameState.is_dead("fernanda") and map.player == map.travelers["fernanda"], "the camera and controls stay with the living traveler" + tag)
+		map.free()
+	# ---- The hand-off itself, and --debug-carry.
+	_bare_hike()
+	GameState.two_player = true
+	map = await _d2_map(_d4_slow())
+	map.win_cfg["scene_paths"] = real_paths.duplicate()
+	_d4_start(map)
+	var handoffs := []
+	map.win_handoff.connect(func(target: String, path: String) -> void: handoffs.append([target, path]))
+	_d5_win(map)
+	_d5_step(map, 30.0)
+	check(map.win_state == "handed_off" and handoffs == [[K2A_BEGIN, K2A_PATH]] and GameState.has_pending_bank(), "the real data hands the win off to the camp scene, with the bank kept for its begin_scene")
+	map.free()
+	_d2_reset()
+	_bare_hike()
+	GameState.two_player = true
+	map = await _d2_map(_d4_slow())
+	map.win_cfg["scene_paths"] = real_paths.duplicate()
+	map.debug_carry = true
+	_d4_start(map)
+	handoffs = []
+	map.win_handoff.connect(func(target: String, path: String) -> void: handoffs.append([target, path]))
+	_d5_win(map)
+	_d5_step(map, 30.0)
+	check(map.win_state == "hold" and handoffs.is_empty() and is_equal_approx(map.ending_hud.alpha(), 1.0), "--debug-carry still holds on black, though the camp is built")
+	check(map.ending_hud.line_text() == "next: cutscene_eruption_to_cooking (not built)" and map.ending_hud.carry_text().split("\n").size() == 2 and GameState.has_pending_bank(), "...with its lines as before, and the bank kept")
+	map.free()
+	_d2_reset()
+	# ---- The corpse cannot act; revive and elixirs refuse it.
+	_k2a_hike(true)
+	map = await _k2a_map(7, false, true, true)
+	var corpse: Node3D = map.travelers["nestor"]
+	var corpse_at := _xz(corpse)
+	_k2a_steps(map, 1.0, Vector2(1.0, 1.0))
+	check(_xz(corpse).distance_to(corpse_at) < 0.01 and map.player == map.travelers["fernanda"], "a corpse stays where it sits while the living walk")
+	GameState.controlled = "nestor"  # control handed to the dead one
+	map.step(Vector2(1.0, 0.0), 0.05)
+	check(GameState.controlled == "fernanda" and map.player == map.travelers["fernanda"] and _xz(corpse).distance_to(corpse_at) < 0.01, "control never rests with a corpse: it goes back to the living traveler")
+	await _k2a_put(map, corpse_at + Vector2(0.0, 0.8), corpse_at)  # (the partner is the corpse: it stays)
+	map.step(Vector2.ZERO, 0.02)
+	var items_before: Dictionary = GameState.inventory.snapshot()
+	check(_xz(map.player).distance_to(_xz(corpse)) < 1.0, "(setup) she stands right beside the corpse, in revive range")
+	check(map.press_revive() == "none" and not map.revive.is_channeling() and map.revive.downed_near("fernanda", map._flat_positions()) == "", "the pick key near a corpse starts no revive")
+	check(not map.pick_nearest() and GameState.inventory.snapshot() == items_before, "...and does nothing else")
+	check(not map.revive_view.range_ring.visible, "...no revive ring is drawn on it")
+	check(not GameState.revive("nestor", 4) and GameState.heart_units["nestor"] == 0 and GameState.is_dead("nestor"), "GameState.revive refuses a traveler with a death_cause")
+	map.revive.target = "nestor"  # a channel forced on it, as an old bug might have left one
+	map.revive.rescuer = "fernanda"
+	map.revive.channel_left = 0.01
+	var events: Array = map.revive.tick(0.5, "fernanda", map._flat_positions())
+	check(events.size() == 1 and events[0]["event"] == "cancelled" and GameState.inventory.count("ssanghwatang") == 3 and GameState.heart_units["nestor"] == 0, "a forced channel on a corpse is cancelled and uses nothing up")
+	map.backpack.selected = "ssanghwatang"
+	var drink: Dictionary = map.backpack.drink(GameState.inventory, "nestor")
+	check(not drink["ok"] and GameState.inventory.count("ssanghwatang") == 3 and GameState.heart_units["nestor"] == 0, "an elixir offered to a corpse is refused and kept")
+	map.backpack.selected = "ssanghwatang"
+	check(map.backpack.open_choice(GameState.heart_units["nestor"], GameState.heart_units["fernanda"]) and map.backpack.choice == 1, "the question never starts on the corpse")
+	map.backpack.cancel_choice()
+	GameState.heal("nestor", 4)
+	check(GameState.heart_units["nestor"] == 0, "healing a corpse does nothing")
+	# the same press on a downed traveler who is not dead: the revive works and uses one elixir
+	GameState.set_carried("nestor", {}, "")
+	map._sync_downed()
+	map.views["nestor"].unslump()
+	check(map.press_revive() == "started", "(control) a downed traveler without a death_cause can be revived")
+	_k2a_steps(map, float(map.revive_config["channel_s"]) + 0.3)
+	check(GameState.heart_units["nestor"] > 0 and GameState.inventory.count("ssanghwatang") == 2, "(control) ...and it used exactly one elixir")
+	map.free()
+	# ---- Elixirs heal the living, and only them.
+	_k2a_hike(true)
+	map = await _k2a_map(7, true, true, true)
+	check(GameState.heart_units["fernanda"] == 4, "(setup) P1 has 2 hearts")
+	map.backpack.selected = "ssanghwatang"
+	var healed: Dictionary = map.backpack.drink(GameState.inventory, "fernanda")
+	check(healed["ok"] and GameState.heart_units["fernanda"] > 4 and GameState.inventory.count("ssanghwatang") == 2, "an elixir from the backpack heals the living traveler")
+	check(GameState.is_dead("nestor") and GameState.heart_units["nestor"] == 0, "...the dead stays dead")
+	check(map.open_backpack() and get_tree().paused, "the living traveler opens the backpack")
+	check(map.close_backpack() and not get_tree().paused, "...and closes it")
+	map.free()
+	# ---- Nobody acts when everybody is dead; no ending, no timers, nothing can kill.
+	_k2a_hike(true)
+	GameState.set_carried("fernanda", {}, "belly")
+	GameState.set_carried("nestor", {}, "head")
+	map = await _k2a_map()
+	var still := _xz(map.travelers["fernanda"])
+	_k2a_steps(map, 5.0, Vector2(1.0, 0.0))
+	check(_xz(map.travelers["fernanda"]).distance_to(still) < 0.01 and not map.picks_allowed() and not map.pick_nearest(), "both dead: nobody moves and nothing can be picked")
+	check(not map.open_backpack() and not get_tree().paused and map.pot_action() == "" and map.prompt_text() == "", "...no backpack, no pot, no prompt")
+	check(ended[0] == 0 and not map.restarting, "...and no ending came of it")
+	map.free()
+	_k2a_hike(true)
+	map = await _k2a_map(7, false, true)
+	_k2a_steps(map, 120.0, Vector2.ZERO, 0.5)
+	check(ended[0] == 0 and not map.restarting and GameState.heart_units["fernanda"] == 10 and GameState.is_dead("nestor"), "two minutes with one dead traveler: no ending, no damage, no clock")
+	check(map.get_children().all(func(c: Node) -> bool: return not String(c.name).contains("Bear") and not String(c.name).contains("Predator")), "no bear and no predators in the scene")
+	map.free()
+	# ---- The pot: its spots.
+	var seen := {}
+	var spot_count: int = spots.size()
+	var in_range := true
+	var repeatable := true
+	for seed_value in 200:
+		var pot = CampPotScript.new(cfg["pot"], cfg["fire_spot"], seed_value)
+		in_range = in_range and pot.spot_index >= 0 and pot.spot_index < spot_count and pot.phase == "hidden" and pot.rock_spot() == pot.spots[pot.spot_index]
+		seen[pot.spot_index] = true
+		repeatable = repeatable and CampPotScript.new(cfg["pot"], cfg["fire_spot"], seed_value).spot_index == pot.spot_index
+	check(in_range and repeatable and seen.size() == spot_count, "200 seeds: the pot is under a rock at one of the spots every time, the same one for a seed, and every spot is used (%d of %d)" % [seen.size(), spot_count])
+	_k2a_hike()
+	var first_spots := []
+	for seed_value in [1, 2, 3, 4, 5, 6]:
+		map = await _k2a_map(seed_value)
+		first_spots.append(map.pot.spot_index)
+		var rock: Node3D = map.rock_node
+		check(map.pot.phase == "hidden" and map.pot_node.visible and rock.visible and _xz(map.pot_node) == map.pot.rock_spot() and _xz(rock) == map.pot.rock_spot(), "seed %d: the pot lies under the rock of its spot" % seed_value)
+		if seed_value == 1:
+			var handle: Node3D = map.pot_node.get_node("Handle")
+			var half_handle := float(cfg["pot"]["handle"]["size_m"][0]) / 2.0
+			var rock_edge: float = rock.global_position.x + float(cfg["pot"]["rock"]["size_m"][0]) / 2.0
+			check(handle.global_position.x - half_handle < rock_edge and handle.global_position.x + half_handle > rock_edge + 0.1, "its handle sticks out from under the rock")
+			check(map.rock_nodes.size() == spot_count, "a rock at every spot, the same everywhere")
+		map.free()
+	check(first_spots.any(func(i: int) -> bool: return i != first_spots[0]), "the seed moves the pot between spots in real scenes (%s)" % str(first_spots))
+	# ---- The pot: lift, carry, put down, place.
+	_k2a_hike()
+	GameState.inventory.add("ssanghwatang", 2)
+	var inventory_before: Dictionary = GameState.inventory.snapshot()
+	map = await _k2a_map(11)
+	var rock_spot: Vector2 = map.pot.rock_spot()
+	await _k2a_put(map, rock_spot + Vector2(0.0, 4.0))
+	map.step(Vector2.ZERO, 0.02)
+	check(map.pot_action() == "" and map.prompt_text() == "" and not map.prompt_label.visible and not map.pick_nearest() and map.pot.phase == "hidden", "far from the rock: no prompt, nothing to do")
+	await _k2a_put(map, rock_spot + Vector2(0.0, 1.0))
+	map.step(Vector2.ZERO, 0.02)
+	InputPrompts.gamepad_active = false
+	check(map.pot_action() == "lift" and map.prompt_text() == InputPrompts.fill(String(cfg["prompts"]["lift"])) and map.prompt_text().contains("Space") and map.prompt_label.visible, "near the rock: the prompt names the interact key (%s)" % map.prompt_text())
+	InputPrompts.gamepad_active = true
+	check(not map.prompt_text().contains("Space") and map.prompt_text() != "", "...and the pad's button when a pad was used last (%s)" % map.prompt_text())
+	InputPrompts.gamepad_active = false
+	var rock_before: Vector3 = map.rock_node.position
+	check(map.pick_nearest() and map.pot.phase == "lifted" and map.rock_node.position != rock_before and map.rock_node.rotation.z != 0.0, "interact lifts the rock")
+	check(map.pot_action() == "take" and map.prompt_text().contains("Pick up the pot"), "...and offers the pot")
+	check(GameState.inventory.snapshot() == inventory_before, "the pot is no backpack item (the backpack is unchanged)")
+	check(map.pick_nearest() and map.pot.is_carried() and map.pot.carrier == "fernanda", "a second interact picks the pot up")
+	map.step(Vector2.ZERO, 0.02)
+	check(map.pot_node.visible and map.pot_node.global_position.y > 0.5 and _xz(map.pot_node).distance_to(_xz(map.player)) < 1.0, "it is carried in the hands, in view")
+	_k2a_steps(map, 1.0, Vector2(1.0, 0.0))
+	check(_xz(map.pot_node).distance_to(_xz(map.player)) < 1.0 and map.pot_node.global_position.y > 0.5, "...and goes where she goes")
+	check(map.pot_action() == "put_down" and map.prompt_text().contains("Put the pot down") and GameState.inventory.snapshot() == inventory_before, "away from the fire spot the prompt says put it down")
+	GameState.inventory.remove("ssanghwatang")  # (the backpack panel takes it out, then drops it)
+	check(map.drop_item("ssanghwatang") and map.ground_items.count() == 1, "(setup) an elixir lies by her feet")
+	var bag_now: int = GameState.inventory.count("ssanghwatang")
+	check(map.pick_ground(0).is_empty() and map.ground_items.count() == 1 and GameState.inventory.count("ssanghwatang") == bag_now, "nothing is picked up from the ground while the pot is in the hands")
+	map.player.global_position = Vector3(map.ground_items.spot_of(0).x, 0.0, map.ground_items.spot_of(0).y)
+	var carried_at := _xz(map.pot_node)
+	check(map.pick_nearest() and map.pot.phase == "down" and map.ground_items.count() == 1 and GameState.inventory.count("ssanghwatang") == bag_now, "interact with an item at her feet puts the pot down and takes nothing")
+	map.step(Vector2.ZERO, 0.02)
+	check(map.walk_bounds().grow(0.01).has_point(map.pot.at) and _xz(map.pot_node).distance_to(map.pot.at) < 0.01 and map.pot_node.global_position.y < 0.5 and carried_at != map.pot.at, "...on the ground in front of her, in the map")
+	map.ground_items.clear()
+	map.player.global_position = Vector3(map.pot.at.x, 0.0, map.pot.at.y + 0.6)
+	check(map.pot_action() == "take" and map.pick_nearest() and map.pot.is_carried(), "the put-down pot is picked up again")
+	check(map.pot.action_for("nestor", _xz(map.player)) == "", "only the carrier can place or put it down")
+	var placed := [0]
+	map.pot_placed.connect(func() -> void: placed[0] += 1)
+	await _k2a_put(map, fire + Vector2(1.2, 0.0))
+	map.step(Vector2.ZERO, 0.02)
+	check(map.pot_action() == "place" and map.prompt_text().contains("Place the pot"), "at the fire spot the prompt says place it")
+	check(map.pick_nearest() and map.pot.is_placed() and placed[0] == 1, "interact at the fire spot places it")
+	map.step(Vector2.ZERO, 0.02)
+	check(_xz(map.pot_node).distance_to(fire) < 0.01 and map.pot_node.global_position.y < 0.5, "...on the stones")
+	check(map.line_text() == "Now it needs a fire." and map.line_label.visible and map.line_label.text == "Now it needs a fire.", "...and the line shows: Now it needs a fire.")
+	check(map.pot_action() == "" and not map.pick_nearest() and map.pot.is_placed(), "it is placed for good: nothing more to do with it")
+	_k2a_steps(map, float(cfg["pot"]["placed_line"]["show_s"]) + 0.5)
+	check(map.line_text() == "" and not map.line_label.visible and placed[0] == 1, "the line goes after its seconds; it was placed once")
+	map.free()
+	# the other traveler carries it just the same
+	_k2a_hike()
+	GameState.controlled = "nestor"
+	map = await _k2a_map(12)
+	check(map.player == map.travelers["nestor"], "(setup) Nestor is the controlled traveler")
+	await _k2a_put(map, map.pot.rock_spot() + Vector2(0.0, 1.0))
+	var lifted: bool = map.pick_nearest()
+	var took: bool = map.pick_nearest()
+	check(lifted and took and map.pot.carrier == "nestor", "either traveler can carry the pot")
+	await _k2a_put(map, fire + Vector2(-1.0, 0.5))
+	check(map.pick_nearest() and map.pot.is_placed(), "...and place it")
+	map.free()
+	GameState.controlled = "fernanda"
+	# a carrier who goes down puts the pot down; the partner takes control
+	_k2a_hike(true)
+	map = await _k2a_map(13)
+	await _k2a_put(map, map.pot.rock_spot() + Vector2(0.0, 1.0))
+	var up: bool = map.pick_nearest()
+	var in_hands: bool = map.pick_nearest()
+	check(up and in_hands and map.pot.is_carried(), "(setup) carrying")
+	GameState.damage_units("fernanda", 100, "test")
+	map.step(Vector2.ZERO, 0.02)
+	check(map.pot.phase == "down" and GameState.controlled == "nestor" and map.player == map.travelers["nestor"] and not map.restarting and ended[0] == 0, "a carrier who goes down puts the pot down; the partner takes over; no ending")
+	map.free()
+	GameState.controlled = "fernanda"
+	# a pot in the hands comes before a revive; the revive comes after it is down
+	_k2a_hike(true)
+	GameState.inventory.add("ssanghwatang", 1)
+	map = await _k2a_map(14)
+	await _k2a_put(map, map.pot.rock_spot() + Vector2(0.0, 1.0))
+	map.pick_nearest()
+	map.pick_nearest()
+	GameState.heart_units["nestor"] = 0
+	map._sync_downed()
+	map.partner.global_position = map.player.global_position + Vector3(0.5, 0.0, 0.0)
+	check(map.revive.downed_near("fernanda", map._flat_positions()) == "nestor", "(setup) a downed traveler is in revive range of the carrier")
+	check(map.pick_nearest() and map.pot.phase == "down" and not map.revive.is_channeling(), "carrying, the interact key only handles the pot: no revive starts")
+	check(map.pick_nearest() and map.revive.is_channeling(), "the next press revives (a downed traveler comes before the pot lying on the ground)")
+	map.free()
+	# ---- Pause and Restart.
+	_k2a_hike()
+	await _k2a_eruption(true, _k2a_loss_arm_neck, 3)
+	var start_hearts: Dictionary = GameState.pending_bank["units"].duplicate()
+	var start_carried: Dictionary = GameState.pending_bank["carried"].duplicate(true)
+	var start_bag: Dictionary = GameState.pending_bank["inventory"].duplicate(true)
+	map = await _k2a_map(0)
+	var seed_before: int = map.camp_seed
+	var spot_before: int = map.pot.spot_index
+	check(map.open_pause_menu() and get_tree().paused and map.pause_menu.is_open, "the pause menu opens")
+	var frozen := _xz(map.player)
+	map.step(Vector2(1.0, 0.0), 0.5)
+	check(_xz(map.player) == frozen, "...and nobody walks while it is open")
+	map._on_pause_chosen(map.pause_menu.activate())
+	check(not get_tree().paused and not map.pause_menu.is_open, "Resume goes back")
+	map.backpack.selected = "ssanghwatang"  # play on: heal, lift the rock, carry the pot, drop something
+	map.backpack.drink(GameState.inventory, "fernanda")
+	await _k2a_put(map, map.pot.rock_spot() + Vector2(0.0, 1.0))
+	map.pick_nearest()
+	map.pick_nearest()
+	map.drop_item("ssanghwatang")
+	check(GameState.inventory.snapshot() != start_bag and map.pot.is_carried() and map.ground_items.count() == 1, "(setup) the scene was played on: healed, dropped, the pot in the hands")
+	var restarts := [0]
+	map.restarted.connect(func() -> void: restarts[0] += 1)
+	map._on_pause_chosen("restart")
+	check(restarts[0] == 1 and GameState.heart_units == start_hearts and GameState.carried == start_carried and GameState.inventory.snapshot() == start_bag, "Restart restores the hearts, the wounds, the death and the backpack")
+	check(GameState.is_dead("nestor") and GameState.heart_units["nestor"] == 0 and map.ground_items.count() == 0 and not get_tree().paused, "...the dead is dead again, the ground is clear")
+	map.free()
+	map = await _k2a_map(-1)
+	check(map.camp_seed == seed_before and map.pot.spot_index == spot_before and map.pot.phase == "hidden", "the reloaded camp has the pot under the same rock, hidden again")
+	var again_hidden: Array = map.views["fernanda"].hidden_pieces()
+	check(map.views["nestor"].is_slumped() and again_hidden.has("arm_l") != again_hidden.has("arm_r") and GameState.heart_units == start_hearts, "...with the same wounds and the same dead")
+	map.free()
+	# ---- Music.
+	Music.stop()
+	Music.play_playlist("disaster")
+	check(Music.current_playlist() == "disaster", "(setup) the eruption track plays")
+	_k2a_hike()
+	map = await _k2a_map()
+	Music.advance(float(Content.mountain("hallasan")["music"]["change_fade_s"]) + 1.0)
+	check(Music.current_playlist() == "" and Music.active_players() == 0, "in the camp the eruption track is stopped and nothing plays")
+	map.free()
+	Music.stop()
+	Music.auto_advance = music_auto
+	_bare_hike()
+	_section_done("test_camp_k2a")
+
+
 func test_music() -> void:
 	var cfg: Dictionary = Content.mountain("hallasan").get("music", {})
 	var lists: Dictionary = cfg.get("playlists", {})
@@ -23989,7 +24492,7 @@ func test_music() -> void:
 	check(xf > 0.0 and change_fade > 0.0 and float(cfg.get("death_fade_s", 0.0)) > 0.0, "the music block has crossfade_s, change_fade_s and death_fade_s")
 	var ids := lists.keys()
 	ids.sort()
-	check(ids == ["animal", "disaster", "foraging", "menu"], "the playlists are menu, foraging, animal and disaster")
+	check(ids == ["animal", "camp", "disaster", "foraging", "menu"], "the playlists are menu, foraging, animal, disaster and the empty camp one (K2a)")
 	check(lists["menu"].size() == 1 and lists["foraging"].size() == 2 and lists["animal"].size() == 4 and lists["disaster"].size() == 2, "playlist sizes 1, 2, 4 and 2")
 	for id: String in ids:
 		for entry: Dictionary in lists[id]:

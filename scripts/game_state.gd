@@ -70,6 +70,9 @@ var pending_bank: Dictionary = {}
 ## restore_part. Always copies, never references.
 var carried: Dictionary = whole_carried()
 var _scene_start_carried: Dictionary = {}
+## K2a: a seed a scene rolled this hike (scene id -> int), so a Restart scene lays the same scene out
+## again (the camp's pot stays under the same rock). A new hike clears it.
+var scene_seeds: Dictionary = {}
 
 
 func _ready() -> void:
@@ -117,6 +120,7 @@ func new_hike() -> void:
 	tools.clear()
 	kits_given.clear()
 	guide_seen.clear()
+	scene_seeds.clear()
 	for entry in Content.starting_kit():  # the 수첩: in every scene-start snapshot, so never lost
 		inventory.add(entry["item"], entry["count"])
 	current_scene = ""
@@ -295,15 +299,20 @@ func heal(traveler: String, units: int) -> void:
 
 
 ## Stands a downed traveler up with `units` half-units (at least 1, at most max). False if
-## they were not downed.
+## they were not downed, or are dead (K2a: a death_cause is for good, nothing revives it).
 func revive(traveler: String, units: int) -> bool:
-	if not is_downed(traveler):
+	if not is_downed(traveler) or is_dead(traveler):
 		return false
 	heart_units[traveler] = clampi(units, 1, max_units())
 	hearts_changed.emit(traveler, heart_units[traveler])
 	traveler_revived.emit(traveler, heart_units[traveler])
 	Vibration.rumble(0.5, 350, Vibration.device_for(traveler))  # a revive completing
 	return true
+
+
+## K2a: the traveler carries a death_cause (a corpse). Dead is for good; downed is not.
+func is_dead(traveler: String) -> bool:
+	return String((carried.get(traveler, {}) as Dictionary).get("death_cause", "")) != ""
 
 
 ## Hearts above 0.

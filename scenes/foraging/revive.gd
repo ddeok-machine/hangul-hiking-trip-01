@@ -94,14 +94,14 @@ static func no_item_text() -> String:
 
 
 ## The nearest downed traveler within radius_m of `rescuer_id`, or "" (also "" if the rescuer
-## is downed themselves).
+## is downed themselves). K2a: a dead traveler (death_cause) is never one.
 func downed_near(rescuer_id: String, positions: Dictionary) -> String:
 	if rescuer_id == "" or GameState.is_downed(rescuer_id) or not positions.has(rescuer_id):
 		return ""
 	var best := ""
 	var best_distance := INF
 	for id in GameState.TRAVELERS:
-		if id == rescuer_id or not GameState.is_downed(id) or not positions.has(id):
+		if id == rescuer_id or not GameState.is_downed(id) or GameState.is_dead(id) or not positions.has(id):
 			continue
 		var distance: float = (positions[rescuer_id] as Vector2).distance_to(positions[id])
 		if distance <= radius_m and distance < best_distance:
@@ -174,7 +174,7 @@ func tick(delta: float, rescuer_id: String, positions: Dictionary) -> Array[Dict
 		return events
 	var down := target
 	var why := ""
-	if not GameState.is_downed(down):
+	if not GameState.is_downed(down) or GameState.is_dead(down):
 		why = "gone"
 	elif GameState.is_downed(rescuer) or int(GameState.heart_units[rescuer]) < _units_at_start:
 		why = "damage"
@@ -194,8 +194,11 @@ func tick(delta: float, rescuer_id: String, positions: Dictionary) -> Array[Dict
 		events.append({"event": "cancelled", "id": down, "why": "no_item"})
 		return events
 	var units := int(Content.item(item)["heal_units"])
+	if not GameState.revive(down, units):  # (refused: nothing is used up)
+		cancel()
+		events.append({"event": "cancelled", "id": down, "why": "gone"})
+		return events
 	GameState.inventory.remove(item)
-	GameState.revive(down, units)
 	cancel()
 	events.append({"event": "revived", "id": down, "item": item, "units": units})
 	return events

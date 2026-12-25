@@ -1538,7 +1538,7 @@ func _win_faded() -> void:
 	ending_hud.set_alpha(1.0)
 	var target := String(config["next_id"])
 	var path: String = win.scene_path(target)
-	if path == "":
+	if path == "" or debug_carry:  # K2a: --debug-carry keeps the black hold screen even where a scene is built
 		win_state = "hold"
 		ending_hud.show_line(win.hold_text(target))
 		if debug_carry:
