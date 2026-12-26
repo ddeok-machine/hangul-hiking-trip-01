@@ -70,7 +70,7 @@ func is_shown() -> bool:
 func refresh() -> void:
 	if panel == null:
 		return
-	panel.visible = station.is_open()
+	panel.visible = station.is_open() and not station.suspended
 	if not panel.visible:
 		_sig = ""
 		return
@@ -98,6 +98,8 @@ func _screen() -> Vector2:
 func _signature() -> String:
 	var parts: Array = [station.state, station.recipe_id, _screen(), station.choosing]
 	if station.state == "list":
+		var feed: Dictionary = station.feed_info()
+		parts.append("feed%s" % bool(feed.get("show", false)))
 		for entry in station.recipes():
 			parts.append("%s%s" % [entry["id"], entry["ok"]])
 	elif station.is_cooking():
@@ -164,6 +166,12 @@ func _rebuild() -> void:
 
 
 func _build_list() -> void:
+	if bool(station.feed_info().get("show", false)):
+		var feed := _button(String(_cfg["feed"]["row"]), "feed", int(_cfg["panel"]["row_size"]))
+		feed.pressed.connect(func() -> void:
+			station.on_feed = true
+			_act("interact"))
+		_body.add_child(feed)
 	var grid := GridContainer.new()
 	grid.columns = int(_cfg["columns"])
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -298,8 +306,10 @@ func _update_dynamic() -> void:
 		controls_label.visible = false
 		hint_label.text = _filled(String(texts["hint_list"]))
 		var list: Array = station.recipes()
+		if buttons.has("feed"):
+			_style_row(buttons["feed"], station.on_feed, bool(station.feed_info().get("ok", false)))
 		for i in list.size():
-			_style_row(buttons.get("recipe_%d" % i), i == station.cursor, bool(list[i]["ok"]))
+			_style_row(buttons.get("recipe_%d" % i), i == station.cursor and not station.on_feed, bool(list[i]["ok"]))
 	elif station.is_cooking():
 		var recipe_name: String = station.recipe_name()
 		title_label.text = "%s — %s" % [recipe_name, station.title()] if station.title() != "" else recipe_name

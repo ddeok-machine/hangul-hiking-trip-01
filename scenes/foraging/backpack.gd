@@ -183,6 +183,10 @@ static func is_elixir(item_id: String) -> bool:
 	return Content.has_item(item_id) and String(Content.item(item_id).get("kind", "")) == "elixir"
 
 
+static func is_fuel(item_id: String) -> bool:
+	return Content.has_item(item_id) and String(Content.item(item_id).get("kind", "")) == "fuel"
+
+
 static func is_notebook(item_id: String) -> bool:
 	return Content.has_item(item_id) and String(Content.item(item_id).get("kind", "")) == "notebook"
 
@@ -294,6 +298,8 @@ func key(action: String, items: Array) -> String:
 			return "equip"
 		if is_notebook(selected):
 			return "notebook"
+		if is_fuel(selected):
+			return "feed"  # K3b: the camp's fire (the HUD's feed_handler; nothing where there is none)
 		return "ask" if is_elixir(selected) else ""
 	var at := ids.find(selected)
 	select(ids[posmod(at + (1 if action in ["right", "down"] else -1), ids.size())], items)

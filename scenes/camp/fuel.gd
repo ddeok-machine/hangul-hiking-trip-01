@@ -32,12 +32,29 @@ func _init(config: Dictionary) -> void:
 		burnable.append(String(id))
 
 
+## K3b: while the fire burns, feeding it works like the ring but is never "full" or "light": loose fuel
+## goes on (feed_action "add"), else a burnable equipped tool is asked about, then burned. press_feed()
+## takes the item or the tool away; the caller counts the burning time. After the fire goes out the ring
+## needs `relight_needed` fuel (set_needed).
+
 ## The first fuel item held ("" if none).
 static func held_fuel(inventory: Inventory) -> String:
 	for entry in inventory.items():
 		if String(Content.item(String(entry["id"])).get("kind", "")) == "fuel":
 			return String(entry["id"])
 	return ""
+
+
+## The fuel the ring wants now (4 to light the first time, fewer to light it again).
+func set_needed(n: int) -> void:
+	needed = n
+
+
+## Back to an empty ring that wants `n` fuel.
+func reset_ring(n: int) -> void:
+	needed = n
+	count = 0
+	_disarm()
 
 
 func is_full() -> bool:
@@ -98,6 +115,42 @@ func press(inventory: Inventory, tools, pot_placed: bool, num := 0) -> Dictionar
 			return {"action": BURN, "tool": String(tool["id"])}
 		LIGHT:
 			return {"action": LIGHT}
+	return {}
+
+
+## What feeding a burning fire does for player `num` now: "add", "burn_ask", "burn" or "" (nothing to burn).
+func feed_action(inventory: Inventory, tools, num := 0) -> String:
+	if held_fuel(inventory) != "":
+		return ADD
+	var tool := burnable_tool(tools)
+	if tool.is_empty():
+		return ""
+	return BURN if is_asking(num) and armed_uid == int(tool["uid"]) else BURN_ASK
+
+
+## Does feed_action()'s action: {"action", "item" or "tool"}, {} if there was nothing to do. Takes
+## `item_id` (if not "") instead of the first fuel held. Nothing is counted here.
+func press_feed(inventory: Inventory, tools, num := 0, item_id := "") -> Dictionary:
+	var action := feed_action(inventory, tools, num)
+	if item_id != "" and inventory.count(item_id) > 0:
+		action = ADD
+	match action:
+		ADD:
+			var item := item_id if item_id != "" and inventory.count(item_id) > 0 else held_fuel(inventory)
+			inventory.remove(item)
+			_disarm()
+			return {"action": ADD, "item": item}
+		BURN_ASK:
+			var tool := burnable_tool(tools)
+			armed_uid = int(tool["uid"])
+			armed_num = num
+			armed_left = ask_s
+			return {"action": BURN_ASK, "tool": String(tool["id"])}
+		BURN:
+			var tool := burnable_tool(tools)
+			tools.remove(int(tool["uid"]))
+			_disarm()
+			return {"action": BURN, "tool": String(tool["id"])}
 	return {}
 
 

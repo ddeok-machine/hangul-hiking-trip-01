@@ -262,6 +262,12 @@ func sit(drop_m: float, seconds: float) -> void:
 	_sit_seconds = maxf(seconds, 0.001)
 
 
+## K3b: a seated body stands up again (the fire went out). It may sit again.
+func stand() -> void:
+	_sit_t = -1.0
+	_sit_drop = 0.0
+
+
 ## The arms move a little while `on` (a traveler who works with their hands). `deg` is how far, `hz` how fast.
 func set_working(on: bool, deg := 16.0, hz := 1.6) -> void:
 	_working = on

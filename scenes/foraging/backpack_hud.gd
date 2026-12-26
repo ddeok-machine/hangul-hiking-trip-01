@@ -47,6 +47,9 @@ var notebook_open_handler := Callable()
 ## Called with (item_id, uses) to put one dropped item on the ground (uses: a tool's uses
 ## left, else -1). Returns true if it did; only then does it leave the bag. Set by the map.
 var drop_handler := Callable()
+## K3b: the place key on a fuel row calls this with the item's id and returns {ok: bool, text: String} (the
+## camp's fire eats it, or says why not). Without one (the other scenes) the key does nothing there.
+var feed_handler := Callable()
 
 var _backpack
 var _inventory
@@ -490,6 +493,12 @@ func _on_key_action(action: String) -> bool:
 		_ask()
 	elif result == "drink":
 		drink_chosen()
+	elif result == "feed":
+		if not feed_handler.is_valid():
+			return false
+		var fed: Dictionary = feed_handler.call(_backpack.selected)
+		if String(fed.get("text", "")) != "":
+			_backpack.set_message(String(fed["text"]), float(_config["message_seconds"]))
 	elif result == "notebook":
 		_backpack.show_notebook(_inventory.items())
 	refresh()

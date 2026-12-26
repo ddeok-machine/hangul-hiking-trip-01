@@ -5,11 +5,16 @@ extends RefCounted
 ## from the camp's `cook` block and from `host`:
 ##   inventory, tools     the backpack and the tool belt (anything with count / remove / add)
 ##   cookware  Callable   () -> Array of the cookware ids the camp has right now
+##   pool      CookwarePool (optional) the cookware the stations share: a dish holds what it uses
+##   feed_info Callable   (num) -> {show, ok, reason}: the "Feed the fire" row of the list (optional)
+##   feed      Callable   (num) -> {result, text}: the row was chosen (optional)
 ##   known     Callable   () -> Array of the recipe ids the player may cook (K4 replaces it)
 ##   name      Callable   (item_id) -> the item's Korean name
 ##
 ## The input is one verb at a time (handle): "up" "down" "left" "right" "interact" "done" "cancel".
-## A second station (K3b) is a second instance with its own number.
+## Every station has its own number, its own run and reads nothing of the others' (K3b); they share the
+## backpack and the cookware pool. A suspended station (its player is downed, or the fire is out)
+## shows nothing and does nothing, and its dish is frozen where it stood until it is resumed.
 
 const DishRun := preload("res://scenes/camp/dish_run.gd")
 const CampData := preload("res://scenes/camp/camp_data.gd")
@@ -37,6 +42,8 @@ var result: Dictionary = {}  ## the last finished dish
 var giving_up := false
 var giving_up_left := 0.0
 var frozen := false
+var suspended := false  ## the station can't be used now (downed player, fire out): its dish waits
+var on_feed := false  ## the list points at the "Feed the fire" row
 var choosing := false  ## an either-or step waits for the player's way
 var taps := 0  ## grating taps this step
 var heat_left := 0.0  ## seconds of steep the stones in the water still give
@@ -56,6 +63,8 @@ var _stir_dir := -1
 var _stir_turn := 0.0
 var _stir_prev := INF
 var _options: Array = []
+var _pool = null  ## CookwarePool or null
+var _picked := ""  ## the item the add list points at, followed as the list changes
 
 
 func _init(cook_cfg: Dictionary, camp: Dictionary, number: int, host: Dictionary) -> void:
@@ -63,6 +72,7 @@ func _init(cook_cfg: Dictionary, camp: Dictionary, number: int, host: Dictionary
 	_camp = camp
 	num = number
 	_host = host
+	_pool = host.get("pool", null)
 
 
 # ---- State ----
@@ -77,6 +87,10 @@ func is_cooking() -> bool:
 
 ## Closed, ready to open again, nothing on (what Restart scene does).
 func reset() -> void:
+	_release()
+	suspended = false
+	on_feed = false
+	_picked = ""
 	run = null
 	state = CLOSED
 	recipe_id = ""
@@ -96,6 +110,7 @@ func open() -> bool:
 	if state != CLOSED:
 		return false
 	state = LIST
+	on_feed = false
 	cursor = clampi(cursor, 0, maxi(known().size() - 1, 0))
 	_clear_message()
 	changed.emit()
@@ -113,11 +128,72 @@ func close() -> bool:
 
 func set_frozen(on: bool) -> void:
 	frozen = on
+	_apply_freeze()
+
+
+## Suspends the station (or lets it go on). An open list closes; a dish keeps everything it has and its
+## gauge stops where it stands.
+func set_suspended(on: bool) -> void:
+	if suspended == on:
+		return
+	suspended = on
+	if on and state == LIST:
+		state = CLOSED
+		on_feed = false
+		_clear_message()
+	_apply_freeze()
+	changed.emit()
+
+
+func _apply_freeze() -> void:
 	if run != null:
-		if on:
+		if frozen or suspended:
 			run.freeze()
 		else:
 			run.resume()
+
+
+## The cookware this station may use now: what the camp has, less what other stations' dishes hold.
+func free_cookware() -> Array:
+	var present: Array = _host["cookware"].call()
+	return _pool.available(num, present) if _pool != null else present
+
+
+func _release() -> void:
+	if _pool != null:
+		_pool.release(num)
+
+
+## Holds the cookware of every setup this dish could still use (all that lack nothing now).
+func _claim_all() -> void:
+	if _pool == null:
+		return
+	var setups: Array = CampData.recipe(_camp, recipe_id).get("setups", [])
+	var lack: Array = run.lacking()
+	var keep: Array = []
+	for i in setups.size():
+		if (lack[i]["cookware"] as Array).is_empty() and (lack[i]["tools"] as Array).is_empty():
+			for c in setups[i].get("cookware", []):
+				if not keep.has(c):
+					keep.append(c)
+	_pool.claim(num, keep)
+
+
+## The way was chosen: only the cookware of the setups that work that way stay held.
+func _narrow(type: String) -> void:
+	var need := _cookware_for(type)
+	if _pool == null or need == "":
+		return
+	var setups: Array = CampData.recipe(_camp, recipe_id).get("setups", [])
+	var lack: Array = run.lacking()
+	var keep: Array = []
+	for i in setups.size():
+		if (lack[i]["cookware"] as Array).is_empty() and (lack[i]["tools"] as Array).is_empty() and (setups[i].get("cookware", []) as Array).has(need):
+			for c in setups[i].get("cookware", []):
+				if not keep.has(c):
+					keep.append(c)
+	if not keep.is_empty():
+		_pool.claim(num, keep)
 
 
 # ---- The list ----
@@ -137,7 +213,8 @@ func recipes() -> Array:
 ## Why a recipe can't be cooked now ("" if it can): a tool or cookware missing, an ingredient it names
 ## missing, or nothing left to put in the part its note leaves out. Never says what that part takes.
 func reason_for(id: String) -> String:
-	var probe = DishRun.new(_camp, id, _host["inventory"], _host["cookware"].call(), _host["tools"])
+	var present: Array = _host["cookware"].call()
+	var probe = DishRun.new(_camp, id, _host["inventory"], present, _host["tools"])
 	var texts: Dictionary = _cfg["texts"]
 	var out: Array = []
 	var best: Dictionary = {}
@@ -155,6 +232,10 @@ func reason_for(id: String) -> String:
 		for t in best["tools"]:
 			names.append(String((_host["name"] as Callable).call(t)))
 		out.append(String(texts["missing_gear"]).replace("{list}", ", ".join(names)))
+	elif _pool != null and not best.is_empty():
+		var busy := _busy_names(id, present, probe)
+		if not busy.is_empty():
+			out.append(String(texts["in_use"]).replace("{list}", " and ".join(busy)))
 	var named: Array = []
 	var slots := 0
 	for step in CampData.recipe(_camp, id).get("steps", []):
@@ -177,12 +258,40 @@ func reason_for(id: String) -> String:
 	return " ".join(out)
 
 
+## The cookware that keeps `id` from being cooked right now although the camp has it: another station's dish
+## holds it. [] if some setup is free. Names are the English ones of cook.cookware_in_use.
+func _busy_names(id: String, present: Array, probe) -> Array:
+	var setups: Array = CampData.recipe(_camp, id).get("setups", [])
+	var lack: Array = probe.lacking()
+	var best: Array = []
+	var found := false
+	for i in setups.size():
+		if not (lack[i]["cookware"] as Array).is_empty() or not (lack[i]["tools"] as Array).is_empty():
+			continue
+		var blocked: Array = []
+		for c in setups[i].get("cookware", []):
+			if _pool.in_use(num, String(c)):
+				blocked.append(String(_cfg["cookware_in_use"].get(c, c)))
+		if blocked.is_empty():
+			return []
+		if not found or blocked.size() < best.size():
+			best = blocked
+			found = true
+	return best
+
+
 ## Moves the list's pointer (columns wide): dx across, dy down. It wraps.
 func move(dx: int, dy: int) -> void:
 	var columns := int(_cfg["columns"])
 	if state == LIST:
 		var n := known().size()
-		if n > 0:
+		if on_feed:
+			if dy != 0:
+				on_feed = false
+				cursor = clampi(cursor % columns if dy > 0 else n - 1, 0, maxi(n - 1, 0))
+		elif dy < 0 and cursor < columns and bool(feed_info().get("show", false)):
+			on_feed = true
+		elif n > 0:
 			cursor = posmod(cursor + dx + dy * columns, n)
 	elif is_cooking() and choosing:
 		choice_index = posmod(choice_index + dx + dy, maxi(_options.size(), 1))
@@ -190,6 +299,7 @@ func move(dx: int, dy: int) -> void:
 		var n := add_items().size()
 		if n > 0:
 			item_cursor = posmod(item_cursor + dx + dy * columns, n)
+			_picked = String(add_items()[item_cursor])
 	_clear_message()
 	changed.emit()
 
@@ -204,20 +314,21 @@ func select(index: int) -> Dictionary:
 	if not bool(entry["ok"]):
 		_say(String(entry["reason"]), 0.0)
 		return {"ok": false, "reason": String(entry["reason"])}
-	run = DishRun.new(_camp, String(entry["id"]), _host["inventory"], _host["cookware"].call(), _host["tools"])
+	run = DishRun.new(_camp, String(entry["id"]), _host["inventory"], free_cookware(), _host["tools"])
 	var started: Dictionary = run.start()
 	if not bool(started["ok"]):
 		run = null
 		return {"ok": false, "reason": String(started["reason"])}
 	recipe_id = String(entry["id"])
+	_claim_all()
 	state = COOKING
 	_taken = []
 	item_cursor = 0
 	giving_up = false
 	_seen_step = -1
+	_picked = ""
 	_clear_message()
-	if frozen:
-		run.freeze()
+	_apply_freeze()
 	_sync()
 	return {"ok": true, "reason": ""}
 
@@ -226,6 +337,8 @@ func select(index: int) -> Dictionary:
 
 ## One verb of this player's input; returns what happened ("" = nothing).
 func handle(action: String) -> String:
+	if suspended:
+		return ""
 	if state == CLOSED:
 		return "open" if action == "interact" and open() else ""
 	if action == "cancel":
@@ -245,6 +358,8 @@ func handle(action: String) -> String:
 
 func interact() -> String:
 	if state == LIST:
+		if on_feed:
+			return feed()
 		return "start" if bool(select(cursor)["ok"]) else "refused"
 	if not is_cooking():
 		return ""
@@ -287,6 +402,7 @@ func cancel() -> String:
 	giving_up = false
 	run.abandon()
 	run = null
+	_release()
 	state = LIST
 	_clear_step()
 	_clear_message()
@@ -313,6 +429,29 @@ func _direction(action: String) -> String:
 	return ""
 
 
+# ---- Feeding the fire ----
+
+## The "Feed the fire" row of the list: {show, ok, reason} ({show: false} when the camp offers none).
+func feed_info() -> Dictionary:
+	if not _host.has("feed_info"):
+		return {"show": false, "ok": false, "reason": ""}
+	return (_host["feed_info"] as Callable).call(num)
+
+
+## The row was chosen: the camp feeds the fire (or says why not). Returns "fed", "ask", "refused" or "".
+func feed() -> String:
+	if not _host.has("feed"):
+		return ""
+	var r: Dictionary = (_host["feed"] as Callable).call(num)
+	_say(String(r.get("text", "")), 2.5)
+	match String(r.get("result", "")):
+		"fed":
+			return "fed"
+		"ask":
+			return "ask"
+	return "refused"
+
+
 # ---- The steps ----
 
 ## The held ingredients the add list shows (Korean names are the view's business), not yet in this dish.
@@ -322,6 +461,24 @@ func add_items() -> Array:
 		if int(_host["inventory"].count(id)) >= 1 and not _taken.has(id):
 			out.append(String(id))
 	return out
+
+
+## Keeps the add list's pointer on the item it points at while the list changes under it (the other
+## player used one; a dish step moved on). Call after anything that may change the backpack.
+func sync_items() -> void:
+	if not is_cooking() or run.phase != DishRun.ITEMS:
+		return
+	var items := add_items()
+	if items.is_empty():
+		item_cursor = 0
+		_picked = ""
+		return
+	var at := items.find(_picked)
+	if at >= 0:
+		item_cursor = at
+	else:
+		item_cursor = clampi(item_cursor, 0, items.size() - 1)
+		_picked = String(items[item_cursor])
 
 
 func add_selected() -> String:
@@ -436,6 +593,7 @@ func choose_type(type: String) -> bool:
 	var r: Dictionary = run.begin_gauge(type)
 	if not bool(r["ok"]):
 		return false
+	_narrow(type)
 	_start_gauge(type)
 	changed.emit()
 	return true
@@ -448,7 +606,7 @@ func options() -> Array:
 # ---- Time ----
 
 func tick(delta: float) -> void:
-	if frozen or delta <= 0.0:
+	if frozen or suspended or delta <= 0.0:
 		return
 	if message_left > 0.0:
 		message_left = maxf(message_left - delta, 0.0)
@@ -610,6 +768,7 @@ func _sync() -> void:
 		var key := String(result["status"])
 		var finished_run = run
 		run = null
+		_release()
 		state = LIST
 		_clear_step()
 		_seen_step = -1
@@ -639,8 +798,7 @@ func _start_gauge(type: String) -> void:
 	_gcfg = CampData.gauge_config(_camp, run.step(), type)
 	cue = "waiting" if type == "roast" else "none"
 	rate_mult = 1.0
-	if frozen:
-		run.freeze()
+	_apply_freeze()
 
 
 ## The ways (step types) of a gauge step the camp can do now.

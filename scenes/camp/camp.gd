@@ -25,10 +25,18 @@ extends Node3D
 ## carries on with their own keys. One camera (scripts/group_camera.gd) keeps every living traveler in
 ## view. Solo is one player and an AI partner, as before.
 ##
+## K3b: two cooks (a station for each living player, sharing the backpack and one pool of cookware,
+## cookware_pool.gd) and a fire that burns down (burn.gd): each fuel burns 75 s, the lighting's 4 fuel
+## 300 s, at most 8 fuel at once; either seated player may feed it (the list's "Feed the fire" row, or the
+## backpack's place key on a fuel row). At 0 put_out() puts it out: both dishes freeze, the travelers
+## stand up and walk, the camera rises, the sky clock runs on; 2 fuel on the ring light it again and the
+## dishes go on. put_out(reason) and the signals fire_out / fire_relit are what the helicopter step uses.
+##
 ## Launch arguments (after --): --coop, --seed=N (the pot's spot), --debug-kit (as in the animal
 ## scene), --debug-wounded (P1 without the left arm and hand, P2 without a cheek, 2 hearts each),
-## --debug-dead (P2 dead by "neck", co-op), --debug-lit (start seated at a lit fire) and --debug-sky=N
-## (the sky clock runs N times faster). The dev aids only apply to a scene launched directly (no pending bank).
+## --debug-dead (P2 dead by "neck", co-op), --debug-lit (start seated at a lit fire), --debug-sky=N
+## (the sky clock runs N times faster), --debug-larder (3 of every camp ingredient, the tools, 2 dry branches)
+## and --debug-burn=N (the fire burns N times faster). The dev aids only apply to a scene launched directly (no pending bank).
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -54,6 +62,9 @@ const CampData := preload("res://scenes/camp/camp_data.gd")
 const CookStation := preload("res://scenes/camp/cook_station.gd")
 const CookView := preload("res://scenes/camp/cook_view.gd")
 const CookProps := preload("res://scenes/camp/cook_props.gd")
+const Burn := preload("res://scenes/camp/burn.gd")
+const CookwarePool := preload("res://scenes/camp/cookware_pool.gd")
+const FireMeter := preload("res://scenes/camp/fire_meter.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const SEED_KEY := "camp"
@@ -64,6 +75,7 @@ const DEAD_ARG := "--debug-dead"
 const LIT_ARG := "--debug-lit"
 const SKY_ARG := "--debug-sky"
 const LARDER_ARG := "--debug-larder"
+const BURN_ARG := "--debug-burn"
 ## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
 ## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
 const WALK := "walk"
@@ -82,6 +94,8 @@ static var debug_lit_override := false
 static var debug_larder_override := false
 ## Set by tests: > 0 acts as --debug-sky=N.
 static var debug_sky_override := 0.0
+## Set by tests: > 0 acts as --debug-burn=N.
+static var debug_burn_override := 0.0
 
 @onready var camera: Camera3D = $Camera3D
 
@@ -124,9 +138,16 @@ var fade_layer: CanvasLayer
 var fade_rect: ColorRect
 var glint: Node3D
 var cook_cfg: Dictionary = {}  ## camp.cook
-var stations: Dictionary = {}  ## player number -> CookStation (K3a: only player 1's)
+var stations: Dictionary = {}  ## player number -> CookStation (solo: 1; co-op: each living player's)
 var cook_views: Dictionary = {}  ## player number -> CookView
-var cook_props  ## CookProps
+var cook_props_of: Dictionary = {}  ## player number -> CookProps (that station's props)
+var cook_props  ## CookProps of the first station
+var pool  ## CookwarePool: the cookware the stations share
+var burn  ## Burn: the fire's burning time
+var fire_meter  ## FireMeter
+var lit_once := false  ## the fire has been lit at least once (it may be out now)
+var fuel_holder: Node3D
+var _refills := 0  ## fuel pickups added after the first light
 var rock_node: MeshInstance3D  ## the rock the pot lies under
 var rock_nodes: Array[MeshInstance3D] = []  ## every rock of a pot spot (the lifted one included)
 var trail_spots: Array[MeshInstance3D] = []  ## blood on the ground
@@ -155,6 +176,10 @@ signal restarted
 signal pot_placed
 ## The fire was lit (controls lock, the travelers walk to their seats).
 signal fire_lit
+## The fire went out (the burning time ran out, or put_out() was called): why ("burned_down" or the caller's).
+signal fire_out(reason: String)
+## The fire was lit again after it went out (the travelers are walking to their seats).
+signal fire_relit
 ## The sky clock reached full night (it stays night; nothing else happens yet).
 signal night_full
 
@@ -178,6 +203,9 @@ var _drop_t := 0.0
 var _drop_stage := ""  ## "dive", "fade_out" or "fade_in" while dropping
 var _drop_from := {}
 var _glint_t := 0.0
+var _seat_layers: Dictionary = {}  ## id -> the collision layer a traveler had before sitting
+var _sit_camera_on := false
+var _walk_far := 120.0  ## the walking camera's far plane
 var _sun: DirectionalLight3D
 var _sky_material: ProceduralSkyMaterial
 
@@ -213,6 +241,11 @@ func _ready() -> void:
 	_choose_seed()
 	layout = Layout.build(config, camp_seed)
 	fuel = Fuel.new(config["fuel"])
+	burn = Burn.new(config["burn"])
+	burn.speed = 1.0 if _debug_blocked else debug_factor(BURN_ARG, debug_burn_override)
+	burn.warned.connect(_on_burn_warned)
+	burn.out.connect(func() -> void: put_out("burned_down"))
+	_walk_far = camera.far
 	sky_clock = SkyClock.new(config["sky"])
 	sky_clock.speed = 1.0 if _debug_blocked else debug_sky_factor()
 	sky_clock.full.connect(func() -> void: night_full.emit())
@@ -249,6 +282,7 @@ func _ready() -> void:
 	ground_items.setup(_ui["ground_items"], func(_x: float) -> float: return 0.0)
 	add_child(ground_items)
 	backpack_hud.drop_handler = drop_item
+	backpack_hud.feed_handler = feed_from_backpack
 	revive_config = (Content.rules["revive"] as Dictionary).duplicate()
 	revive_config["bleed_out_s"] = 0.0  # nobody bleeds out here
 	revive = Revive.new(revive_config)
@@ -362,11 +396,14 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 			views[id].advance(delta)
 		line_left = maxf(line_left - delta, 0.0)
 		fuel.tick(delta, GameState.tools)
+		_sync_suspension()
 		for num in stations:
 			stations[num].tick(delta)
 		_tick_glint(delta)
 		if is_lit:
 			fire_view.advance(delta)
+			burn.advance(delta)  # (at 0 this calls put_out)
+		if sky_clock.running:
 			sky_clock.advance(delta)
 			_apply_sky()
 	_sync_downed()
@@ -376,6 +413,8 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	if phase == WALK or phase == SEATING:
 		update_camera(delta)
 	_sync_pot()
+	_ensure_fuel()
+	_sync_fire()
 	_sync_cook()
 	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
@@ -405,15 +444,24 @@ func debug_lit_on() -> bool:
 
 ## The sky clock's speed: N from --debug-sky=N (a number above 0), else 1.
 func debug_sky_factor() -> float:
-	if debug_sky_override > 0.0:
-		return debug_sky_override
+	return debug_factor(SKY_ARG, debug_sky_override)
+
+
+## The fire's burning speed: N from --debug-burn=N (a number above 0), else 1.
+func debug_burn_factor() -> float:
+	return debug_factor(BURN_ARG, debug_burn_override)
+
+
+func debug_factor(arg_name: String, override: float) -> float:
+	if override > 0.0:
+		return override
 	var args := OS.get_cmdline_user_args() + OS.get_cmdline_args()
 	for arg in args:
-		if arg.begins_with(SKY_ARG + "="):
-			var text := arg.substr(SKY_ARG.length() + 1)
+		if arg.begins_with(arg_name + "="):
+			var text := arg.substr(arg_name.length() + 1)
 			if text.is_valid_float() and float(text) > 0.0:
 				return float(text)
-			push_error("%s needs a number above 0 (got '%s'): ignored" % [SKY_ARG, text])
+			push_error("%s needs a number above 0 (got '%s'): ignored" % [arg_name, text])
 	return 1.0
 
 
@@ -462,6 +510,8 @@ func _give_debug_larder() -> void:
 		GameState.inventory.add(String(id), int(larder["count"]))
 	for tool_id in larder["tools"]:
 		GameState.tools.add(String(tool_id))
+	for entry in larder.get("fuel", []):
+		GameState.inventory.add(String(entry["item"]), int(entry["count"]))
 
 
 ## The seed of this scene start: `seed_override` (tests), else --seed=N, else the one this hike
@@ -625,36 +675,59 @@ func cookware_now() -> Array:
 
 
 func _build_cook() -> void:
-	cook_props = CookProps.new()
-	cook_props.setup(cook_cfg["props"])
-	add_child(cook_props)
-	cook_props.position = Vector3(fire_at.x, 0.0, fire_at.y)
+	pool = CookwarePool.new(cook_cfg["cookware_counts"])
 	var host := {
 		"inventory": GameState.inventory,
 		"tools": GameState.tools,
 		"cookware": cookware_now,
 		"known": known_recipes,
 		"name": func(item_id: String) -> String: return GroundItems.name_of(item_id),
+		"pool": pool,
+		"feed_info": feed_info,
+		"feed": feed_fire,
 	}
-	var station = CookStation.new(cook_cfg, CampData.of_mountain(GameState.game_id), 1, host)
-	station.finished.connect(_on_dish_finished.bind(1))
-	stations[1] = station
-	var view = CookView.new()
-	add_child(view)
-	view.setup(station, cook_cfg, host["name"], func() -> int: return InputPrompts.DEVICE_PAD if _pad_of[1] else InputPrompts.DEVICE_KEYBOARD)
-	cook_views[1] = view
+	var numbers: Array = [1, 2] if is_coop() else [1]
+	for num in numbers:
+		if is_coop() and GameState.is_dead(p_ids[num - 1]):  # a dead traveler's player has no station
+			continue
+		var station = CookStation.new(cook_cfg, CampData.of_mountain(GameState.game_id), num, host)
+		station.finished.connect(_on_dish_finished.bind(num))
+		stations[num] = station
+		var props = CookProps.new()
+		props.setup(cook_cfg["props"])
+		props.name = "CookProps%d" % num
+		add_child(props)
+		props.position = Vector3(fire_at.x, 0.0, fire_at.y)
+		cook_props_of[num] = props
+		var view = CookView.new()
+		add_child(view)
+		var pad_of_player: int = num
+		view.setup(station, cook_cfg, host["name"], func() -> int: return InputPrompts.DEVICE_PAD if _pad_of[pad_of_player] else InputPrompts.DEVICE_KEYBOARD)
+		cook_views[num] = view
+	cook_props = cook_props_of[stations.keys()[0]] if not stations.is_empty() else null
+	fire_meter = FireMeter.new()
+	add_child(fire_meter)
+	fire_meter.setup(cook_cfg["fire_meter"], burn.max_fuel)
 
 
-## True while player `num`'s station may be used: seated at the lit fire, a traveler who can act.
+## True while player `num`'s station may be used: seated at the burning fire, a traveler who can act.
 func station_allowed(num: int) -> bool:
-	return stations.has(num) and phase == SITTING and not restarting and can_act(actor_of(num))
+	return stations.has(num) and phase == SITTING and is_lit and not restarting and can_act(actor_of(num))
 
 
-## Input for the stations: one verb per press of that player's own keys. Only the players who have a
-## station do anything (K3a: player 1; player 2's keys do nothing here).
+## Suspends the stations that may not be used now (a downed player's, or all of them while the fire is out
+## or not yet lit); their dishes freeze where they stand and their panels close.
+func _sync_suspension() -> void:
+	for num in stations:
+		stations[num].set_suspended(not station_allowed(num))
+
+
+## Input for the stations: one verb per press of that player's own keys. Every station listens to its own
+## player's actions and to no one else's, so two players cook side by side without crossing.
 func _cook_input(event: InputEvent) -> bool:
 	if restarting or pause_menu.is_open or backpack.is_open:
 		return false
+	_sync_suspension()
 	for num in stations:
 		var actions: Dictionary = cook_cfg["actions"][str(num)]
 		for verb in ["done", "cancel", "interact", "up", "right", "down", "left"]:
@@ -672,20 +745,34 @@ func _cook_prompt(num: int) -> String:
 	var n := _num(num)
 	if not station_allowed(n) or stations[n].is_open():
 		return ""
-	return String(cook_cfg["prompts"]["open"]).replace("{interact}", "p1_pick")
+	return String(cook_cfg["prompts"]["open"]).replace("{interact}", "{%s}" % String(cook_cfg["actions"][str(n)]["interact"]))
 
 
 func _sync_cook() -> void:
 	if stations.is_empty():
 		return
+	_sync_suspension()
 	var cooking: Dictionary = {}
-	for num in stations:
-		if stations[num].is_cooking():
+	var shown: Dictionary = {}  ## player number -> the prop in use
+	var order: Array = stations.keys()
+	order.sort()
+	for num in order:
+		var st = stations[num]
+		st.sync_items()
+		if st.is_cooking() and not st.suspended:
 			cooking[actor_of(num)] = true
 		cook_views[num].refresh()
+		var prop_id: String = "" if st.suspended else st.active_prop()
+		cook_props_of[num].set_active(prop_id)
+		var shift := Vector3.ZERO
+		if prop_id != "" and shown.values().has(prop_id):  # the same prop as the other station's: beside it
+			var by: Array = cook_cfg["props"]["shared_shift"]
+			shift = Vector3(float(by[0]), 0.0, float(by[1]))
+		cook_props_of[num].position = Vector3(fire_at.x, 0.0, fire_at.y) + shift
+		shown[num] = prop_id
 	for id in views:
 		views[id].set_working(cooking.has(id), float(cook_cfg["arms"]["deg"]), float(cook_cfg["arms"]["hz"]))
-	cook_props.set_active(stations[1].active_prop())
+	_sync_fire()
 
 
 func _on_dish_finished(result: Dictionary, num: int) -> void:
@@ -694,6 +781,68 @@ func _on_dish_finished(result: Dictionary, num: int) -> void:
 	var lift := Vector3(0.0, float(config["float_lift_m"]) - 1.0, 0.0)
 	FloatLabel.make(self, "+1 %s" % GroundItems.name_of(item), travelers[id].global_position + lift, _float_config)
 	dish_cooked.emit(num, result)
+
+
+# ---- Feeding the fire (K3b) ----
+
+## True if player `num` may feed the burning fire now: seated at it and able to act.
+func feed_allowed(num := 0) -> bool:
+	return phase == SITTING and is_lit and burn.is_burning() and not restarting and can_act(actor_of(num))
+
+
+## The "Feed the fire" row of player `num`'s list: {show, ok, reason}.
+func feed_info(num := 0) -> Dictionary:
+	if not feed_allowed(num):
+		return {"show": false, "ok": false, "reason": ""}
+	var texts: Dictionary = cook_cfg["feed"]
+	if fuel.feed_action(GameState.inventory, GameState.tools, _num(num)) == "":
+		return {"show": true, "ok": false, "reason": String(texts["none"])}
+	if not burn.can_feed():
+		return {"show": true, "ok": false, "reason": String(texts["full"])}
+	return {"show": true, "ok": true, "reason": ""}
+
+
+## Player `num` feeds the fire: a loose fuel item goes on; with none, an equipped wooden tool is asked
+## about first ("ask") and burned by the second press. {result: "fed" | "ask" | "full" | "none" | "", text}.
+## At the cap nothing is taken ("full"). While the fire is not burning (or the player is not seated) "".
+func feed_fire(num := 0) -> Dictionary:
+	if not feed_allowed(num):
+		return {"result": "", "text": ""}
+	var texts: Dictionary = cook_cfg["feed"]
+	if fuel.feed_action(GameState.inventory, GameState.tools, _num(num)) == "":
+		return {"result": "none", "text": String(texts["none"])}
+	if not burn.can_feed():
+		return {"result": "full", "text": String(texts["full"])}
+	var done: Dictionary = fuel.press_feed(GameState.inventory, GameState.tools, _num(num))
+	if String(done.get("action", "")) == Fuel.BURN_ASK:
+		return {"result": "ask", "text": String(config["fuel"]["prompts"]["burn_confirm"]).replace("{tool}", GroundItems.name_of(String(done["tool"])))}
+	return _fed(done, actor_of(num))
+
+
+## The backpack's place key on a fuel row: that item goes on the fire. {ok, text} (the HUD shows the text).
+func feed_from_backpack(item_id: String) -> Dictionary:
+	if backpack_user == "" or not feed_allowed(player_of(backpack_user) if is_coop() else 0) or phase != SITTING:
+		return {"ok": false, "text": ""}
+	var texts: Dictionary = cook_cfg["feed"]
+	var num := _num(player_of(backpack_user) if is_coop() else 1)
+	if not burn.can_feed():
+		return {"ok": false, "text": String(texts["full"])}
+	if GameState.inventory.count(item_id) < 1:
+		return {"ok": false, "text": String(texts["none"])}
+	_fed(fuel.press_feed(GameState.inventory, GameState.tools, num, item_id), backpack_user)
+	return {"ok": true, "text": String(texts["fed"])}
+
+
+## What was put on the fire is counted: burning time, a floating "-1 name", the meter and the flames.
+func _fed(done: Dictionary, id: String) -> Dictionary:
+	burn.feed()
+	var what := String(done["item"]) if done.has("item") else String(done["tool"])
+	if done.has("tool"):
+		backpack_hud.set_tools(GameState.tools)
+	FloatLabel.make(self, "-1 %s" % GroundItems.name_of(what), travelers[id].global_position + Vector3(0.0, float(config["float_lift_m"]), 0.0), _float_config)
+	_sync_fire()
+	_refresh_texts()
+	return {"result": "fed", "text": String(cook_cfg["feed"]["fed"])}
 
 
 # ---- Fuel, the note, the ring and the fire (K2b) ----
@@ -862,10 +1011,15 @@ func sky_value() -> float:
 func _ignite(instant: bool) -> void:
 	if is_lit:
 		return
+	var relit := lit_once
 	is_lit = true
-	_build_sky_view()
+	lit_once = true
+	if sky_view == null:
+		_build_sky_view()
 	fire_view.ignite()
 	_sync_pot()
+	burn.light(fuel.count)
+	_sync_fire()
 	sky_clock.start()
 	_apply_sky()
 	if not note_taken:
@@ -877,11 +1031,15 @@ func _ignite(instant: bool) -> void:
 	for id in GameState.TRAVELERS:
 		if can_act(id):
 			sitters.append(id)
-	_build_seat_logs()
+	if get_node_or_null("Seat_" + String(GameState.TRAVELERS[0])) == null:
+		_build_seat_logs()
 	phase = SEATING
 	_seat_t = 0.0
 	_settle_left = float(config["sit"]["settle_s"])
-	fire_lit.emit()
+	if relit:
+		fire_relit.emit()
+	else:
+		fire_lit.emit()
 	if instant:
 		for id in sitters:
 			_snap_to_seat(id)
@@ -939,6 +1097,8 @@ func _snap_to_seat(id: String) -> void:
 	traveler.global_position = Vector3(spot.x, 0.0, spot.y)
 	var toward := fire_at - spot
 	traveler.rotation.y = atan2(-toward.x, -toward.y)
+	if not _seat_layers.has(id):
+		_seat_layers[id] = traveler.collision_layer
 	traveler.collision_layer = 0
 	views[id].sit(float(config["sit"]["body_drop_m"]), float(config["sit"]["sit_s"]))
 	seated[id] = true
@@ -978,6 +1138,7 @@ func _tick_dropping(delta: float) -> void:
 ## sky shows behind it, and the trees whose tops would cut into the upper part of the picture go.
 func _enter_sit_camera() -> void:
 	var cfg: Dictionary = config["sit"]["camera"]
+	_sit_camera_on = true
 	var base := Vector3(fire_at.x, 0.0, fire_at.y)
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
@@ -994,6 +1155,83 @@ func _enter_sit_camera() -> void:
 	sky_view.set_shown(true)
 	_hide_high_trees()
 	_apply_sky()
+
+
+## The camera back up to the walking view: orthographic, pitched down, following the travelers; the
+## sky is the plain backdrop again (its colours still follow the sky clock) and every tree shows.
+func _leave_sit_camera() -> void:
+	var env: Environment = $WorldEnvironment.environment
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.far = _walk_far
+	camera.rotation_degrees = Vector3(-float(config["camera"]["pitch_deg"]), 0.0, 0.0)
+	env.background_mode = Environment.BG_COLOR
+	env.sky = null
+	_sky_material = null
+	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+	if sky_view != null:
+		sky_view.set_shown(false)
+	for tree in scenery_trees:
+		tree.visible = true
+	_sit_camera_on = false
+	update_camera(0.0, true)
+	_apply_sky()
+
+
+## Puts the fire out (the burning time ran out; the helicopter step calls it with its own reason): the
+## flames go and the ash glows, the cooking freezes where it stands and its panels close, the travelers
+## stand up, the camera rises to the walking view and the ring wants relight_fuel fuel to light it
+## again. The sky clock keeps running. False if the fire was not lit.
+func put_out(reason := "") -> bool:
+	if not is_lit:
+		return false
+	is_lit = false
+	burn.extinguish()
+	fire_view.extinguish()
+	fuel.reset_ring(int(config["burn"]["relight_fuel"]))
+	fire_view.set_counter(0, fuel.needed)
+	for id in seated:
+		_stand(id)
+	sitters.clear()
+	seated.clear()
+	_drop_stage = ""
+	fade_rect.color.a = 0.0
+	phase = WALK
+	_leave_sit_camera()
+	_sync_pot()
+	_ensure_fuel()
+	var line: Dictionary = config["burn"]
+	_show_line(String(line["out_text"]), float(line["out_show_s"]))
+	_sync_cook()
+	_refresh_texts()
+	fire_out.emit(reason)
+	return true
+
+
+## True while the fire is out after having burned (the ring wants fuel to light it again).
+func fire_is_out() -> bool:
+	return lit_once and not is_lit
+
+
+func _stand(id: String) -> void:
+	views[id].stand()
+	if _seat_layers.has(id):
+		travelers[id].collision_layer = int(_seat_layers[id])
+		_seat_layers.erase(id)
+
+
+func _on_burn_warned() -> void:
+	_show_line(String(config["burn"]["warn_text"]), float(config["burn"]["warn_show_s"]))
+
+
+## The flames and light follow the burning time left; the meter shows it.
+func _sync_fire() -> void:
+	if fire_view == null or burn == null:
+		return
+	var below := maxf(float(config["burn"]["shrink_below_s"]), 0.001)
+	fire_view.set_strength(clampf(burn.left / below, 0.0, 1.0) if burn.is_burning() else 1.0)
+	if fire_meter != null:
+		fire_meter.show_fire(is_lit and phase == SITTING and burn.is_burning(), burn.left, burn.max_s(), burn.left <= burn.warn_s, burn.clock_text())
 
 
 ## Hides every tree whose top would show above the sky line (sit.sky_share_min of the picture, from the top).
@@ -1026,7 +1264,7 @@ func sky_share() -> float:
 
 ## What the sky clock says, on the light, the sky and the sky art.
 func _apply_sky() -> void:
-	if not is_lit:
+	if not sky_clock.running:
 		return
 	var state: Dictionary = sky_clock.state()
 	var env: Environment = $WorldEnvironment.environment
@@ -1279,6 +1517,8 @@ func _restart() -> void:
 	GameState.restart_scene()
 	for num in stations:
 		stations[num].reset()
+	pool.clear()
+	burn.reset()
 	_sync_cook()
 	ground_items.clear()
 	backpack.reset()
@@ -1692,45 +1932,82 @@ func _build_glint(handle_cfg: Dictionary) -> void:
 
 ## The fuel pickups of the layout: a little bundle of sticks of the item's colour with its name over it.
 func _build_fuel() -> void:
-	var cfg: Dictionary = config["fuel"]
-	var look: Dictionary = cfg["label"]
-	var holder := Node3D.new()
-	holder.name = "Fuel"
-	add_child(holder)
+	fuel_holder = Node3D.new()
+	fuel_holder.name = "Fuel"
+	add_child(fuel_holder)
 	for entry in layout["fuel"]:
-		var id := String(entry["id"])
-		var at: Vector2 = entry["at"]
-		var node := Node3D.new()
-		node.name = "Fuel_" + id
-		var material := _flat_material(_fuel_color(id))
-		for i in 3:
-			var stick := CylinderMesh.new()
-			stick.top_radius = 0.035
-			stick.bottom_radius = 0.035
-			stick.height = 0.7
-			var mesh := MeshInstance3D.new()
-			mesh.mesh = stick
-			mesh.material_override = material
-			mesh.rotation = Vector3(0.0, deg_to_rad(40.0 * i), PI / 2.0)
-			mesh.position.y = 0.04 + 0.05 * (i % 2)
-			node.add_child(mesh)
-		var label := Label3D.new()
-		label.name = "Name"
-		label.text = GroundItems.name_of(id)
-		label.font = FONT
-		label.font_size = int(look["font_size"])
-		label.pixel_size = float(look["pixel_size"])
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.shaded = false
-		label.no_depth_test = true
-		label.outline_size = 10
-		label.outline_modulate = Color(0.08, 0.06, 0.1)
-		label.modulate = _color(look["color"])
-		label.position.y = float(look["height_m"])
-		node.add_child(label)
-		holder.add_child(node)
-		node.position = Vector3(at.x, 0.0, at.y)
-		fuel_pickups.append({"id": id, "at": at, "node": node})
+		_spawn_fuel(String(entry["id"]), entry["at"])
+
+
+func _spawn_fuel(id: String, at: Vector2) -> void:
+	var look: Dictionary = config["fuel"]["label"]
+	var node := Node3D.new()
+	node.name = "Fuel_" + id
+	var material := _flat_material(_fuel_color(id))
+	for i in 3:
+		var stick := CylinderMesh.new()
+		stick.top_radius = 0.035
+		stick.bottom_radius = 0.035
+		stick.height = 0.7
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = stick
+		mesh.material_override = material
+		mesh.rotation = Vector3(0.0, deg_to_rad(40.0 * i), PI / 2.0)
+		mesh.position.y = 0.04 + 0.05 * (i % 2)
+		node.add_child(mesh)
+	var label := Label3D.new()
+	label.name = "Name"
+	label.text = GroundItems.name_of(id)
+	label.font = FONT
+	label.font_size = int(look["font_size"])
+	label.pixel_size = float(look["pixel_size"])
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.shaded = false
+	label.no_depth_test = true
+	label.outline_size = 10
+	label.outline_modulate = Color(0.08, 0.06, 0.1)
+	label.modulate = _color(look["color"])
+	label.position.y = float(look["height_m"])
+	node.add_child(label)
+	fuel_holder.add_child(node)
+	node.position = Vector3(at.x, 0.0, at.y)
+	fuel_pickups.append({"id": id, "at": at, "node": node})
+
+
+## How much fuel the players can still get: held, lying as a pickup, or dropped on the ground.
+func fuel_obtainable() -> int:
+	var n := fuel_pickups.size()
+	for entry in GameState.inventory.items():
+		if String(Content.item(String(entry["id"])).get("kind", "")) == "fuel":
+			n += int(entry["count"])
+	if ground_items != null:
+		for i in ground_items.count():
+			if String(Content.item(ground_items.id_of(i)).get("kind", "")) == "fuel":
+				n += 1
+	return n
+
+
+## Once the fire has been lit, at least burn.keep_obtainable fuel is always obtainable: when fewer are,
+## pickups are added (on the layout's spare spots first, then on a ring round the fire).
+func _ensure_fuel() -> void:
+	if not lit_once or fuel_holder == null:
+		return
+	var cfg: Dictionary = config["burn"]
+	var guard := 0
+	while fuel_obtainable() < int(cfg["keep_obtainable"]) and guard < 16:
+		guard += 1
+		var reserve: Array = layout.get("fuel_reserve", [])
+		var at: Vector2
+		if _refills < reserve.size():
+			at = reserve[_refills]
+		else:
+			var angle := 0.8 + 1.9 * float(_refills - reserve.size())
+			at = fire_at + Vector2(cos(angle), sin(angle)) * float(cfg["refill"]["ring_m"])
+			var box := walk_bounds()
+			at = Vector2(clampf(at.x, box.position.x, box.end.x), clampf(at.y, box.position.y, box.end.y))
+		var kinds: Array = config["fuel"]["items"]
+		_spawn_fuel(String(kinds[_refills % kinds.size()]), at)
+		_refills += 1
 
 
 ## The first note, flat on the ground in plain sight (not there if the notebook has it already).
@@ -1769,6 +2046,7 @@ func _build_note() -> void:
 func _build_fire_view() -> void:
 	fire_view = FireView.new()
 	fire_view.setup(config["fire"], config["fuel"])
+	fire_view.burn_cfg = config["burn"]
 	add_child(fire_view)
 	fire_view.position = Vector3(fire_at.x, 0.0, fire_at.y)
 

@@ -111,7 +111,8 @@ static func build(cfg: Dictionary, seed_value: int) -> Dictionary:
 			continue
 		placed.append(at)
 		rocks.append({"at": at, "size": size, "depth": depth_scale, "yaw": yaw})
-	return {"trees": trees, "rocks": rocks, "fuel": _fuel(cfg, seed_value, trees, rocks), "note": note_at}
+	var fuel_found := _fuel(cfg, seed_value, trees, rocks)
+	return {"trees": trees, "rocks": rocks, "fuel": fuel_found, "fuel_reserve": _fuel_reserve(cfg, seed_value, trees, rocks, fuel_found), "note": note_at}
 
 
 ## The fuel pickups: `count` seeded spots that pass fuel_spot_ok(), each an item of fuel.items (the
@@ -141,6 +142,33 @@ static func _fuel(cfg: Dictionary, seed_value: int, trees: Array[Dictionary], ro
 	var out: Array[Dictionary] = []
 	for i in spots.size():
 		out.append({"id": kinds[i], "at": spots[i]})
+	return out
+
+
+## K3b: spare fuel spots (burn.refill.reserve of them, drawn after the main ones, so those don't move):
+## each passes fuel_spot_ok() against the pickups and the earlier spares. The camp puts a pickup on one
+## when fuel would otherwise run out.
+static func _fuel_reserve(cfg: Dictionary, seed_value: int, trees: Array[Dictionary], rocks: Array[Dictionary], main: Array[Dictionary]) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var wanted := int(cfg.get("burn", {}).get("refill", {}).get("reserve", 0))
+	if wanted <= 0:
+		return out
+	var fuel_cfg: Dictionary = cfg["fuel"]
+	var width := float(cfg["stage"]["width"])
+	var depth := float(cfg["stage"]["depth"])
+	var edge := float(fuel_cfg["edge_m"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 104729 + 31
+	var others: Array[Vector2] = []
+	for entry in main:
+		others.append(entry["at"])
+	var attempts := 0
+	while out.size() < wanted and attempts < int(cfg["layout"]["tries"]):
+		attempts += 1
+		var at := Vector2(rng.randf_range(edge, width - edge), rng.randf_range(-depth / 2.0 + edge, depth / 2.0 - edge))
+		if fuel_spot_ok(cfg, at, others, trees, rocks):
+			out.append(at)
+			others.append(at)
 	return out
 
 
