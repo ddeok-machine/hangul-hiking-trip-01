@@ -78,6 +78,9 @@ var _book_previous: Label
 var _book_next: Label
 var _book_page: PanelContainer
 var _book_scroll: ScrollContainer
+var _book_added: Label  ## the lines a scene adds under the note's own text (K4a), under a rule
+var _book_rule: HSeparator
+var _book_added_text := ""
 var _book_text: Label
 var _book_hand: Label
 var _book_shown_text := ""
@@ -730,6 +733,15 @@ func notebook_arrow_text(direction: int) -> String:
 	return (_book_next if direction > 0 else _book_previous).text
 
 
+## The lines a scene added under the shown page's text ("" if none; tests).
+func notebook_added_text() -> String:
+	return _book_added_text if _book_scroll.visible else ""
+
+
+func notebook_added_label() -> Label:
+	return _book_added
+
+
 ## How far the shown page can scroll, in pixels (0 if its text fits).
 func notebook_scroll_max() -> int:
 	var bar := _book_scroll.get_v_scroll_bar()
@@ -811,6 +823,19 @@ func _build_book(column: VBoxContainer) -> void:
 	_book_hand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_book_hand.visible = false
 	body.add_child(_book_hand)
+	_book_rule = HSeparator.new()
+	_book_rule.name = "AddedRule"
+	_book_rule.add_theme_constant_override("separation", int(nb.get("added_gap", 16)))
+	_book_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_book_rule.visible = false
+	body.add_child(_book_rule)
+	_book_added = _label("PageAdded", int(nb["font_size"]), _color(nb["page_text_color"]))
+	_book_added.add_theme_font_override("font", FONT)
+	_book_added.add_theme_constant_override("line_spacing", int(nb["line_spacing"]))
+	_book_added.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_book_added.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_book_added.visible = false
+	body.add_child(_book_added)
 	_book_empty = _label("PageEmpty", int(nb["empty_font_size"]), _color(nb["page_empty_text_color"]))
 	_book_empty.add_theme_font_override("font", FONT)
 	_book_empty.text = str(nb["empty_text"])
@@ -825,13 +850,17 @@ func _build_book(column: VBoxContainer) -> void:
 ## Dresses the styled tail of a page in a note style of notebook.json 'styles': another ink colour,
 ## a slant (the font's shear), a bigger size and a lower alpha (smudged).
 func _style_hand(look: Dictionary) -> void:
+	_style_label(_book_hand, look)
+
+
+func _style_label(label: Label, look: Dictionary) -> void:
 	var font := FontVariation.new()
 	font.base_font = FONT
 	font.variation_transform = Transform2D(Vector2(1.0, 0.0), Vector2(float(look["skew"]), 1.0), Vector2.ZERO)
-	_book_hand.add_theme_font_override("font", font)
-	_book_hand.add_theme_font_size_override("font_size", roundi(float(_book_config["font_size"]) * float(look["font_scale"])))
-	_book_hand.add_theme_color_override("font_color", _color(look["color"]))
-	_book_hand.modulate.a = float(look["alpha"])
+	label.add_theme_font_override("font", font)
+	label.add_theme_font_size_override("font_size", roundi(float(_book_config["font_size"]) * float(look["font_scale"])))
+	label.add_theme_color_override("font_color", _color(look["color"]))
+	label.modulate.a = float(look["alpha"])
 
 
 ## A flip indicator: a label in a fixed-width cell added to the notebook row, so the
@@ -882,6 +911,13 @@ func _update_book(items: Array) -> void:
 		_style_hand(_book_config["styles"][String(style["style"])])
 		_book_hand.text = parts[1]
 		_book_hand.visible = parts[1] != ""
+	var added: String = _backpack.book.page_added(items)  # (a scene's own lines: under a rule, in their own ink)
+	_book_added_text = added
+	if added != "" and _book_config.get("styles", {}).has("added"):
+		_style_label(_book_added, _book_config["styles"]["added"])
+	_book_added.text = added
+	_book_added.visible = added != ""
+	_book_rule.visible = added != ""
 	_book_scroll.visible = text != ""
 	_book_empty.visible = text == ""
 	_book_previous.visible = _backpack.book.has_previous(items)

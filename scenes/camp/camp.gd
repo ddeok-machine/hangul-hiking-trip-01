@@ -36,7 +36,15 @@ extends Node3D
 ## scene), --debug-wounded (P1 without the left arm and hand, P2 without a cheek, 2 hearts each),
 ## --debug-dead (P2 dead by "neck", co-op), --debug-lit (start seated at a lit fire), --debug-sky=N
 ## (the sky clock runs N times faster), --debug-larder (3 of every camp ingredient, the tools, 2 dry branches)
-## and --debug-burn=N (the fire burns N times faster). The dev aids only apply to a scene launched directly (no pending bank).
+## --debug-burn=N (the fire burns N times faster) and --debug-recipes (every camp note is in the notebook,
+## no recipe completed). The dev aids only apply to a scene launched directly (no pending bank).
+##
+## K4a: recipe notes. The players cook only the recipes whose note is in the notebook. 3 or 4 of the data's
+## random notes lie at seeded spots (layout.gd; a dead traveler guarantees one), picked up with interact. The
+## first lighting hands over the scrap that is always found (hand_over_scrap(), the one place K4b replaces). A dish whose
+## missing part was guessed right completes its recipe for the scene (GameState.recipes_done): the traveler
+## who writes it down is named, the note's page gains a line with what worked, and the recipe's missing part
+## is known from then on.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -62,6 +70,7 @@ const CampData := preload("res://scenes/camp/camp_data.gd")
 const CookStation := preload("res://scenes/camp/cook_station.gd")
 const CookView := preload("res://scenes/camp/cook_view.gd")
 const CookProps := preload("res://scenes/camp/cook_props.gd")
+const Notebook := preload("res://scenes/foraging/notebook.gd")
 const Burn := preload("res://scenes/camp/burn.gd")
 const CookwarePool := preload("res://scenes/camp/cookware_pool.gd")
 const FireMeter := preload("res://scenes/camp/fire_meter.gd")
@@ -76,6 +85,7 @@ const LIT_ARG := "--debug-lit"
 const SKY_ARG := "--debug-sky"
 const LARDER_ARG := "--debug-larder"
 const BURN_ARG := "--debug-burn"
+const RECIPES_ARG := "--debug-recipes"
 ## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
 ## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
 const WALK := "walk"
@@ -92,6 +102,7 @@ static var debug_wounded_override := false
 static var debug_dead_override := false
 static var debug_lit_override := false
 static var debug_larder_override := false
+static var debug_recipes_override := false
 ## Set by tests: > 0 acts as --debug-sky=N.
 static var debug_sky_override := 0.0
 ## Set by tests: > 0 acts as --debug-burn=N.
@@ -122,6 +133,7 @@ var fuel_pickups: Array[Dictionary] = []  ## {id, at, node}: fuel still lying on
 var note_node: Node3D  ## the first note (null once taken)
 var note_at := Vector2.ZERO
 var note_taken := false
+var recipe_note_pickups: Array[Dictionary] = []  ## {id, at, node}: recipe notes still lying on the ground (K4a)
 var scenery_trees: Array[Node3D] = []
 var scenery_rocks: Array[Node3D] = []
 var fire_view  ## FireView
@@ -237,9 +249,10 @@ func _ready() -> void:
 	_apply_debug_states()  # before the scene-start snapshot, so a restart keeps them
 	_give_debug_kit()
 	_give_debug_larder()
+	_give_debug_recipes()
 	GameState.begin_scene(String(config["begin_id"]))  # a pending bank for this scene is applied here
 	_choose_seed()
-	layout = Layout.build(config, camp_seed)
+	layout = Layout.build(config, camp_seed, GameState.is_dead(GameState.TRAVELERS[0]) or GameState.is_dead(GameState.TRAVELERS[1]))
 	fuel = Fuel.new(config["fuel"])
 	burn = Burn.new(config["burn"])
 	burn.speed = 1.0 if _debug_blocked else debug_factor(BURN_ARG, debug_burn_override)
@@ -260,6 +273,7 @@ func _ready() -> void:
 	_build_pot()
 	_build_fuel()
 	_build_note()
+	_build_recipe_notes()
 	_build_fire_view()
 	_build_cook()
 	hearts_hud = HeartsHud.new()
@@ -271,6 +285,7 @@ func _ready() -> void:
 	pause_hud.setup(pause_menu, _ui["pause_menu"])
 	pause_hud.chosen.connect(_on_pause_chosen)
 	backpack = Backpack.new()
+	backpack.book.added_provider = note_added_lines
 	backpack_hud = BackpackHud.new()
 	add_child(backpack_hud)
 	backpack_hud.setup(backpack, GameState.inventory, _ui["backpack_hud"])
@@ -438,6 +453,10 @@ func debug_larder_on() -> bool:
 	return debug_larder_override or OS.get_cmdline_user_args().has(LARDER_ARG) or OS.get_cmdline_args().has(LARDER_ARG)
 
 
+func debug_recipes_on() -> bool:
+	return debug_recipes_override or OS.get_cmdline_user_args().has(RECIPES_ARG) or OS.get_cmdline_args().has(RECIPES_ARG)
+
+
 func debug_lit_on() -> bool:
 	return debug_lit_override or OS.get_cmdline_user_args().has(LIT_ARG) or OS.get_cmdline_args().has(LIT_ARG)
 
@@ -512,6 +531,19 @@ func _give_debug_larder() -> void:
 		GameState.tools.add(String(tool_id))
 	for entry in larder.get("fuel", []):
 		GameState.inventory.add(String(entry["item"]), int(entry["count"]))
+
+
+## --debug-recipes: every note of the camp is in the notebook (nothing completed), once per hike. Not when
+## a bank is waiting (a real arrival).
+func _give_debug_recipes() -> void:
+	if not debug_recipes_on() or _debug_blocked or GameState.kits_given.has("camp_debug_recipes"):
+		return
+	GameState.kits_given["camp_debug_recipes"] = true
+	var ids: Array = [String(config["note"]["item"])]
+	ids.append_array(CampData.note_links(_camp_block()).keys())
+	for id in ids:
+		if GameState.inventory.count(String(id)) < 1:
+			GameState.inventory.add(String(id))
 
 
 ## The seed of this scene start: `seed_override` (tests), else --seed=N, else the one this hike
@@ -659,10 +691,63 @@ func _sync_pot() -> void:
 
 # ---- Cooking at the fire (K3a) ----
 
-## The recipes the players may cook. All of them for now; the one place K4 replaces (a recipe is
-## known once its note has been read).
+func _camp_block() -> Dictionary:
+	return CampData.of_mountain(GameState.game_id)
+
+
+## The recipes the players may cook: those whose note is in the notebook (data: camp.note_links), in the
+## order of the camp's recipes.
 func known_recipes() -> Array:
-	return CampData.of_mountain(GameState.game_id).get("recipes", {}).keys()
+	return CampData.known_recipes(_camp_block(), Notebook.note_ids(GameState.inventory.items()))
+
+
+## True if the recipe's missing part was guessed right this scene (it counts as given from then on).
+func recipe_completed(recipe_id: String) -> bool:
+	return GameState.is_recipe_done(recipe_id)
+
+
+## The lines a notebook page adds below a note's own text: for each recipe the note teaches that was completed,
+## "{dish}: {items}" with the Korean name of what worked. "" if none.
+func note_added_lines(note_id: String) -> String:
+	var cfg: Dictionary = config["recipe_notes"]
+	var lines: Array[String] = []
+	for recipe_id in CampData.note_links(_camp_block()).get(note_id, []):
+		if not GameState.is_recipe_done(String(recipe_id)):
+			continue
+		var names: Array[String] = []
+		for item in GameState.recipe_done_items(String(recipe_id)):
+			names.append(GroundItems.name_of(String(item)))
+		var dish := String(CampData.recipe(_camp_block(), String(recipe_id)).get("name_ko", recipe_id))
+		lines.append(String(cfg["added"]).replace("{dish}", dish).replace("{items}", String(cfg["item_separator"]).join(names)))
+	return "\n".join(lines)
+
+
+## The traveler who writes a completed recipe down: the data's scribe, or the other one if the scribe is dead.
+func scribe() -> String:
+	var who := String(config["recipe_notes"]["written"]["scribe"])
+	return GameState.partner_of(who) if GameState.is_dead(who) else who
+
+
+## A dish was cooked and its missing part was right for the first time: the recipe is completed for the scene.
+## True if it was new.
+func _note_completion(result: Dictionary) -> bool:
+	if not bool(result.get("completed", false)) or not GameState.complete_recipe(String(result["recipe"]), result.get("right_items", [])):
+		return false
+	var cfg: Dictionary = config["recipe_notes"]["written"]
+	_show_line(String(cfg["text"]).replace("{who}", scribe().capitalize()), float(cfg["show_s"]))
+	return true
+
+
+## The scrap that is always found goes into the notebook, with a short line. The one function K4b replaces with the
+## 아줌마's visit. False if the notebook has it already. `show_line` false: the caller shows the message.
+func hand_over_scrap(show_line := true) -> bool:
+	var cfg: Dictionary = config["recipe_notes"]
+	if GameState.inventory.count(String(cfg["scrap"])) > 0:
+		return false
+	GameState.inventory.add(String(cfg["scrap"]))
+	if show_line:
+		_show_line(String(cfg["scrap_line"]["text"]), float(cfg["scrap_line"]["show_s"]))
+	return true
 
 
 ## The cookware the camp can offer now: the pot once it is placed, and the camp's own.
@@ -681,6 +766,7 @@ func _build_cook() -> void:
 		"tools": GameState.tools,
 		"cookware": cookware_now,
 		"known": known_recipes,
+		"completed": recipe_completed,
 		"name": func(item_id: String) -> String: return GroundItems.name_of(item_id),
 		"pool": pool,
 		"feed_info": feed_info,
@@ -776,6 +862,7 @@ func _sync_cook() -> void:
 
 
 func _on_dish_finished(result: Dictionary, num: int) -> void:
+	_note_completion(result)
 	var item := String(result["item"])
 	var id := actor_of(num)
 	var lift := Vector3(0.0, float(config["float_lift_m"]) - 1.0, 0.0)
@@ -939,7 +1026,7 @@ func _site_prompt(num: int) -> String:
 	var found := _nearest_pickup(id)
 	if found.is_empty():
 		return ""
-	if found["kind"] == "note":
+	if found["kind"] == "note" or found["kind"] == "recipe_note":
 		return String(config["note"]["prompt"])
 	return String(prompts["take"]).replace("{item}", GroundItems.name_of(String(fuel_pickups[int(found["index"])]["id"])))
 
@@ -953,6 +1040,11 @@ func _nearest_pickup(id: String) -> Dictionary:
 		var distance := me.distance_to(fuel_pickups[i]["at"])
 		if distance <= float(config["fuel"]["reach_m"]) and distance < best_distance:
 			best = {"kind": "fuel", "index": i}
+			best_distance = distance
+	for i in recipe_note_pickups.size():
+		var distance := me.distance_to(recipe_note_pickups[i]["at"])
+		if distance <= float(config["note"]["reach_m"]) and distance < best_distance:
+			best = {"kind": "recipe_note", "index": i}
 			best_distance = distance
 	if note_node != null and me.distance_to(note_at) <= float(config["note"]["reach_m"]) and me.distance_to(note_at) < best_distance:
 		best = {"kind": "note"}
@@ -968,6 +1060,13 @@ func _take_pickup(id: String) -> bool:
 		var at := note_node.global_position
 		_take_note()
 		FloatLabel.make(self, String(config["note"]["pickup_text"]), at + lift, _float_config)
+		return true
+	if found["kind"] == "recipe_note":
+		var taken: Dictionary = recipe_note_pickups[int(found["index"])]
+		recipe_note_pickups.remove_at(int(found["index"]))
+		GameState.inventory.add(String(taken["id"]))
+		FloatLabel.make(self, String(config["note"]["pickup_text"]), (taken["node"] as Node3D).global_position + lift, _float_config)
+		(taken["node"] as Node3D).queue_free()
 		return true
 	var entry: Dictionary = fuel_pickups[int(found["index"])]
 	fuel_pickups.remove_at(int(found["index"]))
@@ -1022,10 +1121,18 @@ func _ignite(instant: bool) -> void:
 	_sync_fire()
 	sky_clock.start()
 	_apply_sky()
+	var lines: Array[String] = []
+	var line_s := 0.0
 	if not note_taken:
 		_take_note()
 		var line: Dictionary = config["note"]["auto_line"]
-		_show_line(String(line["text"]), float(line["show_s"]))
+		lines.append(String(line["text"]))
+		line_s = float(line["show_s"])
+	if not relit and hand_over_scrap(false):  # (the first lighting only)
+		lines.append(String(config["recipe_notes"]["scrap_line"]["text"]))
+		line_s = maxf(line_s, float(config["recipe_notes"]["scrap_line"]["show_s"]))
+	if not lines.is_empty():
+		_show_line("\n".join(lines), line_s)
 	sitters.clear()
 	seated.clear()
 	for id in GameState.TRAVELERS:
@@ -2016,14 +2123,21 @@ func _build_note() -> void:
 	note_taken = GameState.inventory.count(String(cfg["item"])) > 0
 	if note_taken:
 		return
+	note_node = _note_node("Note", note_at, float(cfg["yaw_deg"]))
+
+
+## A sheet of paper flat on the ground at `at`, with the note's label over it (the first note's look; every
+## note on the ground has it).
+func _note_node(node_name: String, at: Vector2, yaw_deg: float) -> Node3D:
+	var cfg: Dictionary = config["note"]
 	var size: Array = cfg["size_m"]
 	var paper := BoxMesh.new()
 	paper.size = Vector3(float(size[0]), float(size[1]), float(size[2]))
-	note_node = Node3D.new()
-	note_node.name = "Note"
+	var node := Node3D.new()
+	node.name = node_name
 	var sheet := Traveler.gray_mesh(paper, _color(cfg["color"]))
 	sheet.position.y = float(size[1]) / 2.0 + 0.01
-	note_node.add_child(sheet)
+	node.add_child(sheet)
 	var label := Label3D.new()
 	label.name = "Name"
 	label.text = String(cfg["label"])
@@ -2037,10 +2151,23 @@ func _build_note() -> void:
 	label.outline_modulate = Color(0.08, 0.06, 0.1)
 	label.modulate = _color(config["fuel"]["label"]["color"])
 	label.position.y = float(cfg["label_height_m"])
-	note_node.add_child(label)
-	add_child(note_node)
-	note_node.position = Vector3(note_at.x, 0.0, note_at.y)
-	note_node.rotation.y = deg_to_rad(float(cfg["yaw_deg"]))
+	node.add_child(label)
+	add_child(node)
+	node.position = Vector3(at.x, 0.0, at.y)
+	node.rotation.y = deg_to_rad(yaw_deg)
+	return node
+
+
+## The recipe notes of the layout that the notebook does not hold yet, lying on the ground.
+func _build_recipe_notes() -> void:
+	var made := 0
+	for entry in layout["recipe_notes"]:
+		made += 1
+		if GameState.inventory.count(String(entry["id"])) > 0:
+			continue
+		var at: Vector2 = entry["at"]
+		var node := _note_node("RecipeNote%d" % made, at, 20.0 + 47.0 * made)
+		recipe_note_pickups.append({"id": String(entry["id"]), "at": at, "node": node})
 
 
 func _build_fire_view() -> void:

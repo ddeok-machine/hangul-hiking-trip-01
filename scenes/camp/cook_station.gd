@@ -8,7 +8,8 @@ extends RefCounted
 ##   pool      CookwarePool (optional) the cookware the stations share: a dish holds what it uses
 ##   feed_info Callable   (num) -> {show, ok, reason}: the "Feed the fire" row of the list (optional)
 ##   feed      Callable   (num) -> {result, text}: the row was chosen (optional)
-##   known     Callable   () -> Array of the recipe ids the player may cook (K4 replaces it)
+##   known     Callable   () -> Array of the recipe ids the player may cook (those whose note was found, K4a)
+##   completed Callable   (recipe_id) -> true if the recipe's missing part was guessed right (optional)
 ##   name      Callable   (item_id) -> the item's Korean name
 ##
 ## The input is one verb at a time (handle): "up" "down" "left" "right" "interact" "done" "cancel".
@@ -110,7 +111,7 @@ func open() -> bool:
 	if state != CLOSED:
 		return false
 	state = LIST
-	on_feed = false
+	on_feed = known().is_empty() and bool(feed_info().get("show", false))  # no recipes: the pointer starts on the fire's row
 	cursor = clampi(cursor, 0, maxi(known().size() - 1, 0))
 	_clear_message()
 	changed.emit()
@@ -202,12 +203,19 @@ func known() -> Array:
 	return (_host["known"] as Callable).call()
 
 
+## The known recipes: {id, name, ok, reason, unfinished}. `unfinished`: the recipe leaves a part out that has
+## not been guessed right yet (the list marks it with "?"; the reason never says what that part takes).
 func recipes() -> Array:
 	var out: Array = []
 	for id in known():
 		var reason := reason_for(String(id))
-		out.append({"id": String(id), "name": String(CampData.recipe(_camp, String(id)).get("name_ko", id)), "ok": reason == "", "reason": reason})
+		out.append({"id": String(id), "name": String(CampData.recipe(_camp, String(id)).get("name_ko", id)), "ok": reason == "", "reason": reason, "unfinished": CampData.has_missing(_camp, String(id)) and not is_completed(String(id))})
 	return out
+
+
+## True if the recipe's missing part was guessed right (it counts as given: only what is right goes in).
+func is_completed(id: String) -> bool:
+	return _host.has("completed") and bool((_host["completed"] as Callable).call(id))
 
 
 ## Why a recipe can't be cooked now ("" if it can): a tool or cookware missing, an ingredient it names
@@ -238,16 +246,31 @@ func reason_for(id: String) -> String:
 			out.append(String(texts["in_use"]).replace("{list}", " and ".join(busy)))
 	var named: Array = []
 	var slots := 0
+	var done := is_completed(id)
+	var one_of: Array = []  # a completed part that takes any of these: one of them must be held
 	for step in CampData.recipe(_camp, id).get("steps", []):
 		named.append_array(step.get("items", []))
 		if step.has("missing"):
-			slots += 1 if step["missing"].has("any") else (step["missing"]["all"] as Array).size()
+			if not done:
+				slots += 1 if step["missing"].has("any") else (step["missing"]["all"] as Array).size()
+			elif step["missing"].has("all"):
+				named.append_array(step["missing"]["all"])  # counts as given
+			else:
+				one_of.append(step["missing"]["any"])
 	var absent: Array = []
 	for item in named:
 		if int(_host["inventory"].count(item)) < 1:
 			absent.append(String((_host["name"] as Callable).call(item)))
 	if not absent.is_empty():
 		out.append(String(texts["missing_item"]).replace("{list}", ", ".join(absent)))
+	for options in one_of:
+		var held := false
+		var names: Array = []
+		for item in options:
+			held = held or int(_host["inventory"].count(item)) >= 1
+			names.append(String((_host["name"] as Callable).call(item)))
+		if not held:
+			out.append(String(texts["missing_one_of"]).replace("{list}", ", ".join(names)))
 	if slots > 0:
 		var spare := 0
 		for item in _camp.get("ingredients", []):
@@ -286,7 +309,7 @@ func move(dx: int, dy: int) -> void:
 	if state == LIST:
 		var n := known().size()
 		if on_feed:
-			if dy != 0:
+			if dy != 0 and n > 0:  # (with no recipes the pointer stays on the fire's row)
 				on_feed = false
 				cursor = clampi(cursor % columns if dy > 0 else n - 1, 0, maxi(n - 1, 0))
 		elif dy < 0 and cursor < columns and bool(feed_info().get("show", false)):
@@ -314,7 +337,7 @@ func select(index: int) -> Dictionary:
 	if not bool(entry["ok"]):
 		_say(String(entry["reason"]), 0.0)
 		return {"ok": false, "reason": String(entry["reason"])}
-	run = DishRun.new(_camp, String(entry["id"]), _host["inventory"], free_cookware(), _host["tools"])
+	run = DishRun.new(_camp, String(entry["id"]), _host["inventory"], free_cookware(), _host["tools"], is_completed(String(entry["id"])))
 	var started: Dictionary = run.start()
 	if not bool(started["ok"]):
 		run = null

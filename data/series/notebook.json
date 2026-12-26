@@ -25,6 +25,7 @@
   "empty_font_size": 22,
   "line_spacing": 3,
   "scroll_step": 56,
+  "added_gap": 16,
   "styles": {
     "handwritten": {
       "_note": "A note with 'style': 'handwritten' draws its lines from 'styled_from_line' (0-based) on in this look: another ink colour, a slant (skew, the font's shear), a larger size (font_scale) and a lower alpha, as if smudged. The lines before it look as every other note does.",
@@ -32,6 +33,13 @@
       "alpha": 0.72,
       "skew": -0.22,
       "font_scale": 1.12
+    },
+    "added": {
+      "_note": "K4a: the lines a scene adds under a note's own text (a completed recipe: the dish and what worked), below a rule: a dark green ink, upright, fully opaque.",
+      "color": [0.1, 0.36, 0.2],
+      "alpha": 1.0,
+      "skew": 0.0,
+      "font_scale": 1.05
     },
     "field_guide": {
       "_note": "A 도감 page (Prompt 9f): the whole page (styled_from_line 0) in a field-guide look: a dark green ink, upright, a little larger, fully opaque.",

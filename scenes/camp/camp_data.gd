@@ -33,6 +33,51 @@ static func is_full_item(camp: Dictionary, item_id: String) -> bool:
 	return id != "" and camp["recipes"][id]["items"]["full"] == item_id
 
 
+## K4a: note id -> the recipe ids it teaches (camp.note_links; the keys starting with "_" are comments).
+static func note_links(camp: Dictionary) -> Dictionary:
+	var out := {}
+	var links: Dictionary = camp.get("note_links", {})
+	for note_id in links:
+		if not String(note_id).begins_with("_"):
+			out[String(note_id)] = links[note_id]
+	return out
+
+
+## The note that teaches `recipe_id` ("" if none).
+static func note_of_recipe(camp: Dictionary, recipe_id: String) -> String:
+	var links := note_links(camp)
+	for note_id in links:
+		if (links[note_id] as Array).has(recipe_id):
+			return String(note_id)
+	return ""
+
+
+## The recipes the notes in `held` (note ids) teach, in the order of camp.recipes.
+static func known_recipes(camp: Dictionary, held: Array) -> Array:
+	var out: Array = []
+	for id in camp.get("recipes", {}):
+		if held.has(note_of_recipe(camp, String(id))):
+			out.append(String(id))
+	return out
+
+
+## True if a step of the recipe leaves a part out for the player to guess.
+static func has_missing(camp: Dictionary, recipe_id: String) -> bool:
+	for step in recipe(camp, recipe_id).get("steps", []):
+		if step.has("missing"):
+			return true
+	return false
+
+
+## The items the missing parts of a recipe take (the right guesses, every step's together).
+static func missing_items(camp: Dictionary, recipe_id: String) -> Array:
+	var out: Array = []
+	for step in recipe(camp, recipe_id).get("steps", []):
+		if step.has("missing"):
+			out.append_array(step["missing"].get("any", step["missing"].get("all", [])))
+	return out
+
+
 ## The gauge config of a step: the step's own gauge over its type's. {} for a step with no gauge.
 static func gauge_config(camp: Dictionary, step: Dictionary, type: String) -> Dictionary:
 	if not bool(camp.get("step_types", {}).get(type, {}).get("gauge", false)):
@@ -87,6 +132,20 @@ static func problems(camp: Dictionary, items: Dictionary, part_ids: Array) -> Ar
 		out.append("no recipes")
 	for rid in camp.get("recipes", {}):
 		out.append_array(_recipe_problems(camp, String(rid), items, part_ids, step_types, cookware, ingredients))
+	if camp.has("note_links"):
+		var links := note_links(camp)
+		for note_id in links:
+			if not items.has(note_id):
+				out.append("note link '%s' is not an item" % note_id)
+			for rid in links[note_id]:
+				if not camp.get("recipes", {}).has(rid):
+					out.append("note '%s' teaches an unknown recipe '%s'" % [note_id, rid])
+		for rid in camp.get("recipes", {}):
+			var teachers := 0
+			for note_id in links:
+				teachers += (links[note_id] as Array).count(rid)
+			if teachers != 1:
+				out.append("%s: %d notes teach it (want exactly 1)" % [rid, teachers])
 	return out
 
 

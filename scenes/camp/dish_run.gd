@@ -20,6 +20,8 @@ extends RefCounted
 ##                                         inventory. status: "charcoal" (any charred step), "plain" (any
 ##                                         raw or slightly burnt step, or a wrong missing part), "full".
 ##                                         completed: the missing part was guessed right (for the notebook).
+##                                         right_items: the items that were right in it (K4a).
+##   DishRun.new(..., known_missing): a completed recipe (K4a): its missing part takes only what is right.
 ##   abandon()                             stops the run; what was added stays used up
 
 const GaugeScript := preload("res://scenes/camp/gauge.gd")
@@ -49,10 +51,15 @@ var _used: Array = []  # every item taken for this dish
 var _done: Array = []  # [{type, quality}]
 var _wrong_missing := false
 var _right_missing := false
+var _right_items: Array = []  # what went in the missing part when it was right
 var _action_type := ""
+var _known_missing := false  # the recipe was completed before: its missing part counts as given
 
 
-func _init(camp: Dictionary, recipe_id_: String, inventory, cookware: Array, tool_belt) -> void:
+## `known_missing`: the recipe's missing part is known (K4a): only what it takes goes in, anything else
+## is refused and kept.
+func _init(camp: Dictionary, recipe_id_: String, inventory, cookware: Array, tool_belt, known_missing := false) -> void:
+	_known_missing = known_missing
 	_camp = camp
 	recipe_id = recipe_id_
 	_recipe = CampData.recipe(camp, recipe_id_)
@@ -126,6 +133,8 @@ func add_item(item_id: String) -> Dictionary:
 	if not required.has(item_id):
 		if _slots_left(s) < 1:
 			return _item_no("wrong_item")
+		if _known_missing and not CampData.missing_items(_camp, recipe_id).has(item_id):
+			return _item_no("wrong_item")  # a known part: only what it takes, anything else stays in the bag
 		as_guess = true
 	if not _inventory.remove(item_id):
 		return _item_no("not_held")
@@ -231,6 +240,8 @@ func _judge_missing(s: Dictionary) -> bool:
 		for id in m["all"]:
 			right = right and _guess.has(id)
 	_right_missing = _right_missing or right
+	if right:
+		_right_items.append_array(_guess)
 	_wrong_missing = _wrong_missing or not right
 	return not right
 
@@ -274,5 +285,5 @@ func _finish() -> void:
 		status = "plain"
 	var item := String(_camp.get("charcoal", "")) if status == "charcoal" else String(_recipe["items"]["plain" if status == "plain" else "full"])
 	_inventory.add(item)
-	result = {"status": status, "item": item, "recipe": recipe_id, "completed": _right_missing, "wrong_missing": _wrong_missing, "steps": _done.duplicate(true)}
+	result = {"status": status, "item": item, "recipe": recipe_id, "completed": _right_missing, "right_items": _right_items.duplicate(), "wrong_missing": _wrong_missing, "steps": _done.duplicate(true)}
 	phase = FINISHED

@@ -20,6 +20,9 @@ const DEBUG_ARG := "--debug-notes"
 
 ## Index into note_ids(): 0 is the oldest note.
 var page := 0
+## K4a: a scene may add lines under a note's own text (which stays as written): Callable(note_id) -> String,
+## "" for none. Unset (the default) adds nothing.
+var added_provider := Callable()
 
 
 ## True if the user arguments contain --debug-notes.
@@ -81,6 +84,14 @@ func current_id(items: Array) -> String:
 func page_text(items: Array) -> String:
 	var id := current_id(items)
 	return String(Content.notes[id]["text"]) if Content.notes.has(id) else ""
+
+
+## The lines the scene adds under the shown page's text ("" if none).
+func page_added(items: Array) -> String:
+	var id := current_id(items)
+	if id == "" or not added_provider.is_valid():
+		return ""
+	return String(added_provider.call(id))
 
 
 ## The look of the shown page's last lines, {"style": "handwritten", "from_line": 12} (0-based),

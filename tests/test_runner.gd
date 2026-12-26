@@ -228,6 +228,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k2b",
 	"test_camp_k3a",
 	"test_camp_k3b",
+	"test_camp_k4a",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -305,6 +306,7 @@ const HEADINGS := {
 	"test_camp_k2b": "Camp: fuel, the first note, lighting the fire, the camera drop and the sky (Prompt K2b)",
 	"test_camp_k3a": "Camp: cooking on screen for one player (Prompt K3a)",
 	"test_camp_k3b": "Camp: two cooks at once, shared cookware, a fire that burns down, goes out and is lit again (Prompt K3b)",
+	"test_camp_k4a": "Camp: recipe notes found on the ground, the known list, guessing the missing part and completing a recipe (Prompt K4a)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -322,7 +324,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 8548
+const MIN_CHECKS := 8706
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -5489,8 +5491,8 @@ const KO_FONT_FILE := "NotoSansKR-VariableFont_wght.ttf"
 
 func test_items_data() -> void:
 	var file: Array = Content.load_json(Content.ITEMS_PATH).get("items", [])
-	check(file.size() == 50 and Content.items.size() == 58, "items.json lists fifty items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i, the 도토리 and 고구마 of Prompt 9g-iii, the hotel key of D5, the sixteen dishes and the charcoal of K1, and the three fuel items of K2b among them) and all of them loaded, plus the eight notes registered from data/notes")
-	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "hotel_key", "dish_gosariguk", "dish_gosariguk_plain", "dish_dotorimuk", "dish_dotorimuk_plain", "dish_bingtteok", "dish_bingtteok_plain", "dish_beombeok", "dish_beombeok_plain", "dish_gungoguma", "dish_gungoguma_plain", "dish_meoru_makgeolli", "dish_meoru_makgeolli_plain", "dish_sirocha", "dish_sirocha_plain", "dish_ssanghwa_namul", "dish_ssanghwa_namul_plain", "charcoal", "fuel_branch", "fuel_bamboo", "fuel_cardboard", "camp_note_ihyeong", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
+	check(file.size() == 50 and Content.items.size() == 64, "items.json lists fifty items (the nine tools of Prompt 9c, the five of Prompt 9f, the 막걸리 of Prompt 9g-i, the 도토리 and 고구마 of Prompt 9g-iii, the hotel key of D5, the sixteen dishes and the charcoal of K1, and the three fuel items of K2b among them) and all of them loaded, plus the fourteen notes registered from data/notes (K4a: six recipe notes more)")
+	check(Content.items.keys() == ["ssanghwatang", "makgeolli", "gongjindan", "spelling_hint", "slow_time_charm", "ddeok", "plant_ma", "plant_meoru", "plant_minari", "plant_gosari", "plant_gobi", "plant_siromi", "eomuk_kkochi", "jipge", "hyojason", "jamjarichae", "tteulchae", "usan", "selcabong", "deungsan_stick", "gomu_janggap", "goranee_fang", "deer_antler", "noru_antler", "snake_skin", "empty_bottle", "dotori", "goguma", "sucheop", "hotel_key", "dish_gosariguk", "dish_gosariguk_plain", "dish_dotorimuk", "dish_dotorimuk_plain", "dish_bingtteok", "dish_bingtteok_plain", "dish_beombeok", "dish_beombeok_plain", "dish_gungoguma", "dish_gungoguma_plain", "dish_meoru_makgeolli", "dish_meoru_makgeolli_plain", "dish_sirocha", "dish_sirocha_plain", "dish_ssanghwa_namul", "dish_ssanghwa_namul_plain", "charcoal", "fuel_branch", "fuel_bamboo", "fuel_cardboard", "camp_note_ihyeong", "camp_recipe_dotorimuk", "camp_recipe_gosariguk", "camp_recipe_bingtteok", "camp_recipe_ledger", "camp_recipe_ssanghwatang", "camp_recipe_sirocha", "dogam_noru", "dogam_bibaribaem", "dogam_geomdokseuri", "dogam_goraeni", "dogam_saseum", "hallasan_exit_sumin", "hallasan_exit_2"], "the ids load in file order, the registered notes after them")
 	for id in Content.items:
 		var item: Dictionary = Content.item(id)
 		check(item["id"] == id and Content.ITEM_KINDS.has(item["kind"]), "%s has its id and a valid kind" % id)
@@ -9296,7 +9298,7 @@ func test_debug_notes() -> void:
 	Foraging.debug_notes_override = true
 	map = await _kit_map(false)
 	var viewport := map.get_viewport()
-	check(GameState.inventory.snapshot() == {"sucheop": 1, "camp_note_ihyeong": 1, "dogam_noru": 1, "dogam_bibaribaem": 1, "dogam_geomdokseuri": 1, "dogam_goraeni": 1, "dogam_saseum": 1, "hallasan_exit_sumin": 1, "hallasan_exit_2": 1}, "with --debug-notes every note (the camp's note, the five 도감 pages and both exit notes) is in the backpack at scene start")
+	check(GameState.inventory.snapshot() == {"sucheop": 1, "camp_note_ihyeong": 1, "dogam_noru": 1, "dogam_bibaribaem": 1, "dogam_geomdokseuri": 1, "dogam_goraeni": 1, "dogam_saseum": 1, "hallasan_exit_sumin": 1, "hallasan_exit_2": 1, "camp_recipe_dotorimuk": 1, "camp_recipe_gosariguk": 1, "camp_recipe_bingtteok": 1, "camp_recipe_ledger": 1, "camp_recipe_ssanghwatang": 1, "camp_recipe_sirocha": 1}, "with --debug-notes every note (the camp's note and its six recipe notes (K4a), the five 도감 pages and both exit notes) is in the backpack at scene start")
 	_tap(viewport, KEY_Q)
 	await _settle_layout()
 	check(map.backpack_hud.notebook_text() == String(Content.notes["hallasan_exit_2"]["text"]), "Q shows the newest note (Exit Note 2), word for word")
@@ -25496,6 +25498,8 @@ func _kb_quiet_spot(map: Node3D) -> Vector2:
 			gap = minf(gap, at.distance_to(map.note_at))
 			for entry in map.fuel_pickups:
 				gap = minf(gap, at.distance_to(entry["at"]))
+			for entry in map.recipe_note_pickups:  # (K4a)
+				gap = minf(gap, at.distance_to(entry["at"]))
 			for spot in map.pot.spots:
 				gap = minf(gap, at.distance_to(spot))
 			if gap > best_gap:
@@ -25805,7 +25809,7 @@ func test_camp_k2b() -> void:
 	await _kb_to_ring(map, "fernanda")
 	for i in 5:
 		map.pick_nearest()
-	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.line_text() == "", "lighting with the note found: no second copy, no message")
+	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.line_text() == String(cfg["recipe_notes"]["scrap_line"]["text"]), "lighting with the note found: no second copy, no message about it (K4a: only the scrap's)")
 	map.free()
 	_k2a_hike()
 	map = await _kb_map(7)
@@ -25816,10 +25820,10 @@ func test_camp_k2b() -> void:
 		map.pick_nearest()
 	var auto_line: Dictionary = cfg["note"]["auto_line"]
 	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.note_node == null and map.note_taken, "lighting with the note unfound: it goes into the notebook then")
-	check(map.line_text() == String(auto_line["text"]) and map.line_label.visible and map.line_label.text == String(auto_line["text"]), "...with a short message (%s)" % map.line_text())
+	check(map.line_text() == String(auto_line["text"]) + "\n" + String(cfg["recipe_notes"]["scrap_line"]["text"]) and map.line_label.visible and map.line_label.text == map.line_text(), "...with a short message, and under it the scrap's (K4a) (%s)" % map.line_text())
 	check(not map.open_notebook("notebook_p1"), "(the notebook waits while they walk to their seats)")
 	_kb_until(map, "sitting")
-	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_text() == doc_text, "...and the notebook shows it")
+	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_text() == Content.notes[String(cfg["recipe_notes"]["scrap"])]["text"] and map.backpack_hud.flip_notebook(-1) and map.backpack_hud.notebook_text() == doc_text, "...and the notebook shows it (the newest page is the scrap's, K4a; one page back is the first note)")
 	map.close_backpack()
 	_k2a_steps(map, float(auto_line["show_s"]) + 0.5)
 	check(map.line_text() == "" and not map.line_label.visible, "the message goes after its seconds")
@@ -26110,11 +26114,13 @@ var _kc_mode := "key"  ## "key" or "pad": what the helpers press with
 
 
 ## A lit camp seated at the fire (--debug-lit), with the larder (--debug-larder) unless `larder` is false.
-func _kc_map(coop := false, larder := true, dead := false, sky := 0.0, wounded := false) -> Node3D:
+func _kc_map(coop := false, larder := true, dead := false, sky := 0.0, wounded := false, recipes := true) -> Node3D:
 	_k2a_hike(coop)
 	CampScript.debug_larder_override = larder
+	CampScript.debug_recipes_override = recipes  # (K4a: every recipe is known, as before the notes mattered)
 	var map: Node3D = await _kb_map(7, wounded, dead, false, true, sky)
 	CampScript.debug_larder_override = false
+	CampScript.debug_recipes_override = false
 	return map
 
 
@@ -26364,7 +26370,7 @@ func test_camp_k3a() -> void:
 	_kc_mode = "key"
 	var recipe_ids: Array = camp["recipes"].keys()
 	# ---- Data, controls and the scripts.
-	check(cook["known"] == "all" and int(cook["grate_taps"]) == 8 and int(cook["stone"]["max_stones"]) == 3 and float(cook["texts"]["giveup_s"]) > 0.0, "the cook block: every recipe known, 8 grating taps, up to 3 stones")
+	check(cook["known"] == "notes" and int(cook["grate_taps"]) == 8 and int(cook["stone"]["max_stones"]) == 3 and float(cook["texts"]["giveup_s"]) > 0.0, "the cook block: a recipe is known once its note is found (K4a; every recipe known before), 8 grating taps, up to 3 stones")
 	var verbs := {"add": ["넣기", "Add"], "grate": ["갈기", "Grate"], "boil": ["끓이기", "Boil"], "stir": ["젓기", "Stir"], "roast": ["굽기", "Roast"], "steep": ["우리기", "Steep"]}
 	var verbs_ok := true
 	for type in verbs:
@@ -27020,16 +27026,18 @@ var _kd_relits := [0]
 
 ## A lit camp (--debug-lit) seated at the fire. `larder` = --debug-larder, `burn_speed` > 0 = --debug-burn=N,
 ## `hoe` = a 효자손 equipped, `p1_dead` = player 1's traveler is dead.
-func _kd_map(coop := true, larder := true, dead := false, sky := 0.0, burn_speed := 0.0, hoe := false, p1_dead := false) -> Node3D:
+func _kd_map(coop := true, larder := true, dead := false, sky := 0.0, burn_speed := 0.0, hoe := false, p1_dead := false, recipes := true) -> Node3D:
 	_k2a_hike(coop)
 	if p1_dead:
 		GameState.set_carried("fernanda", GameState.carried_of("fernanda")["lost"], "neck")
 	if hoe:
 		GameState.tools.equip(GameState.tools.add("hyojason"))
 	CampScript.debug_larder_override = larder
+	CampScript.debug_recipes_override = recipes  # (K4a: every recipe is known)
 	CampScript.debug_burn_override = burn_speed
 	var map: Node3D = await _kb_map(7, false, dead, false, true, sky)
 	CampScript.debug_larder_override = false
+	CampScript.debug_recipes_override = false
 	CampScript.debug_burn_override = 0.0
 	_kd_outs = []
 	_kd_relits = [0]
@@ -28157,3 +28165,604 @@ func _kd_close(a: Dictionary, b: Dictionary, tol: float) -> bool:
 		elif a[key] != b[key]:
 			return false
 	return true
+
+
+# ---------------------------------------------------------------------------
+# Prompt K4a: camp recipe notes (found, guessed, completed)
+# ---------------------------------------------------------------------------
+
+const K4_POOL: Array = ["camp_recipe_gosariguk", "camp_recipe_bingtteok", "camp_recipe_ledger", "camp_recipe_ssanghwatang", "camp_recipe_sirocha"]
+const K4_SCRAP := "camp_recipe_dotorimuk"
+const K4_SIROCHA := "camp_recipe_sirocha"
+const K4_ALL: Array = ["camp_recipe_dotorimuk", "camp_recipe_gosariguk", "camp_recipe_bingtteok", "camp_recipe_ledger", "camp_recipe_ssanghwatang", "camp_recipe_sirocha"]
+
+
+## The code block under a note's id in the notes doc, line breaks as LF.
+func _k4_doc_block(note_id: String) -> String:
+	var doc := FileAccess.get_file_as_string(KB_DOC).replace("\r\n", "\n")
+	var at := doc.find("`%s`" % note_id)
+	var start := doc.find("```\n", at)
+	var end := doc.find("\n```", start + 4)
+	if at < 0 or start < 0 or end < 0:
+		return ""
+	return doc.substr(start + 4, end - (start + 4))
+
+
+## What is wrong with the recipe notes of `layout` at its seed: [] when every spot is clear of the first
+## note, the starts, the pot spots, the ring, the corpses, the fuel (spares too), the other notes, the
+## trees and the rocks, hidden by none of them and inside the map.
+func _k4_spot_problems(cfg: Dictionary, layout: Dictionary) -> Array:
+	var out: Array = []
+	var fuel_cfg: Dictionary = cfg["fuel"]
+	var clear: Dictionary = fuel_cfg["clear_m"]
+	var pitch := float(cfg["camera"]["pitch_deg"])
+	var margin := float(fuel_cfg["sight_margin_m"])
+	var fire := Vector2(float(cfg["fire_spot"]["at"][0]), float(cfg["fire_spot"]["at"][1]))
+	var first := Vector2(float(cfg["note"]["at"][0]), float(cfg["note"]["at"][1]))
+	var tree_body: Dictionary = CampLayoutScript.tree_body(cfg)
+	var notes: Array = layout["recipe_notes"]
+	for i in notes.size():
+		var at: Vector2 = notes[i]["at"]
+		var tag := "note %d at %s" % [i, str(at)]
+		if at.x < float(fuel_cfg["edge_m"]) or at.x > float(cfg["stage"]["width"]) - float(fuel_cfg["edge_m"]) or absf(at.y) > float(cfg["stage"]["depth"]) / 2.0 - float(fuel_cfg["edge_m"]):
+			out.append(tag + " is outside the map's edge")
+		if at.distance_to(fire) < float(clear["fire"]):
+			out.append(tag + " is too near the ring")
+		if at.distance_to(first) < float(clear["note"]):
+			out.append(tag + " is too near the first note")
+		for id in cfg["start"]:
+			if at.distance_to(Vector2(float(cfg["start"][id][0]), float(cfg["start"][id][1]))) < float(clear["start"]):
+				out.append(tag + " is too near a start")
+		for spot in cfg["pot"]["spots"]:
+			if at.distance_to(Vector2(float(spot[0]), float(spot[1]))) < float(clear["pot_spot"]):
+				out.append(tag + " is too near a pot spot")
+		for corpse in CampLayoutScript.corpse_spots(cfg):
+			if at.distance_to(corpse) < float(clear["corpse"]):
+				out.append(tag + " is too near a corpse")
+		for entry in layout["fuel"]:
+			if at.distance_to(entry["at"]) < float(fuel_cfg["min_gap_m"]):
+				out.append(tag + " is too near fuel")
+		for spare in layout["fuel_reserve"]:
+			if at.distance_to(spare) < float(fuel_cfg["min_gap_m"]):
+				out.append(tag + " is too near spare fuel")
+		for j in notes.size():
+			if j != i and at.distance_to(notes[j]["at"]) < float(fuel_cfg["min_gap_m"]):
+				out.append(tag + " is too near note %d" % j)
+		for tree in layout["trees"]:
+			if at.distance_to(tree["at"]) < float(clear["tree"]) or CampLayoutScript.hides(pitch, tree["at"], float(tree_body["radius"]), float(tree_body["height"]), at, margin):
+				out.append(tag + " is by or behind a tree")
+		for rock in layout["rocks"]:
+			var body: Dictionary = CampLayoutScript.rock_body(float(rock["size"]))
+			if at.distance_to(rock["at"]) < float(clear["rock"]) or CampLayoutScript.hides(pitch, rock["at"], float(body["radius"]), float(body["height"]), at, margin):
+				out.append(tag + " is by or behind a rock")
+		if CampLayoutScript.hides(pitch, fire, float(cfg["fire_spot"]["ring_radius_m"]) + 0.3, float(cfg["fire_spot"]["stone_size"][1]) + 0.1, at, margin):
+			out.append(tag + " is behind the ring")
+	return out
+
+
+func _k4_ids(layout: Dictionary) -> Array:
+	var ids: Array = []
+	for entry in layout["recipe_notes"]:
+		ids.append(String(entry["id"]))
+	return ids
+
+
+## A camp that is not lit, with the recipes of --debug-recipes only if asked.
+func _k4_walk(seed_value := 7, coop := false, dead := false, recipes := false) -> Node3D:
+	_k2a_hike(coop)
+	CampScript.debug_recipes_override = recipes
+	var map: Node3D = await _k2a_map(seed_value, false, dead)
+	CampScript.debug_recipes_override = false
+	return map
+
+
+## A lit camp (seated) with the larder and a slow fire, no --debug-recipes (the scrap is handed over at lighting).
+func _k4_lit(coop := false, p1_dead := false) -> Node3D:
+	return await _kd_map(coop, true, false, 0.0, 0.02, false, p1_dead, false)
+
+
+## Three of every ingredient in the backpack again.
+func _k4_restock() -> void:
+	for id in Content.mountain("hallasan")["camp"]["ingredients"]:
+		if GameState.inventory.count(String(id)) < 3:
+			GameState.inventory.add(String(id), 3 - GameState.inventory.count(String(id)))
+
+
+func _k4_note_ids() -> Array:
+	return NotebookScript.note_ids(GameState.inventory.items())
+
+
+## The traveler of player `num` (or the one controlled) stands at `at`; the next physics frame has passed.
+func _k4_stand(map: Node3D, id: String, at: Vector2) -> void:
+	await _k2b_at(map, id, at)
+	map.step(Vector2.ZERO, 0.02)
+
+
+func test_camp_k4a() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var cfg := _k2a_cfg()
+	var cook: Dictionary = camp["cook"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	_kc_mode = "key"
+	# ---- The data: texts word for word, one note for every recipe.
+	var texts_ok := true
+	var registered := true
+	for id in K4_ALL:
+		var block := _k4_doc_block(id)
+		texts_ok = texts_ok and block != "" and Content.notes.has(id) and Content.notes[id]["text"] == block
+		registered = registered and Content.has_item(id) and Content.item(id)["kind"] == "note"
+	check(texts_ok, "the six recipe notes' texts are the doc's, word for word (no edits, no translation, no spelling fixes)")
+	check(registered, "...and each is registered as a note item")
+	check(_k4_doc_block(K4_SCRAP).contains("우리 엄마 도토리묵") and Content.notes["camp_recipe_ledger"]["text"].contains("▒▒▒▒") and Content.notes["camp_recipe_bingtteok"]["text"].contains("Use boiled gre\n"), "(setup) the doc's blocks were found: the scrap, the smudge and the torn edge are in the data as written")
+	var links := K1Data.note_links(camp)
+	var recipe_ids: Array = camp["recipes"].keys()
+	var teachers_ok := recipe_ids.size() == 8
+	for rid in recipe_ids:
+		var count := 0
+		for note_id in links:
+			count += (links[note_id] as Array).count(rid)
+		teachers_ok = teachers_ok and count == 1
+	check(teachers_ok, "every one of the eight recipes has exactly one note that teaches it")
+	check(links.size() == 6 and links["camp_recipe_ledger"] == ["beombeok", "gungoguma", "meoru_makgeolli"] and links["camp_recipe_dotorimuk"] == ["dotorimuk"] and links["camp_recipe_gosariguk"] == ["gosariguk"] and links["camp_recipe_bingtteok"] == ["bingtteok"] and links["camp_recipe_ssanghwatang"] == ["ssanghwa_namul"] and links["camp_recipe_sirocha"] == ["sirocha"], "the links: the ledger teaches 고구마범벅, 군고구마 and 머루 막걸리; every other note one recipe")
+	var rn: Dictionary = cfg["recipe_notes"]
+	check(rn["scrap"] == K4_SCRAP and rn["random"]["pool"] == K4_POOL and int(rn["random"]["min"]) == 3 and int(rn["random"]["max"]) == 4 and not (rn["random"]["pool"] as Array).has(K4_SCRAP), "data: the scrap is always handed over, 3 to 4 notes come from the pool of five")
+	check(bool(rn["dead_guarantee"]["on"]) and rn["dead_guarantee"]["note"] == K4_SIROCHA, "data: the 시로미 note is guaranteed with a dead traveler, by a flag that can be switched off")
+	check(cook["known"] == "notes" and String(cook["texts"]["no_recipes"]) == "You don't have any recipes yet." and String(cook["texts"]["unknown_mark"]) == "?", "data: the empty list says \"You don't have any recipes yet.\"; the unfinished mark is ?")
+	check(K1Data.problems(camp, Content.items, _k1_part_ids()).is_empty(), "the camp block passes its own checks (%s)" % str(K1Data.problems(camp, Content.items, _k1_part_ids())))
+	var source_clean := true
+	for path in ["res://scenes/camp/camp.gd", "res://scenes/camp/layout.gd", "res://scenes/camp/camp_data.gd", "res://scenes/camp/dish_run.gd", "res://scenes/camp/cook_station.gd", "res://scenes/camp/cook_view.gd", "res://scenes/foraging/notebook.gd"]:
+		var source := FileAccess.get_file_as_string(path).to_lower()
+		source_clean = source_clean and source != "" and not source.contains("hallasan") and not source.contains("한라") and not source.contains("camp_recipe_") and not source.contains("sirocha") and not source.contains("dotorimuk")
+	check(source_clean, "the scripts name no mountain, no note and no recipe: it is all data")
+
+	# ---- The layout: 3 or 4 notes, seeded, every spot clear.
+	var counts := {}
+	var seen := {}
+	var spots_ok := true
+	var problem_text := ""
+	var same_seed := true
+	var unique := true
+	var fuel_same := true
+	var seeds_checked := 0
+	for seed_value in range(1, 61):
+		var layout: Dictionary = CampLayoutScript.build(cfg, seed_value)
+		var ids := _k4_ids(layout)
+		counts[ids.size()] = int(counts.get(ids.size(), 0)) + 1
+		for id in ids:
+			seen[id] = true
+		unique = unique and ids.size() == (ids.duplicate() as Array).filter(func(x): return ids.count(x) == 1).size()
+		var problems := _k4_spot_problems(cfg, layout)
+		if not problems.is_empty() and problem_text == "":
+			problem_text = "seed %d: %s" % [seed_value, str(problems)]
+		spots_ok = spots_ok and problems.is_empty()
+		if seed_value <= 12:
+			var again: Dictionary = CampLayoutScript.build(cfg, seed_value)
+			same_seed = same_seed and str(again["recipe_notes"]) == str(layout["recipe_notes"])
+			var dead_layout: Dictionary = CampLayoutScript.build(cfg, seed_value, true)
+			fuel_same = fuel_same and str(dead_layout["fuel"]) == str(layout["fuel"]) and str(dead_layout["trees"]) == str(layout["trees"]) and str(_k4_spots(dead_layout)) == str(_k4_spots(layout))
+		seeds_checked += 1
+	check(counts.keys().all(func(n): return n == 3 or n == 4) and counts.has(3) and counts.has(4), "60 seeds: 3 or 4 notes each, and both counts turn up (%s)" % str(counts))
+	check(K4_POOL.all(func(id): return seen.has(id)) and seen.size() == 5 and not seen.has(K4_SCRAP), "over the seeds all five random notes turn up, and the scrap never lies on the ground")
+	check(unique and same_seed, "no note twice in a run; the same seed lays out the same notes")
+	check(spots_ok, "every spot is inside the map and clear of the ring, the first note, the starts, the pot spots, the corpses, the fuel, the other notes, the trees and the rocks, and hidden by none of them (%s)" % problem_text)
+	check(fuel_same, "a dead traveler changes which notes lie there, never where the trees, the fuel or the spots are")
+	var cfg_off: Dictionary = cfg.duplicate(true)
+	cfg_off["recipe_notes"]["dead_guarantee"]["on"] = false
+	var with_corpse := 0
+	var guaranteed := true
+	var count_kept := true
+	var missing_when_off := 0
+	var missing_alive := 0
+	for seed_value in range(1, 41):
+		var alive_layout: Dictionary = CampLayoutScript.build(cfg, seed_value)
+		var dead_layout: Dictionary = CampLayoutScript.build(cfg, seed_value, true)
+		var off_layout: Dictionary = CampLayoutScript.build(cfg_off, seed_value, true)
+		with_corpse += 1
+		guaranteed = guaranteed and _k4_ids(dead_layout).has(K4_SIROCHA)
+		count_kept = count_kept and _k4_ids(dead_layout).size() == _k4_ids(alive_layout).size() and _k4_ids(off_layout) == _k4_ids(alive_layout)
+		if not _k4_ids(off_layout).has(K4_SIROCHA):
+			missing_when_off += 1
+		if not _k4_ids(alive_layout).has(K4_SIROCHA):
+			missing_alive += 1
+	check(guaranteed and with_corpse == 40, "with a corpse the 시로미 note lies there on all 40 seeds")
+	check(count_kept, "...the count is still 3 or 4, and with the flag off a corpse changes nothing")
+	check(missing_when_off > 0 and missing_alive > 0, "with the flag off, or nobody dead, it is missing on some seeds (%d and %d of 40)" % [missing_when_off, missing_alive])
+
+	# ---- On the ground: picked up with interact, by P1 and P2.
+	GameState.two_player = false
+	var map: Node3D = await _k4_walk(7)
+	var layout: Dictionary = map.layout
+	var pickups: Array = map.recipe_note_pickups
+	check(pickups.size() == layout["recipe_notes"].size() and pickups.size() >= 3 and pickups.size() <= 4 and not map.debug_recipes_on(), "(setup) the camp lays out its 3 or 4 notes; --debug-recipes is off")
+	var drawn := true
+	for entry in pickups:
+		var node: Node3D = entry["node"]
+		drawn = drawn and is_instance_valid(node) and node.is_inside_tree() and node.get_node_or_null("Name") != null and absf(node.position.x - entry["at"].x) < 0.001 and absf(node.position.z - entry["at"].y) < 0.001
+	check(drawn, "each lies on the ground as a labelled sheet (placeholder art)")
+	check(GameState.inventory.count(K4_SCRAP) == 0 and _k4_note_ids().is_empty() and map.known_recipes().is_empty(), "(the notebook has no pages yet and no recipe is known)")
+	var n_pickups: int = pickups.size()
+	var first: Dictionary = pickups[0]
+	await _k4_stand(map, GameState.controlled, Vector2(first["at"].x + 4.0, first["at"].y))
+	var far_press: bool = map.pick_nearest()
+	check(not far_press or GameState.inventory.count(first["id"]) == 0, "a press away from every note takes none of them")
+	await _k4_stand(map, GameState.controlled, first["at"])
+	check(map.prompt_text(1).contains("Pick up the note") and not map.prompt_text(1).contains("{"), "next to one, the prompt offers it (%s)" % map.prompt_text(1))
+	var first_id := String(first["id"])
+	var first_node: Node3D = first["node"]
+	check(map.pick_nearest() and GameState.inventory.count(first_id) == 1 and NotebookScript.is_note(first_id) and map.recipe_note_pickups.size() == n_pickups - 1 and (not is_instance_valid(first_node) or first_node.is_queued_for_deletion()), "interact picks it up like the first note: a page of the notebook, gone from the ground")
+	check(map.known_recipes() == K1Data.known_recipes(camp, [first_id]) and map.known_recipes().size() == (links[first_id] as Array).size(), "...and its recipes are now known (%s)" % str(map.known_recipes()))
+	var every := 1
+	var left: Array = map.recipe_note_pickups.duplicate()
+	for entry in left:
+		await _k4_stand(map, GameState.controlled, entry["at"])
+		if map.pick_nearest():
+			every += 1
+	check(every == layout["recipe_notes"].size() and map.recipe_note_pickups.is_empty(), "walking to each takes them all (%d)" % every)
+	var held_ids := _k4_ids(layout)
+	held_ids.sort()
+	var in_book: Array = _k4_note_ids().filter(func(id): return K4_POOL.has(id))
+	in_book.sort()
+	check(in_book == held_ids, "the notebook holds exactly the notes that lay there")
+	var expect_known: Array = K1Data.known_recipes(camp, held_ids)
+	check(map.known_recipes() == expect_known and expect_known.size() >= 3, "the known recipes are exactly those the found notes teach, in the camp's order (%s)" % str(expect_known))
+	map.free()
+
+	# ---- Two players, P2 as well.
+	var coop: Node3D = await _k4_walk(7, true)
+	var p1: String = coop.p_ids[0]
+	var p2: String = coop.p_ids[1]
+	var spots: Array = coop.recipe_note_pickups.duplicate()
+	await _k4_stand(coop, p1, spots[0]["at"])
+	await _k4_stand(coop, p2, spots[1]["at"])
+	var held_before: int = _k4_note_ids().size()
+	check(coop.pick_nearest(2) and GameState.inventory.count(spots[1]["id"]) == 1 and GameState.inventory.count(spots[0]["id"]) == 0, "co-op: P2's interact takes the note P2's traveler stands at, not P1's")
+	check(coop.pick_nearest(1) and GameState.inventory.count(spots[0]["id"]) == 1 and _k4_note_ids().size() == held_before + 2, "...and P1's takes P1's")
+	check(not coop.pick_nearest(1) and not coop.pick_nearest(2), "...with nothing near, neither takes anything")
+	coop.free()
+
+	# ---- A corpse: the 시로미 note lies there.
+	var corpse: Node3D = await _k4_walk(11, true, true)
+	var on_ground: Array = []
+	for entry in corpse.recipe_note_pickups:
+		on_ground.append(String(entry["id"]))
+	check(GameState.is_dead("nestor") and on_ground.has(K4_SIROCHA) and on_ground.size() >= 3 and on_ground.size() <= 4, "a traveler arriving dead: the 시로미 note lies on the ground with the others (%s)" % str(on_ground))
+	corpse.free()
+	var alive_seen := false
+	for seed_value in range(1, 31):
+		alive_seen = alive_seen or not _k4_ids(CampLayoutScript.build(cfg, seed_value)).has(K4_SIROCHA)
+	check(alive_seen, "with both alive it is only sometimes there")
+
+	# ---- --debug-recipes.
+	var dbg: Node3D = await _k4_walk(7, false, false, true)
+	var camp_notes: Array = [cfg["note"]["item"]]
+	camp_notes.append_array(links.keys())
+	var all_in := true
+	for id in camp_notes:
+		all_in = all_in and GameState.inventory.count(String(id)) == 1
+	check(all_in and dbg.known_recipes() == recipe_ids and GameState.recipes_done.is_empty(), "--debug-recipes: every camp note is in the notebook, every recipe known, nothing completed")
+	check(dbg.recipe_note_pickups.is_empty() and dbg.note_node == null, "...so nothing lies on the ground")
+	var unfinished_ids: Array = []
+	for rid in recipe_ids:
+		if K1Data.has_missing(camp, rid):
+			unfinished_ids.append(rid)
+	check(unfinished_ids == ["gosariguk", "bingtteok", "beombeok", "meoru_makgeolli", "ssanghwa_namul"], "(setup) five recipes leave a part out: %s" % str(unfinished_ids))
+	GameState.restart_scene()
+	check(GameState.inventory.count(K4_SCRAP) == 1 and GameState.recipes_done.is_empty(), "a Restart keeps the dev aid's notes (they were there at the scene's start)")
+	dbg.free()
+	var plain: Node3D = await _k4_walk(7)
+	check(GameState.inventory.count(K4_SCRAP) == 0 and plain.known_recipes().is_empty(), "--debug-recipes is off by default")
+	plain.free()
+
+	# ---- Lighting: the scrap goes into the notebook, unfound notes stay on the ground.
+	var lit_walk: Node3D = await _k4_walk(7)
+	var before_pickups: int = lit_walk.recipe_note_pickups.size()
+	var scrap_items_before: Array = _k4_note_ids()
+	await _kb_to_ring(lit_walk, GameState.controlled)
+	_kb_light(lit_walk)
+	check(lit_walk.is_lit and scrap_items_before.is_empty() and GameState.inventory.count(K4_SCRAP) == 1 and lit_walk.known_recipes() == ["dotorimuk"], "lighting the fire hands over the dotorimuk scrap: it is in the notebook and teaches 도토리묵")
+	check(lit_walk.line_text().ends_with(String(rn["scrap_line"]["text"])) and not lit_walk.hand_over_scrap() and GameState.inventory.count(K4_SCRAP) == 1, "...with a short message, once (the function does nothing when the notebook has it)")
+	check(lit_walk.recipe_note_pickups.size() == before_pickups and before_pickups >= 3, "the notes not found before lighting stay on the ground")
+	await _kb_until(lit_walk, "sitting")
+	check(lit_walk.phase == "sitting" and lit_walk.pick_nearest() == false, "seated, nobody picks anything up")
+	lit_walk.put_out("k4a")
+	check(lit_walk.phase == "walk", "(setup) the fire went out: the travelers walk again")
+	var fuel_run: Dictionary = lit_walk.recipe_note_pickups[0]
+	await _k4_stand(lit_walk, GameState.controlled, fuel_run["at"])
+	var known_before: int = lit_walk.known_recipes().size()
+	check(lit_walk.pick_nearest() and GameState.inventory.count(fuel_run["id"]) == 1 and lit_walk.known_recipes().size() > known_before, "on a fuel run a note is picked up and its recipes join the list")
+	GameState.inventory.remove(K4_SCRAP)
+	for i in 10:
+		lit_walk.step(Vector2.ZERO, 0.1)
+	GameState.inventory.add("fuel_branch", 4)
+	await _kb_to_ring(lit_walk, GameState.controlled)
+	for i in 3:
+		lit_walk.pick_nearest()
+	check(lit_walk.is_lit and GameState.inventory.count(K4_SCRAP) == 0, "lighting it again does not hand over the scrap again (only the first lighting)")
+	lit_walk.free()
+
+	# ---- The list: none found, found, "?" and the grey reasons.
+	var lit: Node3D = await _k4_lit()
+	var st = lit.stations[1]
+	check(lit.is_lit and lit.phase == "sitting" and GameState.inventory.count(K4_SCRAP) == 1 and lit.known_recipes() == ["dotorimuk"], "(setup) a lit camp with the larder: the scrap's recipe is the only one known")
+	check(st.recipes().size() == 1 and st.recipes()[0]["id"] == "dotorimuk" and not bool(st.recipes()[0]["unfinished"]), "the list shows only 도토리묵, with no mark: it has no missing part")
+	GameState.inventory.remove(K4_SCRAP)
+	st.open()
+	lit.cook_views[1].refresh()
+	await get_tree().process_frame
+	lit.cook_views[1].refresh()
+	var none_label: Label = lit.cook_views[1].panel.find_child("NoRecipes", true, false)
+	check(st.known().is_empty() and st.recipes().is_empty() and none_label != null and none_label.text == "You don't have any recipes yet.", "no recipe found: the list says \"You don't have any recipes yet.\"")
+	check(bool(st.feed_info()["show"]) and lit.cook_views[1].buttons.has("feed") and st.on_feed, "...and the \"Feed the fire\" row stays, with the pointer on it")
+	var fuel_before: int = GameState.inventory.count("fuel_branch")
+	_kc_press(lit, "down")
+	_kc_press(lit, "up")
+	check(st.on_feed and st.state == "list", "the pointer can't leave the row when there is nothing else (%s)" % str(st.on_feed))
+	_kc_press(lit, "interact")
+	check(GameState.inventory.count("fuel_branch") == fuel_before - 1 or GameState.inventory.count("fuel_branch") == fuel_before, "the row still works (feeds, or says why not)")
+	st.close()
+	for id in K4_ALL:
+		GameState.inventory.add(id)
+	var list: Array = st.recipes()
+	var marked: Array = []
+	for entry in list:
+		if bool(entry["unfinished"]):
+			marked.append(entry["id"])
+	check(list.size() == 8 and marked == unfinished_ids, "with every note found the list has the eight dishes; the five with a missing part are marked (%s)" % str(marked))
+	st.open()
+	lit.cook_views[1].refresh()
+	await get_tree().process_frame
+	var marks_ok := true
+	var names_ok := true
+	for i in list.size():
+		var button: Button = lit.cook_views[1].buttons.get("recipe_%d" % i)
+		var mark_node: Node = button.get_node_or_null("Mark") if button != null else null
+		marks_ok = marks_ok and button != null and (mark_node != null) == bool(list[i]["unfinished"]) and (mark_node == null or (mark_node as Label).text == "?")
+		names_ok = names_ok and button != null and button.text == String(list[i]["name"])
+	check(marks_ok and names_ok, "the list draws a ? on those five rows only; the dish names stay as they were")
+	st.close()
+	# The grey reasons never say what the missing part takes.
+	var accepted_names: Array = []
+	for rid in unfinished_ids:
+		for item in K1Data.missing_items(camp, rid):
+			var name_ko := String(Content.item(item)["name_ko"])
+			if not accepted_names.has(name_ko):
+				accepted_names.append(name_ko)
+	var reasons_ok := true
+	var reason_samples: Array = []
+	var bare_cases := {"gosariguk": ["plant_gosari"], "bingtteok": ["plant_ma", "dotori"], "beombeok": ["goguma"], "meoru_makgeolli": ["makgeolli"], "ssanghwa_namul": ["ssanghwatang", "plant_minari"]}
+	for rid in bare_cases:
+		for id in camp["ingredients"]:
+			while GameState.inventory.count(String(id)) > 0:
+				GameState.inventory.remove(String(id))
+		for id in bare_cases[rid]:
+			GameState.inventory.add(String(id))
+		var entry: Dictionary = {}
+		for candidate in st.recipes():
+			if candidate["id"] == rid:
+				entry = candidate
+		var reason := String(entry.get("reason", ""))
+		reason_samples.append(reason)
+		reasons_ok = reasons_ok and not bool(entry.get("ok", true)) and reason == String(cook["texts"]["no_guess"]) and bool(entry.get("unfinished", false))
+		for name_ko in K1Data.missing_items(camp, rid).map(func(item): return String(Content.item(item)["name_ko"])):
+			reasons_ok = reasons_ok and not reason.contains(name_ko)
+	check(reasons_ok, "an unfinished recipe with nothing to guess with is grey with \"%s\" and never names what the part takes (%s)" % [cook["texts"]["no_guess"], str(reason_samples.slice(0, 2))])
+	lit.free()
+
+	# ---- Guessing and completing: every right option of every unfinished recipe.
+	var cooked: Array = []
+	var game: Node3D = await _k4_lit()
+	game.dish_cooked.connect(func(num: int, result: Dictionary) -> void: cooked.append([num, result]))
+	for id in K4_ALL:
+		GameState.inventory.add(id)
+	var gst = game.stations[1]
+	var options := {"gosariguk": [["plant_ma"], ["dotori"]], "bingtteok": [["plant_gosari"], ["plant_minari"]], "beombeok": [["dotori"], ["plant_ma"]], "meoru_makgeolli": [["plant_meoru"], ["plant_siromi"]], "ssanghwa_namul": [["plant_minari", "plant_gobi"]]}
+	var scribe_line := "Fernanda wrote it down in the notebook."
+	for rid in options:
+		for option in options[rid]:
+			GameState.recipes_done.erase(rid)
+			game.line_left = 0.0
+			_k4_restock()
+			check(bool(_k4_entry(gst, rid)["unfinished"]), "%s with %s: (setup) the recipe starts unfinished" % [rid, str(option)])
+			var before := cooked.size()
+			if rid == "ssanghwa_namul":
+				_kc_cook(game, rid)
+			else:
+				_kc_cook(game, rid, String(option[0]))
+			var result: Dictionary = cooked[cooked.size() - 1][1] if cooked.size() > before else {}
+			var worked: Array = (result.get("right_items", []) as Array).duplicate()
+			worked.sort()
+			var want: Array = (option as Array).duplicate()
+			want.sort()
+			check(cooked.size() == before + 1 and result["recipe"] == rid and bool(result["completed"]) and result["status"] == "full" and worked == want, "%s with %s: the guess is right, the dish is full and the result names what worked" % [rid, str(option)])
+			check(GameState.is_recipe_done(rid) and (GameState.recipe_done_items(rid) as Array).size() == want.size(), "%s with %s: the recipe is completed for the scene" % [rid, str(option)])
+			check(game.line_text() == scribe_line and not bool(_k4_entry(gst, rid)["unfinished"]), "%s with %s: a message says Fernanda wrote it down, and the ? is gone" % [rid, str(option)])
+	check(not GameState.is_recipe_done("gungoguma") and not GameState.is_recipe_done("sirocha") and not GameState.is_recipe_done("dotorimuk"), "recipes with no missing part never complete")
+	# Only the recipe that was guessed completes: the ledger's other two stay as they were.
+	GameState.recipes_done.clear()
+	_k4_restock()
+	_kc_cook(game, "beombeok", "dotori")
+	check(GameState.is_recipe_done("beombeok") and not GameState.is_recipe_done("meoru_makgeolli") and bool(_k4_entry(gst, "meoru_makgeolli")["unfinished"]) and not bool(_k4_entry(gst, "beombeok")["unfinished"]), "completing 고구마범벅 from the ledger leaves 머루 막걸리 unfinished")
+
+	# One green in 쌍화탕 나물국 does not complete it.
+	GameState.recipes_done.clear()
+	_k4_restock()
+	game.line_left = 0.0
+	var n_before := cooked.size()
+	_kc_start(game, "ssanghwa_namul")
+	_kc_add(game, "ssanghwatang")
+	_kc_add(game, "plant_minari")
+	_kc_add(game, "dotori")
+	_kc_off_at(game, 10.0)
+	var half: Dictionary = cooked[cooked.size() - 1][1] if cooked.size() > n_before else {}
+	check(cooked.size() == n_before + 1 and not bool(half["completed"]) and half["status"] == "plain" and bool(half["wrong_missing"]) and not GameState.is_recipe_done("ssanghwa_namul"), "쌍화탕 나물국 with one right green and one wrong: not completed, a plain dish")
+	check(game.line_text() == "" and bool(_k4_entry(gst, "ssanghwa_namul")["unfinished"]), "...no message, and it is still marked ?")
+
+	# A wrong guess never reveals the answer, and can be tried again.
+	GameState.recipes_done.clear()
+	_k4_restock()
+	n_before = cooked.size()
+	_kc_cook(game, "gosariguk", "plant_meoru")
+	var wrong: Dictionary = cooked[cooked.size() - 1][1] if cooked.size() > n_before else {}
+	check(cooked.size() == n_before + 1 and wrong["status"] == "plain" and not bool(wrong["completed"]) and bool(wrong["wrong_missing"]) and not GameState.is_recipe_done("gosariguk"), "a wrong guess makes a plain dish and completes nothing")
+	var shown: String = String(gst.message) + " " + game.line_text() + " " + game.note_added_lines("camp_recipe_gosariguk")
+	check(not shown.contains("마") and not shown.contains("도토리") and game.note_added_lines("camp_recipe_gosariguk") == "", "...and nothing on screen or in the notebook says what the answer was (%s)" % shown.strip_edges())
+	check(bool(_k4_entry(gst, "gosariguk")["unfinished"]) and _k4_entry(gst, "gosariguk")["ok"], "the recipe is still unfinished and can be tried again")
+	_k4_restock()
+	n_before = cooked.size()
+	_kc_cook(game, "gosariguk", "dotori")
+	var right: Dictionary = cooked[cooked.size() - 1][1] if cooked.size() > n_before else {}
+	check(bool(right["completed"]) and right["status"] == "full" and GameState.recipe_done_items("gosariguk") == ["dotori"], "the next try with a right item completes it (도토리)")
+
+	# After completing, an item that isn't right is refused and kept.
+	_k4_restock()
+	game.line_left = 0.0
+	_kc_start(game, "gosariguk")
+	_kc_add(game, "plant_gosari")
+	_kc_off_at(game, 10.0)
+	var meoru_before: int = GameState.inventory.count("plant_meoru")
+	check(gst.is_cooking() and gst.run.phase == "items", "(setup) the missing part's step is up")
+	check(gst.add_item("plant_meoru") == "refused" and GameState.inventory.count("plant_meoru") == meoru_before and gst.message == String(cook["texts"]["refused"]) and gst.run.phase == "items", "a wrong item is refused and kept after the recipe is completed")
+	check(gst.add_item("goguma") == "refused" and GameState.inventory.count("goguma") == 3, "...whatever it is")
+	check(gst.add_item("plant_ma") == "add", "a right item goes in (마 is as good as 도토리; both were always right)")
+	_kc_stir_to(game, 8.0)
+	_kc_press(game, "done")
+	var again: Dictionary = cooked[cooked.size() - 1][1]
+	check(again["status"] == "full" and GameState.recipe_done_items("gosariguk") == ["dotori"] and game.line_text() == "", "the dish is full; completing it again changes nothing and says nothing")
+	# The grey reason of a completed recipe may name what it needs: its part counts as given.
+	for id in camp["ingredients"]:
+		while GameState.inventory.count(String(id)) > 0:
+			GameState.inventory.remove(String(id))
+	GameState.inventory.add("plant_gosari")
+	var given: Dictionary = _k4_entry(gst, "gosariguk")
+	check(not bool(given["ok"]) and String(given["reason"]) == "Missing: one of 마, 도토리." and not bool(given["unfinished"]), "a completed recipe with neither held says what is missing, as for any given ingredient (%s)" % str(given["reason"]))
+	_k4_restock()
+
+	# ---- The page: the note's text as written, a line of its own under it.
+	GameState.recipes_done.clear()
+	_k4_restock()
+	_kc_cook(game, "beombeok", "plant_ma")
+	_kc_cook(game, "meoru_makgeolli", "plant_siromi")
+	var ledger_at: int = _k4_note_ids().find("camp_recipe_ledger")
+	window.size = Vector2i(900, 500)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(game.open_notebook("notebook_p1") and game.backpack.notebook_open, "(setup) the notebook opens at the fire")
+	game.backpack.book.page = ledger_at
+	game.backpack_hud.refresh()
+	await _settle_layout()
+	await _settle_layout()
+	game.backpack_hud.refresh()
+	var page_text: String = game.backpack_hud.notebook_text()
+	var added_text: String = game.backpack_hud.notebook_added_text()
+	check(page_text == Content.notes["camp_recipe_ledger"]["text"] and page_text == _k4_doc_block("camp_recipe_ledger"), "the ledger's page text is still the note as written")
+	check(added_text == "고구마범벅: 마\n머루 막걸리: 시로미", "the page adds a line for each recipe completed, the dish and the item that worked (%s)" % added_text.replace("\n", " / "))
+	var text_label: Label = game.backpack_hud.notebook_text_label()
+	var added_label: Label = game.backpack_hud.notebook_added_label()
+	var rule: Node = game.backpack_hud.find_child("AddedRule", true, false)
+	check(added_label.visible and rule != null and (rule as Control).visible and added_label.get_global_rect().position.y >= text_label.get_global_rect().end.y - 0.5 and added_label.get_theme_color("font_color") != text_label.get_theme_color("font_color"), "the added lines sit under the text, below a rule, in another ink")
+	# The page scrolls (small window), by key, pad and mouse.
+	var viewport: Viewport = game.get_viewport()
+	var scroll: ScrollContainer = game.backpack_hud.notebook_scroll_container()
+	var max_scroll: int = game.backpack_hud.notebook_scroll_max()
+	check(max_scroll > 0 and game.backpack_hud.notebook_scroll() == 0, "a long page scrolls and starts at its top (%d px to scroll)" % max_scroll)
+	_tap(viewport, KEY_S)
+	var by_key: int = game.backpack_hud.notebook_scroll()
+	check(by_key == int(Content.notebook["scroll_step"]), "the keyboard scrolls it by one step (%d)" % by_key)
+	viewport.push_input(_kc_pad_event(12, 0, true))
+	viewport.push_input(_kc_pad_event(12, 0, false))
+	var by_pad: int = game.backpack_hud.notebook_scroll()
+	check(by_pad == mini(2 * int(Content.notebook["scroll_step"]), max_scroll), "the pad's down scrolls it by another (%d)" % by_pad)
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	wheel.position = scroll.get_global_rect().get_center()
+	wheel.global_position = wheel.position
+	viewport.push_input(wheel)
+	await get_tree().process_frame
+	var by_mouse: int = game.backpack_hud.notebook_scroll()
+	check(by_mouse > by_pad or by_pad == max_scroll, "the mouse wheel scrolls it too (%d -> %d of %d)" % [by_pad, by_mouse, max_scroll])
+	while game.backpack_hud.notebook_scroll() < max_scroll and by_key < 200:
+		_tap(viewport, KEY_S)
+		by_key += 1
+	await _settle_layout()
+	check(game.backpack_hud.notebook_scroll() == max_scroll and added_label.get_global_rect().end.y <= scroll.get_global_rect().end.y + 1.0, "scrolled to the end, the added lines are inside the page")
+	# Another page: no added lines.
+	game.backpack.book.page = _k4_note_ids().find("camp_recipe_sirocha")
+	game.backpack_hud.refresh()
+	await _settle_layout()
+	check(game.backpack_hud.notebook_text() == Content.notes["camp_recipe_sirocha"]["text"] and game.backpack_hud.notebook_added_text() == "" and not added_label.visible and not (rule as Control).visible, "a page whose recipes need no guess shows no added line, and no rule")
+	game.backpack.book.page = _k4_note_ids().find("camp_recipe_ssanghwatang")
+	game.backpack_hud.refresh()
+	check(game.backpack_hud.notebook_added_text() == "" and game.note_added_lines("camp_recipe_ssanghwatang") == "", "a note whose recipe is not completed adds nothing")
+	check(game.note_added_lines("camp_recipe_ledger") == added_text and NotebookScript.new().page_added(GameState.inventory.items()) == "", "(and a notebook with no scene's lines adds none)")
+	game.close_backpack()
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	check(not get_tree().paused, "(the notebook closed; the tree runs again)")
+	# The one right item shows as its Korean name; two items are both named.
+	GameState.recipes_done.clear()
+	GameState.complete_recipe("ssanghwa_namul", ["plant_minari", "plant_gobi"])
+	check(game.note_added_lines("camp_recipe_ssanghwatang") == "쌍화탕 나물국: 미나리, 고비", "two items that worked are both named (%s)" % game.note_added_lines("camp_recipe_ssanghwatang"))
+	# No doc text for a completed version: the note's own text is untouched whatever completes.
+	check(Content.notes["camp_recipe_ssanghwatang"]["text"] == _k4_doc_block("camp_recipe_ssanghwatang"), "completing never rewrites a note's own text")
+	game.free()
+
+	# ---- Fernanda dead: the living traveler writes it down.
+	var dead_map: Node3D = await _k4_lit(true, true)
+	check(GameState.is_dead("fernanda") and not GameState.is_dead("nestor") and dead_map.scribe() == "nestor", "(setup) Fernanda arrived dead: the scribe is Nestor")
+	dead_map._on_dish_finished({"status": "full", "item": "dish_gosariguk", "recipe": "gosariguk", "completed": true, "right_items": ["plant_ma"], "wrong_missing": false, "steps": []}, 2)
+	check(GameState.is_recipe_done("gosariguk") and dead_map.line_text() == "Nestor wrote it down in the notebook.", "a recipe completed with Fernanda dead: the message names Nestor (%s)" % dead_map.line_text())
+	dead_map.free()
+
+	# ---- Restart, leaving the scene, a new hike.
+	var life: Node3D = await _k4_walk(7)
+	var pick: Dictionary = life.recipe_note_pickups[0]
+	await _k4_stand(life, GameState.controlled, pick["at"])
+	life.pick_nearest()
+	GameState.complete_recipe("gosariguk", ["plant_ma"])
+	check(GameState.inventory.count(pick["id"]) == 1 and GameState.is_recipe_done("gosariguk"), "(setup) a note was found and a recipe completed in this scene")
+	life._restart()
+	check(GameState.inventory.count(pick["id"]) == 0 and not GameState.is_recipe_done("gosariguk") and GameState.recipes_done.is_empty(), "Restart scene loses the found notes and the completions")
+	life.free()
+	var back: Node3D = await _k4_walk(7)
+	check(back.recipe_note_pickups.size() == back.layout["recipe_notes"].size() and back.known_recipes().is_empty(), "...and the notes lie on the ground again, the same ones (same seed)")
+	var again_pick: Dictionary = back.recipe_note_pickups[0]
+	await _k4_stand(back, GameState.controlled, again_pick["at"])
+	back.pick_nearest()
+	GameState.complete_recipe("gosariguk", ["dotori"])
+	GameState.store_pending_bank("k4a_next")
+	GameState.begin_scene("k4a_next")
+	check(GameState.inventory.count(again_pick["id"]) == 1 and GameState.recipe_done_items("gosariguk") == ["dotori"], "leaving the scene keeps what was found and completed")
+	GameState.restart_scene()
+	check(GameState.inventory.count(again_pick["id"]) == 1 and GameState.is_recipe_done("gosariguk"), "...it is then the next scene's start: a restart there keeps it")
+	back.free()
+	GameState.new_hike()
+	check(GameState.recipes_done.is_empty() and GameState.inventory.count(again_pick["id"]) == 0 and not GameState.is_recipe_done("gosariguk"), "a new hike clears them")
+	check(GameState.complete_recipe("sirocha", []) and not GameState.complete_recipe("sirocha", ["x"]) and GameState.recipe_done_items("sirocha").is_empty(), "(GameState) only the first completion counts")
+	GameState.new_hike()
+
+	window.size = old_size
+	Music.auto_advance = music_auto
+	GameState.two_player = false
+	_walk_restore()
+	_bare_hike()
+	_section_done("test_camp_k4a")
+
+
+func _k4_spots(layout: Dictionary) -> Array:
+	var out: Array = []
+	for entry in layout["recipe_notes"]:
+		out.append(entry["at"])
+	return out
+
+
+func _k4_entry(station, recipe_id: String) -> Dictionary:
+	for entry in station.recipes():
+		if entry["id"] == recipe_id:
+			return entry
+	return {}

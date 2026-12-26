@@ -101,7 +101,7 @@ func _signature() -> String:
 		var feed: Dictionary = station.feed_info()
 		parts.append("feed%s" % bool(feed.get("show", false)))
 		for entry in station.recipes():
-			parts.append("%s%s" % [entry["id"], entry["ok"]])
+			parts.append("%s%s%s" % [entry["id"], entry["ok"], entry["unfinished"]])
 	elif station.is_cooking():
 		parts.append(station.run.step_index)
 		parts.append(station.run.phase)
@@ -183,11 +183,29 @@ func _build_list() -> void:
 		var b := _button(String(list[i]["name"]), "recipe_%d" % i, int(_cfg["panel"]["row_size"]))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.set_meta("ok", bool(list[i]["ok"]))
+		if bool(list[i]["unfinished"]):  # a part of the recipe is still unknown: a "?" at the row's end
+			var mark := Label.new()
+			mark.name = "Mark"
+			mark.text = String(_cfg["texts"]["unknown_mark"])
+			mark.add_theme_font_override("font", FONT)
+			mark.add_theme_font_size_override("font_size", _px(float(_cfg["panel"]["row_size"])))
+			mark.add_theme_color_override("font_color", _color3(_cfg["panel"]["select"]))
+			mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+			mark.offset_left = -_px(30.0)
+			mark.offset_right = -_px(8.0)
+			b.add_child(mark)
 		var index: int = i
 		b.pressed.connect(func() -> void:
 			station.cursor = index
 			_act("interact"))
 		grid.add_child(b)
+	if list.is_empty():
+		var none := _label(int(_cfg["panel"]["row_size"]), _color3(_cfg["panel"]["grey"]))
+		none.name = "NoRecipes"
+		none.text = String(_cfg["texts"]["no_recipes"])
+		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_body.add_child(none)
 
 
 func _build_step() -> void:

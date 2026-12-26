@@ -65,8 +65,9 @@ static func hides_any(pitch_deg: float, at: Vector2, body: Dictionary, watch: Ar
 	return false
 
 
-## The whole layout: {"trees": [{at}], "rocks": [{at, size, depth, yaw}], "fuel": [{id, at}], "note": Vector2}.
-static func build(cfg: Dictionary, seed_value: int) -> Dictionary:
+## The whole layout: {"trees": [{at}], "rocks": [{at, size, depth, yaw}], "fuel": [{id, at}], "note": Vector2,
+## "recipe_notes": [{id, at}]}. `dead`: a traveler arrives dead (the recipe notes may then guarantee one).
+static func build(cfg: Dictionary, seed_value: int, dead := false) -> Dictionary:
 	var width := float(cfg["stage"]["width"])
 	var depth := float(cfg["stage"]["depth"])
 	var pitch := float(cfg["camera"]["pitch_deg"])
@@ -112,7 +113,8 @@ static func build(cfg: Dictionary, seed_value: int) -> Dictionary:
 		placed.append(at)
 		rocks.append({"at": at, "size": size, "depth": depth_scale, "yaw": yaw})
 	var fuel_found := _fuel(cfg, seed_value, trees, rocks)
-	return {"trees": trees, "rocks": rocks, "fuel": fuel_found, "fuel_reserve": _fuel_reserve(cfg, seed_value, trees, rocks, fuel_found), "note": note_at}
+	var reserve := _fuel_reserve(cfg, seed_value, trees, rocks, fuel_found)
+	return {"trees": trees, "rocks": rocks, "fuel": fuel_found, "fuel_reserve": reserve, "note": note_at, "recipe_notes": _recipe_notes(cfg, seed_value, trees, rocks, fuel_found, reserve, dead)}
 
 
 ## The fuel pickups: `count` seeded spots that pass fuel_spot_ok(), each an item of fuel.items (the
@@ -142,6 +144,47 @@ static func _fuel(cfg: Dictionary, seed_value: int, trees: Array[Dictionary], ro
 	var out: Array[Dictionary] = []
 	for i in spots.size():
 		out.append({"id": kinds[i], "at": spots[i]})
+	return out
+
+
+## K4a: which recipe notes lie on the ground this run: [{id, at}]. Between random.min and random.max of the pool
+## (seeded), and with `dead` and dead_guarantee.on the guaranteed note is always one of them. Each spot passes
+## fuel_spot_ok() against the fuel (spares included), the notes before it, the trees and the rocks: clear of the
+## ring, the pot spots, the corpses and the first note, and in plain sight. Drawn after the fuel, so
+## nothing else moves.
+static func _recipe_notes(cfg: Dictionary, seed_value: int, trees: Array[Dictionary], rocks: Array[Dictionary], main: Array[Dictionary], reserve: Array[Vector2], dead: bool) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var notes_cfg: Dictionary = cfg.get("recipe_notes", {})
+	if notes_cfg.is_empty():
+		return out
+	var pool: Array = (notes_cfg["random"]["pool"] as Array).duplicate()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 15485863 + 97
+	var count := mini(rng.randi_range(int(notes_cfg["random"]["min"]), int(notes_cfg["random"]["max"])), pool.size())
+	for i in range(pool.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var swap = pool[i]
+		pool[i] = pool[j]
+		pool[j] = swap
+	var ids: Array = pool.slice(0, count)
+	var guarantee: Dictionary = notes_cfg.get("dead_guarantee", {})
+	if dead and bool(guarantee.get("on", false)) and not ids.has(guarantee["note"]) and count > 0:
+		ids[count - 1] = guarantee["note"]
+	var fuel_cfg: Dictionary = cfg["fuel"]
+	var width := float(cfg["stage"]["width"])
+	var depth := float(cfg["stage"]["depth"])
+	var edge := float(fuel_cfg["edge_m"])
+	var others: Array[Vector2] = []
+	for entry in main:
+		others.append(entry["at"])
+	others.append_array(reserve)
+	var attempts := 0
+	while out.size() < count and attempts < int(cfg["layout"]["tries"]):
+		attempts += 1
+		var at := Vector2(rng.randf_range(edge, width - edge), rng.randf_range(-depth / 2.0 + edge, depth / 2.0 - edge))
+		if fuel_spot_ok(cfg, at, others, trees, rocks):
+			out.append({"id": String(ids[out.size()]), "at": at})
+			others.append(at)
 	return out
 
 

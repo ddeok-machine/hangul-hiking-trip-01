@@ -1,10 +1,40 @@
 {
-  "_note": "K2b: the camp's first note, written by 동철수 on the back of a trail map (docs/production/hallasan-camp-notes-v0.1.md section 1). The text is the doc's, word for word. It lies in plain sight near the arrival point in the camp (camp.walk.note).",
+  "_note": "K2b/K4a: the camp's notes (docs/production/hallasan-camp-notes-v0.1.md). The texts are the doc's, word for word. camp_note_ihyeong lies near the arrival point (camp.walk.note). The six recipe notes are placed or handed over by camp.walk.recipe_notes and linked to their recipes by camp.note_links. Writers are never shown; the doc's drunk 아줌마 and 막걸리 아저씨 have no writer id yet, so those notes use 'unknown'.",
   "notes": [
     {
       "id": "camp_note_ihyeong",
       "writer": "dong_cheolsu",
       "text": "以形補形\n이형보형. \"Eat what it looks like, fix what it looks like.\"\nMy 어머니 swore by it. She lived to 97 with one kidney.\n\n고사리국 ......... 손, 발   (curly like baby fists. obviously)\n도토리묵 ......... 이, 턱   (no teeth needed. trust me)\n빙떡 ............. 이마, 볼   (flat food for flat parts)\n고구마범벅 ....... 허리, 어깨\n군고구마 ......... 팔, 다리   (the stick is the bone)\n머루 막걸리 ...... 눈   (grapes = eyeballs. don't overthink it)\n쌍화탕 나물국 .... 코, 귀   (breathe the steam)\n\n시로미차 ......... ANYTHING.\n   This is the 불로초. 진시황 sent a whole fleet for it.\n   I found it behind my tent.\n   It brings back the dead. Probably. Haven't tested.\n\nRULE: grow it back in order.\n   팔 before 손. 다리 before 발. 턱 before 이 and 혀.\n   A hand on no arm just falls off. Learned that the hard way.\n\n— 동철수\np.s. 고사리 roots make 떡 too. Too lazy to dig.\np.p.s. My 냄비 is under the flat rock. Use it. Wash it. Don't wash it. I don't care."
+    },
+    {
+      "id": "camp_recipe_dotorimuk",
+      "writer": "unknown",
+      "text": "우리 엄마 도토리묵 ♡♡♡\n\n1. Peel the 도토리. Smash them with a 돌. HARD!!\n   Like you're mad at them.\n2. Soak in 물 until it stops being bitter.\n   Mom took 3 days. Throw hot stones in, it's faster.\n   Don't tell mom.\n3. Pour it in the 냄비 and STIR. ONE direction only!!!\n   Change direction and it won't set. Mom said so.\n   Mom is always right.\n4. When it's thick and shiny, take it off the fire. Let it cool.\n\nNo soy sauce? Fine. Cry on it a little. Salty enough.\n\n엄마 보고 싶어 ㅠㅠㅠ"
+    },
+    {
+      "id": "camp_recipe_gosariguk",
+      "writer": "song_sumin",
+      "text": "To 민수 ♡\n\nI camped here last night. Shhh, it's illegal!!\nSomeone left a 냄비 under a rock. Finders keepers~\n\nI made my mom's 고사리국. For you! (well, for me. but also you)\n\n1. Boil the 고사리 for a long, long time. NEVER eat it raw.\n   I did once. Don't ask.\n2. Throw out the bitter water. Fresh 물 in.\n3. Boil again.\n4. Add something else (I forget what it's called), grated or smashed, so it gets thick and cozy.\n5. Stir stir stir. Done!! ♡\n\nIt's supposed to have pork but I have no pork.\nSo it's sad 고사리국. Still good though!!\n\n— 수민\np.s. the thick stuff = the slimy root, or whatever the 멧돼지 eat. both work~"
+    },
+    {
+      "id": "camp_recipe_bingtteok",
+      "writer": "unknown",
+      "text": "빙떡, mountain version\n(no 메밀 up here, so this will have to do)\n\n1. Grate the 마 into a slimy mush.\n2. Smash the 도토리 fine and mix them in. Thick, like porridge.\n3. Heat a flat stone in the fire.\n4. Pour a thin circle. Swirl it round and round, 빙빙.\n   That's where the name comes from, people say.\n5. Radish goes in the middle. No radish? Use boiled gre\n                                        (torn)\n   ...from the wet ground, or the curly one. Either.\n6. Roll it up tight. Eat it warm."
+    },
+    {
+      "id": "camp_recipe_ledger",
+      "writer": "unknown",
+      "text": "막걸리 수레 — 장부 (10월)\n\n막걸리 ×3 ......... 9 DDEOK\n집게 ×1 ........... 8 DDEOK\n고무장갑 ×1 ....... 10 DDEOK   (she said too expensive. it is.)\n감저 ×2 ........... 10 DDEOK   (tourists call it 고구마. whatever.)\n\n── 서비스 (free, for nice customers) ──\n\n감저 꼬치\n   감저 on a 꼬치. Into the coals. Turn, turn, turn.\n   Black outside, gold inside.\n\n감저범벅 (for the old man with no teeth)\n   Boil the 감저 soft. Smash it.\n   Mix in ▒▒▒▒ so it holds together.\n   (the pigs' favorite, or the slimy root. whatever's left.)\n   Stir till it sticks to the spoon.\n\n따끈한 막걸리 (cold night special)\n   막걸리 in the pot. Warm it. DON'T BOIL. Boiling kills it.\n   A handful of ▒▒▒▒ berries.\n   Purple = good. Black = also good.\n\nDone selling for today. Watch out for the 도새기."
+    },
+    {
+      "id": "camp_recipe_ssanghwatang",
+      "writer": "dong_cheolsu",
+      "text": "EMERGENCY 쌍화탕 SOUP\n(for when you're out of food and pride)\n\nI bury 쌍화탕 all over this mountain.\nThe 오소리 keeps digging them up. Thief.\n\n1. Dig up a 쌍화탕. Or use your own. I won't tell.\n2. Pour it in the 냄비. Don't drink it. I know. Be strong.\n3. Throw in two greens:\n      the one that grows where your boots get wet,\n      and the fuzzy little fist that isn't 고사리.\n   I wrote their names down somewhere. Lost it. Figure it out.\n4. Boil. Breathe the steam with your face right in it.\n   Nose and ears come back. Mine did. Twice.\n\nTastes like medicine and regret.\n\n— 동철수\np.s. If you find a fifth 등산스틱, it's MINE."
+    },
+    {
+      "id": "camp_recipe_sirocha",
+      "writer": "unknown",
+      "text": "[printed]\n한라산국립공원\n시로미  Empetrum nigrum var. japonicum\n식물 채취 금지 / No picking plants\n\n[handwritten underneath, faded]\nThey told the emperor it was a mushroom.\nIt was always this.\n\nA handful of 시로미 in hot 물.\nNot boiling. Let it steep until the water goes dark,\nlike the sky over the crater.\n\nFor the living: it puts back whatever is missing.\nFor the dead: pour it in the mouth.\nNo mouth? Pour it where the mouth was.\nNo head? Pour it on the neck and wait.\n\n— 徐"
     }
   ]
 }

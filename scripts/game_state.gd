@@ -73,6 +73,11 @@ var _scene_start_carried: Dictionary = {}
 ## K2a: a seed a scene rolled this hike (scene id -> int), so a Restart scene lays the same scene out
 ## again (the camp's pot stays under the same rock). A new hike clears it.
 var scene_seeds: Dictionary = {}
+## K4a: the recipes whose missing part was guessed right (recipe id -> the item ids that worked). Gained in
+## a scene like the backpack: a restart or a death in the scene loses them, leaving the scene keeps them
+## (the bank carries them), a new hike clears them.
+var recipes_done: Dictionary = {}
+var _scene_start_recipes_done: Dictionary = {}
 
 
 func _ready() -> void:
@@ -121,6 +126,7 @@ func new_hike() -> void:
 	kits_given.clear()
 	guide_seen.clear()
 	scene_seeds.clear()
+	recipes_done.clear()
 	for entry in Content.starting_kit():  # the 수첩: in every scene-start snapshot, so never lost
 		inventory.add(entry["item"], entry["count"])
 	current_scene = ""
@@ -142,6 +148,7 @@ func begin_scene(scene_id: String) -> void:
 	_scene_start_inventory = inventory.snapshot()
 	_scene_start_tools = tools.snapshot()
 	_scene_start_carried = carried.duplicate(true)
+	_scene_start_recipes_done = recipes_done.duplicate(true)
 	# Saving goes here later (progress save per scene).
 
 
@@ -156,7 +163,7 @@ func store_pending_bank(target_id: String, carried_state: Dictionary = {}) -> vo
 			out[t] = _whole_traveler()
 		if String(out[t].get("death_cause", "")) != "":
 			units[t] = 0
-	pending_bank = {"units": units, "inventory": inventory.snapshot(), "tools": tools.snapshot(), "carried": out, "target": target_id}
+	pending_bank = {"units": units, "inventory": inventory.snapshot(), "tools": tools.snapshot(), "carried": out, "recipes_done": recipes_done.duplicate(true), "target": target_id}
 
 
 ## Nobody lost anything, nobody dead.
@@ -216,6 +223,8 @@ func _apply_pending_bank() -> void:
 		tools.restore(bank["tools"])
 	if bank.has("carried"):
 		carried = (bank["carried"] as Dictionary).duplicate(true)
+	if bank.has("recipes_done"):
+		recipes_done = (bank["recipes_done"] as Dictionary).duplicate(true)
 	for t in TRAVELERS:
 		hearts_changed.emit(t, heart_units[t])
 
@@ -233,6 +242,7 @@ func restart_scene() -> void:
 	inventory.restore(_scene_start_inventory)
 	tools.restore(_scene_start_tools)
 	carried = _scene_start_carried.duplicate(true)
+	recipes_done = _scene_start_recipes_done.duplicate(true)
 	for t in TRAVELERS:
 		hearts_changed.emit(t, heart_units[t])
 
@@ -308,6 +318,24 @@ func revive(traveler: String, units: int) -> bool:
 	traveler_revived.emit(traveler, heart_units[traveler])
 	Vibration.rumble(0.5, 350, Vibration.device_for(traveler))  # a revive completing
 	return true
+
+
+## K4a: the recipe's missing part was guessed right. Only the first time counts: true then, false if it
+## was done already. `items` are the item ids that worked.
+func complete_recipe(recipe_id: String, items: Array) -> bool:
+	if recipes_done.has(recipe_id):
+		return false
+	recipes_done[recipe_id] = items.duplicate()
+	return true
+
+
+func is_recipe_done(recipe_id: String) -> bool:
+	return recipes_done.has(recipe_id)
+
+
+## The item ids that worked in a completed recipe ([] if it is not).
+func recipe_done_items(recipe_id: String) -> Array:
+	return (recipes_done.get(recipe_id, []) as Array).duplicate()
 
 
 ## K2a: the traveler carries a death_cause (a corpse). Dead is for good; downed is not.
