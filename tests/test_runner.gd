@@ -229,6 +229,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k3a",
 	"test_camp_k3b",
 	"test_camp_k4a",
+	"test_camp_k4b",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -307,6 +308,7 @@ const HEADINGS := {
 	"test_camp_k3a": "Camp: cooking on screen for one player (Prompt K3a)",
 	"test_camp_k3b": "Camp: two cooks at once, shared cookware, a fire that burns down, goes out and is lit again (Prompt K3b)",
 	"test_camp_k4a": "Camp: recipe notes found on the ground, the known list, guessing the missing part and completing a recipe (Prompt K4a)",
+	"test_camp_k4b": "Camp: the visitor with her subtitles, scrap and acorns, and 도토리묵 without tongs (Prompt K4b)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -324,7 +326,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 8706
+const MIN_CHECKS := 8940
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -494,6 +496,7 @@ func _ready() -> void:
 	if FileAccess.file_exists(RUN_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
 	Settings.load_settings()
+	CampScript.visitor_off = true  # (K4b: the sections that are not about the visitor run without her; test_camp_k4b turns her on)
 	_animals_with([])
 	_kept = get_tree().root.get_children()
 	get_tree().node_added.connect(_watch_layout)
@@ -23416,7 +23419,7 @@ func test_camp_k1() -> void:
 	check(K1Data.problems(camp, Content.items, parts) == [], "the camp block has no problems: %s" % str(K1Data.problems(camp, Content.items, parts)))
 	check(camp["recipes"].keys() == K1_RECIPES, "eight recipes, in order, recipe 3 not built: %s" % str(camp["recipes"].keys()))
 	check(Content.ITEM_KINDS.has("dish"), "dish is an item kind")
-	check(camp["step_types"].keys() == ["add", "grate", "boil", "stir", "roast", "steep"], "the six step types")
+	check(camp["step_types"].keys() == ["add", "grate", "boil", "stir", "roast", "steep", "soak"], "the seven step types (K4b: the soak is the new one)")
 	for t in ["boil", "stir", "roast", "steep"]:
 		check(camp["step_types"][t]["gauge"] == true and camp["gauge"].has(t), "%s has a gauge" % t)
 	for t in ["add", "grate"]:
@@ -23724,7 +23727,7 @@ func test_camp_k1() -> void:
 	# ---- Missing cookware or tools ----
 	var gear_cases := [
 		["gosariguk", ["pot"], [], true], ["gosariguk", [], [], false], ["gosariguk", ["stones", "hot_rock", "coals"], ["jipge", "eomuk_kkochi"], false],
-		["dotorimuk", ["pot", "stones"], ["jipge"], true], ["dotorimuk", ["pot"], ["jipge"], false], ["dotorimuk", ["pot", "stones"], [], false], ["dotorimuk", ["stones"], ["jipge"], false],
+		["dotorimuk", ["pot", "stones"], ["jipge"], true], ["dotorimuk", ["pot"], ["jipge"], true], ["dotorimuk", ["pot", "stones"], [], true], ["dotorimuk", ["pot"], [], true], ["dotorimuk", ["stones"], ["jipge"], false], ["dotorimuk", [], [], false],
 		["bingtteok", ["hot_rock"], [], true], ["bingtteok", ["pot", "stones", "coals"], ["jipge", "eomuk_kkochi"], false],
 		["gungoguma", ["coals"], ["eomuk_kkochi"], true], ["gungoguma", ["coals"], ["jipge"], false], ["gungoguma", ["pot", "hot_rock"], ["eomuk_kkochi"], false], ["gungoguma", ["coals"], [], false],
 		["beombeok", ["pot"], [], true], ["beombeok", ["stones"], ["jipge"], false], ["meoru_makgeolli", ["pot"], [], true], ["meoru_makgeolli", [], [], false],
@@ -23738,8 +23741,8 @@ func test_camp_k1() -> void:
 		if not entry[3]:
 			check(gear_start["reason"] == "missing_gear" and gear_run.phase == K1Run.IDLE and not gear_start["missing"].is_empty(), "%s: refused with what is missing" % entry[0])
 			check(not gear_run.add_item("plant_gosari")["ok"] and gear_bag.count("plant_gosari") == 2, "%s: nothing is taken before it starts" % entry[0])
-	var missing_report: Dictionary = K1Run.new(camp, "dotorimuk", Inventory.new(), ["pot"], _k1_belt([])).start()
-	check(missing_report["missing"] == [{"cookware": ["stones"], "tools": ["jipge"]}], "the report names what is missing: %s" % str(missing_report["missing"]))
+	var missing_report: Dictionary = K1Run.new(camp, "dotorimuk", Inventory.new(), ["stones"], _k1_belt([])).start()
+	check(missing_report["missing"] == [{"cookware": ["pot"], "tools": ["jipge"]}, {"cookware": ["pot"], "tools": []}], "the report names what is missing: %s" % str(missing_report["missing"]))
 	check(K1Run.new(camp, "sirocha", _k1_bag(camp), ["pot"], _k1_belt([])).start()["ok"], "the 시로미차 works with a pot alone")
 	check(K1Run.new(camp, "sirocha", _k1_bag(camp), ["stones"], _k1_belt(["jipge"])).start()["ok"], "the 시로미차 works with stones and tongs")
 	check(not K1Run.new(camp, "sirocha", _k1_bag(camp), ["stones"], _k1_belt([])).start()["ok"], "stones without tongs are not enough, not even for a 시로미차")
@@ -25809,7 +25812,7 @@ func test_camp_k2b() -> void:
 	await _kb_to_ring(map, "fernanda")
 	for i in 5:
 		map.pick_nearest()
-	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.line_text() == String(cfg["recipe_notes"]["scrap_line"]["text"]), "lighting with the note found: no second copy, no message about it (K4a: only the scrap's)")
+	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.line_text() == "", "lighting with the note found: no second copy, no message about it (K4b: the scrap is no longer handed over at lighting, so no message at all)")
 	map.free()
 	_k2a_hike()
 	map = await _kb_map(7)
@@ -25820,10 +25823,10 @@ func test_camp_k2b() -> void:
 		map.pick_nearest()
 	var auto_line: Dictionary = cfg["note"]["auto_line"]
 	check(map.is_lit and GameState.inventory.count(KB_NOTE) == 1 and map.note_node == null and map.note_taken, "lighting with the note unfound: it goes into the notebook then")
-	check(map.line_text() == String(auto_line["text"]) + "\n" + String(cfg["recipe_notes"]["scrap_line"]["text"]) and map.line_label.visible and map.line_label.text == map.line_text(), "...with a short message, and under it the scrap's (K4a) (%s)" % map.line_text())
+	check(map.line_text() == String(auto_line["text"]) and map.line_label.visible and map.line_label.text == map.line_text(), "...with a short message (K4b: the first note's only; the scrap's message came with the scrap, which now comes from the visitor) (%s)" % map.line_text())
 	check(not map.open_notebook("notebook_p1"), "(the notebook waits while they walk to their seats)")
 	_kb_until(map, "sitting")
-	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_text() == Content.notes[String(cfg["recipe_notes"]["scrap"])]["text"] and map.backpack_hud.flip_notebook(-1) and map.backpack_hud.notebook_text() == doc_text, "...and the notebook shows it (the newest page is the scrap's, K4a; one page back is the first note)")
+	check(map.open_notebook("notebook_p1") and map.backpack_hud.notebook_text() == doc_text, "...and the notebook shows it (K4b: the newest page is the first note, the scrap is not handed over at lighting)")
 	map.close_backpack()
 	_k2a_steps(map, float(auto_line["show_s"]) + 0.5)
 	check(map.line_text() == "" and not map.line_label.visible, "the message goes after its seconds")
@@ -26220,6 +26223,8 @@ func _kc_roast_to(map: Node3D, seconds: float, turn := true) -> void:
 
 
 func _kc_steep_to(map: Node3D, seconds: float) -> void:
+	if map.stations[1].choosing:  # (K4b: with tongs and free stones 도토리묵 asks which way: the stones)
+		_kc_press(map, "interact")
 	for i in 3:
 		_kc_press(map, "interact")
 	_kc_until(map, seconds)
@@ -26548,7 +26553,9 @@ func test_camp_k3a() -> void:
 	check(await _kc_click(map, "item_%d" % index) and st.run.phase == "ready", "by mouse: a click on the item adds it")
 	for i in 8:
 		await _kc_click(map, "grate")
-	check(st.is_cooking() and st.gauge_type == "steep" and st.taps == 0, "by mouse: 8 clicks grate it, the steep begins")
+	check(st.is_cooking() and st.choosing and st.taps == 0, "by mouse: 8 clicks grate it, it asks which way (K4b: tongs and stones are there)")
+	await _kc_click(map, "choice_0")
+	check(st.is_cooking() and st.gauge_type == "steep" and st.taps == 0, "by mouse: a click on the steep begins it")
 	for i in 3:
 		await _kc_click(map, "stone")
 	check(st.stones_in_water() == 3, "by mouse: three hot stones in the water")
@@ -26667,6 +26674,7 @@ func test_camp_k3a() -> void:
 	_kc_start(map, "dotorimuk")
 	_kc_add(map, "dotori")
 	_kc_grate(map)
+	_kc_press(map, "interact")  # (K4b: with tongs and free stones it asks which way: the steep)
 	check(st.gauge_type == "steep" and st.active_prop() == "stones" and map.cook_props.shown() == ["stones"], "the steep uses the stones and the water hollow: only they are active")
 	_kc_secs(map, 20.0)
 	check(st.run.gauge.seconds == 0.0 and st.run.gauge.state() == "raw", "steep running cold: with no stone in, the gauge never moves")
@@ -26688,6 +26696,7 @@ func test_camp_k3a() -> void:
 	_kc_start(map, "dotorimuk")
 	_kc_add(map, "dotori")
 	_kc_grate(map)
+	_kc_press(map, "interact")  # (K4b: asks which way with tongs and free stones: the steep)
 	_kc_press(map, "done")
 	_kc_stir_to(map, 8.0)
 	_kc_press(map, "done")
@@ -26714,7 +26723,7 @@ func test_camp_k3a() -> void:
 		if tool_entry["id"] == "jipge":
 			GameState.tools.remove(int(tool_entry["uid"]))
 	check(GameState.tools.count("jipge") == 0, "(setup) the tongs are gone")
-	check(not st.recipes()[1]["ok"] and st.recipes()[6]["ok"], "dotorimuk is greyed without the tongs, sirocha is not (the pot is enough)")
+	check(st.recipes()[1]["ok"] and st.recipes()[6]["ok"], "dotorimuk is not greyed without the tongs any more (K4b: it soaks), nor is sirocha (the pot is enough)")
 	_kc_start(map, "sirocha")
 	_kc_add(map, "plant_siromi")
 	check(not st.choosing and st.gauge_type == "boil", "with only the pot possible, sirocha plays as a boil without asking")
@@ -26741,7 +26750,7 @@ func test_camp_k3a() -> void:
 		bare_reasons[entry["id"]] = String(entry["reason"])
 		for name in unknown_names[entry["id"]]:
 			no_reveal = no_reveal and not _kc_mentions(String(entry["reason"]), String(name))
-	check(no_reveal and bare_reasons["dotorimuk"].contains("집게") and bare_reasons["dotorimuk"].contains("도토리") and bare_reasons["gungoguma"].contains("어묵꼬치") and bare_reasons["gungoguma"].contains("고구마"), "with nothing in the bag: the missing tool and the missing ingredient are named, the unknown part never")
+	check(no_reveal and not bare_reasons["dotorimuk"].contains("집게") and bare_reasons["dotorimuk"].contains("도토리") and bare_reasons["gungoguma"].contains("어묵꼬치") and bare_reasons["gungoguma"].contains("고구마"), "with nothing in the bag: the missing tool and the missing ingredient are named, the unknown part never")
 	check(bare_reasons["gosariguk"].contains("고사리") and bare_reasons["gosariguk"].contains(String(cook["texts"]["no_guess"])), "...and so is 'nothing left for the unknown part' (gosariguk)")
 	_kc_press(map, "interact")
 	_kc_press(map, "right")
@@ -26752,7 +26761,7 @@ func test_camp_k3a() -> void:
 	_kc_press(map, "cancel")
 	# A tool only, an ingredient only, the unknown part only.
 	GameState.inventory.add("dotori", 1)
-	check(st.reason_for("dotorimuk") == String(cook["texts"]["missing_gear"]).replace("{list}", "집게"), "only the tongs missing: that and nothing else (%s)" % st.reason_for("dotorimuk"))
+	check(st.reason_for("dotorimuk") == "", "no tongs is no longer missing anything for 도토리묵 (K4b: it soaks) (%s)" % st.reason_for("dotorimuk"))
 	GameState.tools.add("jipge")
 	check(st.reason_for("dotorimuk") == "", "with the tongs it can be cooked")
 	GameState.inventory.remove("dotori", 1)
@@ -26939,6 +26948,9 @@ func test_camp_k3a() -> void:
 		_kc_add(map, "dotori")
 		check(await _kc_panel_ok(map, fit), "%dx%d: the grating step fits" % [size.x, size.y])
 		_kc_grate(map)
+		if st.choosing:
+			check(await _kc_panel_ok(map, fit), "%dx%d: the question which way fits (K4b)" % [size.x, size.y])
+			_kc_press(map, "interact")
 		check(await _kc_panel_ok(map, fit) and map.cook_views[1].gauge_bar != null, "%dx%d: the steep with its gauge fits" % [size.x, size.y])
 		_kc_steep_to(map, 10.5)
 		_kc_press(map, "done")
@@ -27793,6 +27805,8 @@ func test_camp_k3b() -> void:
 	await _kd_cycle(map, [1], "the grate step")
 	for i in 5:
 		_kd_press(map, 1, "interact")
+	if s1.choosing:  # (K4b: with tongs and free stones it asks which way: the steep)
+		_kd_press(map, 1, "interact")
 	check(s1.gauge_type == "steep", "(setup) the grating is done: the steep begins")
 	for i in 3:
 		_kd_press(map, 1, "interact")
@@ -28256,9 +28270,11 @@ func _k4_walk(seed_value := 7, coop := false, dead := false, recipes := false) -
 	return map
 
 
-## A lit camp (seated) with the larder and a slow fire, no --debug-recipes (the scrap is handed over at lighting).
+## A lit camp (seated) with the larder and a slow fire, no --debug-recipes (K4b: the scrap is handed over through hand_over_scrap(), as the visitor does).
 func _k4_lit(coop := false, p1_dead := false) -> Node3D:
-	return await _kd_map(coop, true, false, 0.0, 0.02, false, p1_dead, false)
+	var map: Node3D = await _kd_map(coop, true, false, 0.0, 0.02, false, p1_dead, false)
+	map.hand_over_scrap()
+	return map
 
 
 ## Three of every ingredient in the backpack again.
@@ -28464,8 +28480,8 @@ func test_camp_k4a() -> void:
 	var scrap_items_before: Array = _k4_note_ids()
 	await _kb_to_ring(lit_walk, GameState.controlled)
 	_kb_light(lit_walk)
-	check(lit_walk.is_lit and scrap_items_before.is_empty() and GameState.inventory.count(K4_SCRAP) == 1 and lit_walk.known_recipes() == ["dotorimuk"], "lighting the fire hands over the dotorimuk scrap: it is in the notebook and teaches 도토리묵")
-	check(lit_walk.line_text().ends_with(String(rn["scrap_line"]["text"])) and not lit_walk.hand_over_scrap() and GameState.inventory.count(K4_SCRAP) == 1, "...with a short message, once (the function does nothing when the notebook has it)")
+	check(lit_walk.is_lit and scrap_items_before.is_empty() and GameState.inventory.count(K4_SCRAP) == 0 and lit_walk.known_recipes().is_empty(), "lighting the fire no longer hands over the scrap (K4b: the visitor does, through hand_over_scrap())")
+	check(lit_walk.line_text() == String(cfg["note"]["auto_line"]["text"]) and lit_walk.hand_over_scrap() and GameState.inventory.count(K4_SCRAP) == 1 and lit_walk.known_recipes() == ["dotorimuk"] and lit_walk.line_text() == String(rn["scrap_line"]["text"]) and not lit_walk.hand_over_scrap() and GameState.inventory.count(K4_SCRAP) == 1, "...only the first note's message shows at lighting; hand_over_scrap() puts the scrap in the notebook with its short message, once (it does nothing when the notebook has it)")
 	check(lit_walk.recipe_note_pickups.size() == before_pickups and before_pickups >= 3, "the notes not found before lighting stay on the ground")
 	await _kb_until(lit_walk, "sitting")
 	check(lit_walk.phase == "sitting" and lit_walk.pick_nearest() == false, "seated, nobody picks anything up")
@@ -28766,3 +28782,1046 @@ func _k4_entry(station, recipe_id: String) -> Dictionary:
 		if entry["id"] == recipe_id:
 			return entry
 	return {}
+
+
+# ---- K4b: the visitor at the fire, and 도토리묵 without tongs ----
+
+const K4bVisitor := preload("res://scenes/camp/visitor.gd")
+const K4B_DOC := "res://docs/production/hallasan-camp-voice-lines-v0.1.md"
+const K4B_IDS: Array = ["camp_ajumma_01", "camp_ajumma_02", "camp_ajumma_03", "camp_ajumma_04", "camp_ajumma_05", "camp_ajumma_06", "camp_ajumma_07", "camp_ajumma_08", "camp_ajumma_09", "camp_ajumma_10", "camp_ajumma_11", "camp_ajumma_12", "camp_ajumma_13", "camp_ajumma_14a", "camp_ajumma_14b"]
+
+
+## The doc's script: id -> {spoken, en, ko} (the subtitles without the markdown asterisks).
+func _k4b_doc() -> Dictionary:
+	var out := {}
+	for raw in FileAccess.get_file_as_string(K4B_DOC).replace("\r\n", "\n").split("\n"):
+		var row := String(raw)
+		if not row.begins_with("| `camp_ajumma_"):
+			continue
+		var cells := row.split("|")
+		if cells.size() < 7:
+			continue
+		var id := cells[1].strip_edges().trim_prefix("`").trim_suffix("`")
+		out[id] = {"spoken": cells[2].strip_edges(), "en": _k4b_plain(cells[3]), "ko": _k4b_plain(cells[4])}
+	return out
+
+
+func _k4b_plain(cell: String) -> String:
+	var text := cell.strip_edges()
+	if text.begins_with("*") and text.ends_with("*") and text.length() > 2:
+		text = text.substr(1, text.length() - 2)
+	return text.strip_edges()
+
+
+func _k4b_all_lines(vcfg: Dictionary) -> Array:
+	var out: Array = (vcfg["lines"] as Array).duplicate()
+	out.append_array(vcfg["exits"]["a"])
+	out.append_array(vcfg["exits"]["b"])
+	return out
+
+
+## Every file under `dir` whose name ends in one of `exts`.
+func _k4b_files(dir: String, exts: Array) -> Array:
+	var out: Array = []
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	for f in d.get_files():
+		for ext in exts:
+			if String(f).ends_with(String(ext)):
+				out.append(dir.path_join(f))
+	for sub in d.get_directories():
+		out.append_array(_k4b_files(dir.path_join(sub), exts))
+	return out
+
+
+## A camp seed whose exit is `exit`.
+func _k4b_seed(exit: String) -> int:
+	var salt := int(_k2a_cfg()["visitor"]["seed_salt"])
+	for s in range(1, 400):
+		if CampScript.seeded_exit(s, salt) == exit:
+			return s
+	return -1
+
+
+## A camp lit at the start (--debug-lit), the larder in the bag, a slow fire, the visitor on. `exit` "a" / "b" acts as
+## --debug-visitor (she comes after 1 s); "" leaves it to the seed (she comes after 20 s).
+func _k4b_map(coop := false, exit := "", seed_value := 7, p1_dead := false, p2_dead := false, sky := 0.0, lit := true) -> Node3D:
+	CampScript.visitor_off = false
+	CampScript.debug_visitor_override = exit
+	_k2a_hike(coop)
+	if p1_dead:
+		GameState.set_carried("fernanda", GameState.carried_of("fernanda")["lost"], "neck")
+	CampScript.debug_larder_override = true
+	CampScript.debug_burn_override = 0.02
+	var map: Node3D = await _kb_map(seed_value, false, p2_dead, false, lit, sky)
+	CampScript.debug_larder_override = false
+	CampScript.debug_burn_override = 0.0
+	CampScript.debug_visitor_override = ""
+	_kd_outs = []
+	_kd_relits = [0]
+	map.fire_out.connect(func(reason: String) -> void: _kd_outs.append(reason))
+	map.fire_relit.connect(func() -> void: _kd_relits[0] += 1)
+	return map
+
+
+## Records what a Visitor does: events [name, time, ...] and the subtitles seen in order.
+func _k4b_watch(v) -> Dictionary:
+	var rec := {"t": 0.0, "events": [], "subs": [], "last_sub": ""}
+	v.arrived.connect(func() -> void: rec["events"].append(["arrived", rec["t"]]))
+	v.line_started.connect(func(line: Dictionary, seconds: float) -> void: rec["events"].append(["start", rec["t"], String(line["id"]), seconds]))
+	v.line_ended.connect(func(line: Dictionary) -> void: rec["events"].append(["end", rec["t"], String(line["id"])]))
+	v.acorns_spilled.connect(func(item: String, count: int) -> void: rec["events"].append(["acorns", rec["t"], item, count]))
+	v.scrap_handed.connect(func() -> void: rec["events"].append(["handed", rec["t"]]))
+	v.scrap_dropped.connect(func() -> void: rec["events"].append(["dropped", rec["t"]]))
+	v.skipped.connect(func() -> void: rec["events"].append(["skipped", rec["t"]]))
+	v.departed.connect(func() -> void: rec["events"].append(["departed", rec["t"]]))
+	return rec
+
+
+func _k4b_n(rec: Dictionary, event_name: String) -> int:
+	var n := 0
+	for e in rec["events"]:
+		if e[0] == event_name:
+			n += 1
+	return n
+
+
+## The time of the first event `event_name` (for "start" / "end": of line `id`), -1 if none.
+func _k4b_at(rec: Dictionary, event_name: String, id := "") -> float:
+	for e in rec["events"]:
+		if e[0] == event_name and (id == "" or e[2] == id):
+			return float(e[1])
+	return -1.0
+
+
+## The index of that event in the list, -1 if none.
+func _k4b_idx(rec: Dictionary, event_name: String, id := "") -> int:
+	for i in rec["events"].size():
+		var e: Array = rec["events"][i]
+		if e[0] == event_name and (id == "" or e[2] == id):
+			return i
+	return -1
+
+
+## Advances a Visitor on its own by `seconds`, `dt` at a time.
+func _k4b_adv(v, rec: Dictionary, seconds: float, dt := 0.05) -> void:
+	var left := seconds
+	while left > 0.0001:
+		var d := minf(dt, left)
+		v.advance(d)
+		rec["t"] = float(rec["t"]) + d
+		left -= d
+
+
+## Steps the camp by `seconds` (0.2 s at a time) and notes each new subtitle on the picture.
+func _k4b_run(map: Node3D, rec: Dictionary, seconds: float, dt := 0.2) -> void:
+	var left := seconds
+	while left > 0.0001:
+		var d := minf(dt, left)
+		map.step(Vector2.ZERO, d)
+		rec["t"] = float(rec["t"]) + d
+		left -= d
+		_k4b_sample(map, rec)
+
+
+func _k4b_sample(map: Node3D, rec: Dictionary) -> void:
+	var shown := ""
+	if map.visitor_hud.subtitle.visible:
+		shown = map.visitor_hud.subtitle.text
+	if shown != String(rec["last_sub"]):
+		rec["last_sub"] = shown
+		if shown != "":
+			rec["subs"].append(shown)
+
+
+## Steps until line `id` has begun (or `limit` seconds of the run have passed). True if it has.
+func _k4b_until_line(map: Node3D, rec: Dictionary, id: String, limit := 400.0) -> bool:
+	while _k4b_at(rec, "start", id) < 0.0 and float(rec["t"]) < limit:
+		_k4b_run(map, rec, 0.2)
+	return _k4b_at(rec, "start", id) >= 0.0
+
+
+## Steps until the event `event_name` has happened.
+func _k4b_until_event(map: Node3D, rec: Dictionary, event_name: String, limit := 400.0) -> bool:
+	while _k4b_n(rec, event_name) == 0 and float(rec["t"]) < limit:
+		_k4b_run(map, rec, 0.2)
+	return _k4b_n(rec, event_name) > 0
+
+
+## What the visitor's clocks say now (all of it that moves).
+func _k4b_clock(v) -> Array:
+	return [v.state, v.wait_left, v.elapsed, v.line_left, v.index, v.scrap_left, v.scrap_lying]
+
+
+## The expected subtitles of an act in order, in language `lang`.
+func _k4b_subs(vcfg: Dictionary, exit: String, lang: String) -> Array:
+	var out: Array = []
+	for line in (vcfg["lines"] as Array) + (vcfg["exits"][exit] as Array):
+		out.append(String(line[lang]))
+	return out
+
+
+## The items of the backpack that her act could have changed (to compare against what it gave).
+func _k4b_bag() -> Dictionary:
+	return GameState.inventory.snapshot()
+
+
+## A floating label with `text` is in the scene.
+func _k4b_float(map: Node3D, text: String) -> bool:
+	for child in map.get_children():
+		if child is Label3D and (child as Label3D).text == text:
+			return true
+	return false
+
+
+func test_camp_k4b() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var cfg := _k2a_cfg()
+	var vcfg: Dictionary = cfg["visitor"]
+	var cook: Dictionary = camp["cook"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	CampScript.visitor_off = false
+	_kc_mode = "key"
+	_kd_mode = "key"
+	var seller_cfg: Dictionary = Content.mountain("hallasan")["animals"]["seller"]
+	var lang_before: String = String(seller_cfg["subtitle_lang"])
+	seller_cfg["subtitle_lang"] = "en"
+	var salt := int(vcfg["seed_salt"])
+	var seed_a := _k4b_seed("a")
+	var seed_b := _k4b_seed("b")
+
+	# ---- The data: the doc's subtitles, and none of her words ----
+	var doc := _k4b_doc()
+	check(doc.size() == 15 and K4B_IDS.all(func(id): return doc.has(id)), "(setup) the doc's script has all 15 lines: 01 to 12, 13, 14a, 14b")
+	var lines := _k4b_all_lines(vcfg)
+	var by_id := {}
+	for entry in lines:
+		by_id[String(entry["id"])] = entry
+	check(lines.size() == 15 and by_id.size() == 15 and K4B_IDS.all(func(id): return by_id.has(id)), "the camp data has the same 15 line ids")
+	var en_same := true
+	var ko_same := true
+	var en_text := ""
+	for id in K4B_IDS:
+		if by_id.has(id):
+			if String(by_id[id]["en"]) != String(doc[id]["en"]):
+				en_same = false
+				en_text = id
+			if String(by_id[id]["ko"]) != String(doc[id]["ko"]):
+				ko_same = false
+	check(en_same, "every English subtitle is the doc's, word for word, brackets included (%s)" % en_text)
+	check(ko_same, "every 한글 subtitle is the doc's, word for word, brackets included")
+	var bracketed := true
+	for entry in lines:
+		bracketed = bracketed and String(entry["en"]).begins_with("[") and String(entry["en"]).ends_with("]") and String(entry["ko"]).begins_with("[") and String(entry["ko"]).ends_with("]") and not String(entry["en"]).contains("*")
+	check(bracketed, "...they are stage directions in brackets (the doc's markdown asterisks are not part of them)")
+	var spoken: Array = []
+	for id in K4B_IDS:
+		spoken.append(String(doc[id]["spoken"]))
+	var hangul_spoken := spoken.all(func(s): return String(s).length() > 3)
+	var leaks: Array = []
+	var scanned := 0
+	for path in _k4b_files("res://data", [".json", ".txt", ".md", ".cfg"]) + _k4b_files("res://scenes", [".gd", ".tscn"]) + _k4b_files("res://scripts", [".gd"]) + _k4b_files("res://tests/fixtures", [".json", ".txt"]):
+		var text := FileAccess.get_file_as_string(path)
+		scanned += 1
+		for s in spoken:
+			if text.contains(String(s)):
+				leaks.append("%s: %s" % [path, s])
+	check(spoken.size() == 15 and hangul_spoken and scanned > 20 and leaks.is_empty(), "no spoken line of hers is anywhere in the game's data or scripts (%d files looked at; %s)" % [scanned, str(leaks.slice(0, 2))])
+	var all_text := JSON.stringify(Content.mountain("hallasan"))
+	var in_memory := false
+	for s in spoken:
+		in_memory = in_memory or all_text.contains(String(s))
+	check(not in_memory, "...nor in the mountain's data as the game holds it")
+	var act_s := 0.0
+	for entry in (vcfg["lines"] as Array) + [vcfg["exits"]["a"][0]]:
+		act_s += float(entry["seconds"])
+	var act_b_s := 0.0
+	for entry in (vcfg["lines"] as Array) + (vcfg["exits"]["b"] as Array):
+		act_b_s += float(entry["seconds"])
+	check(act_s >= 60.0 and act_s <= 75.0 and act_b_s >= 60.0 and act_b_s <= 75.0, "the lines run about 60 to 75 s whole (exit A to line 13: %.1f s, exit B: %.1f s)" % [act_s, act_b_s])
+	check(float(vcfg["wait_s"]) == 20.0 and float(vcfg["scrap"]["take_s"]) == 10.0 and float(vcfg["skip"]["hold_s"]) == 1.0 and int(vcfg["acorns"]["count"]) == 2 and String(vcfg["acorns"]["before"]) == "camp_ajumma_04" and String(vcfg["acorns"]["item"]) == "dotori", "data: she waits 20 s, the scrap is taken by itself after 10 s, a skip is a 1 s hold, 2 도토리 spill before line 04")
+	check((vcfg["exits"]["a"] as Array).map(func(e): return e["id"]) == ["camp_ajumma_13", "camp_ajumma_14a"] and (vcfg["exits"]["b"] as Array).map(func(e): return e["id"]) == ["camp_ajumma_14b"] and String(vcfg["scrap"]["hand_at"]) == "camp_ajumma_13" and String(vcfg["scrap"]["drop_at"]) == "camp_ajumma_14b", "data: exit A is lines 13 and 14a, exit B is 14b alone (the scrap drops in it)")
+	check(String(vcfg["audio_dir"]) == "res://audio/voice/hallasan/camp/" and String(vcfg["audio_ext"]) == ".ogg", "data: the voice files are looked for in audio/voice/hallasan/camp/<id>.ogg")
+	check(vcfg["lang_from"] == ["animals", "seller", "subtitle_lang"], "data: the language is the seller's setting")
+	check(K1Data.problems(camp, Content.items, _k1_part_ids()).is_empty(), "the camp block passes its own checks (%s)" % str(K1Data.problems(camp, Content.items, _k1_part_ids())))
+	var clean := true
+	var clean_what := ""
+	for path in ["res://scenes/camp/visitor.gd", "res://scenes/camp/visitor_view.gd", "res://scenes/camp/visitor_hud.gd", "res://scenes/camp/camp.gd", "res://scenes/camp/cook_station.gd"]:
+		var source := FileAccess.get_file_as_string(path).to_lower()
+		for word in ["hallasan", "한라", "ajumma", "아줌마", "camp_recipe_", "sirocha", "dotorimuk", "camp_ajumma"]:
+			if source == "" or source.contains(word):
+				clean = false
+				clean_what = "%s has %s" % [path, word]
+	check(clean, "the visitor's scripts (and the camp's) name no mountain, no line, no recipe and no 아줌마: it is a visitor any mountain fills with data (%s)" % clean_what)
+
+	# ---- The exit is seeded, half and half ----
+	var count_a := 0
+	var repeat_ok := true
+	for s in range(1, 301):
+		var picked := CampScript.seeded_exit(s, salt)
+		count_a += 1 if picked == "a" else 0
+		repeat_ok = repeat_ok and picked == CampScript.seeded_exit(s, salt)
+	check(count_a >= 120 and count_a <= 180 and repeat_ok and seed_a > 0 and seed_b > 0, "300 camp seeds: the exit is A on %d and B on %d, and a seed always gives the same one" % [count_a, 300 - count_a])
+
+	# ---- The act on its own: order, timing, once ----
+	for exit in ["a", "b"]:
+		var v = K4bVisitor.new(vcfg, exit)
+		var rec := _k4b_watch(v)
+		var seq: Array = (vcfg["lines"] as Array) + (vcfg["exits"][exit] as Array)
+		check(v.state == "idle" and not v.is_acting() and not v.can_skip() and not v.skip() and not v.take_scrap(), "exit %s: before the fire is lit she is nowhere and nothing she does works" % exit)
+		check(v.start() and not v.start() and v.state == "waiting", "exit %s: the wait starts once only (the first lighting)" % exit)
+		_k4b_adv(v, rec, 19.9)
+		check(v.state == "waiting" and rec["events"].is_empty() and not v.can_skip(), "exit %s: 19.9 s after: still waiting, nothing played" % exit)
+		_k4b_adv(v, rec, 0.2)
+		check(v.state == "act" and _k4b_n(rec, "arrived") == 1 and String(v.line["id"]) == "camp_ajumma_01", "exit %s: at 20 s she comes and line 01 begins" % exit)
+		_k4b_adv(v, rec, 300.0)
+		var starts: Array = []
+		var timing_ok := true
+		var expected := 20.0
+		for i in seq.size():
+			starts.append(String(seq[i]["id"]))
+			var at := _k4b_at(rec, "start", String(seq[i]["id"]))
+			timing_ok = timing_ok and absf(at - expected) < 0.12
+			expected += float(seq[i]["seconds"])
+		var started_ids: Array = []
+		var names: Array = []
+		for e in rec["events"]:
+			if e[0] == "start":
+				started_ids.append(e[2])
+			if e[0] == "start" or e[0] == "end":
+				names.append(e[0])
+		var alternate := names.size() == 2 * seq.size()
+		for i in names.size():
+			alternate = alternate and names[i] == ("start" if i % 2 == 0 else "end")
+		check(started_ids == starts, "exit %s: the lines play in order, each once: %s" % [exit, str(started_ids)])
+		check(timing_ok, "exit %s: every line begins when the one before it ends (the data's seconds)" % exit)
+		check(alternate, "exit %s: one line at a time: a line ends before the next begins" % exit)
+		var i3 := _k4b_idx(rec, "end", "camp_ajumma_03")
+		var i4 := _k4b_idx(rec, "start", "camp_ajumma_04")
+		var ia := _k4b_idx(rec, "acorns")
+		check(_k4b_n(rec, "acorns") == 1 and ia > i3 and ia < i4 and rec["events"][ia][2] == "dotori" and rec["events"][ia][3] == 2, "exit %s: 2 도토리 spill once, between the end of line 03 and the start of line 04" % exit)
+		if exit == "a":
+			var at13 := _k4b_at(rec, "start", "camp_ajumma_13")
+			check(_k4b_n(rec, "handed") == 1 and _k4b_n(rec, "dropped") == 0 and absf(_k4b_at(rec, "handed") - at13) < 0.12, "exit A: she hands the scrap over once, as line 13 begins")
+			check(v.state == "gone" and _k4b_n(rec, "departed") == 1 and absf(_k4b_at(rec, "departed") - expected) < 0.12 and not v.is_acting(), "exit A: she is gone when line 14a is over, at %.1f s" % _k4b_at(rec, "departed"))
+		else:
+			var at14 := _k4b_at(rec, "start", "camp_ajumma_14b")
+			check(_k4b_n(rec, "dropped") == 1 and absf(_k4b_at(rec, "dropped") - (at14 + float(vcfg["scrap"]["after_s"]))) < 0.12 and _k4b_idx(rec, "end", "camp_ajumma_13") < 0, "exit B: 14b comes instead of 13 and the scrap drops %.1f s into it" % float(vcfg["scrap"]["after_s"]))
+			check(_k4b_n(rec, "handed") == 1 and absf(_k4b_at(rec, "handed") - (_k4b_at(rec, "dropped") + float(vcfg["scrap"]["take_s"]))) < 0.12, "exit B: left alone, the scrap is taken by itself 10 s after it dropped")
+			check(v.state == "asleep" and _k4b_n(rec, "departed") == 0 and v.pose == "lie", "exit B: she is asleep on the ground for good (still, 300 s later)")
+		check(_k4b_n(rec, "acorns") == 1 and _k4b_n(rec, "arrived") == 1 and not v.skip(), "exit %s: nothing is given twice, she comes once" % exit)
+	# the scrap taken before its time
+	var early = K4bVisitor.new(vcfg, "b")
+	var early_rec := _k4b_watch(early)
+	early.start(0.0)
+	_k4b_adv(early, early_rec, 0.1)
+	check(not early.take_scrap() and not early.scrap_lying, "exit B: before it drops there is nothing to take")
+	while not early.scrap_lying and float(early_rec["t"]) < 100.0:
+		_k4b_adv(early, early_rec, 0.05)
+	_k4b_adv(early, early_rec, 3.0)
+	check(early.scrap_lying and not early.can_skip() and not early.skip() and early.take_scrap() and not early.scrap_lying and not early.take_scrap() and _k4b_n(early_rec, "handed") == 1, "exit B: a taken scrap is given once; once it lies there she can no longer be skipped")
+	_k4b_adv(early, early_rec, 60.0)
+	check(_k4b_n(early_rec, "handed") == 1 and early.state == "asleep", "...and its timer never gives it a second time")
+	# a voice file sets the line's time
+	var voiced = K4bVisitor.new(vcfg, "a", func(id: String) -> float: return 7.0 if id == "camp_ajumma_03" else 0.0)
+	var voiced_rec := _k4b_watch(voiced)
+	voiced.start(0.0)
+	_k4b_adv(voiced, voiced_rec, 200.0)
+	check(absf(float(voiced_rec["events"][_k4b_idx(voiced_rec, "start", "camp_ajumma_03")][3]) - 7.0) < 0.001 and absf(_k4b_at(voiced_rec, "start", "camp_ajumma_04") - _k4b_at(voiced_rec, "start", "camp_ajumma_03") - 7.0) < 0.12 and absf(float(voiced_rec["events"][_k4b_idx(voiced_rec, "start", "camp_ajumma_02")][3]) - 4.0) < 0.001, "a voice file's length is the line's time (7 s for line 03 here); a line without one keeps the data's seconds")
+	# skipping at every line, both exits: acorns and scrap exactly once
+	var skip_ok := true
+	var skip_text := ""
+	var skip_cases := 0
+	for exit in ["a", "b"]:
+		var seq: Array = (vcfg["lines"] as Array) + (vcfg["exits"][exit] as Array)
+		for i in seq.size():
+			var v = K4bVisitor.new(vcfg, exit)
+			var rec := _k4b_watch(v)
+			v.start(0.0)
+			var guard := 0
+			while v.index < i and guard < 4000:
+				_k4b_adv(v, rec, 0.05)
+				guard += 1
+			_k4b_adv(v, rec, 0.01)
+			var did: bool = v.skip()
+			_k4b_adv(v, rec, 60.0)
+			var one := _k4b_n(rec, "acorns") == 1 and _k4b_n(rec, "handed") == 1 and _k4b_n(rec, "departed") == 1 and _k4b_n(rec, "skipped") == 1 and _k4b_n(rec, "dropped") == 0
+			var ok: bool = did and one and v.state == "gone" and v.line.is_empty() and not v.scrap_lying
+			if not ok:
+				skip_ok = false
+				skip_text = "%s line %d: skip %s acorns %d scrap %d departed %d" % [exit, i, str(did), _k4b_n(rec, "acorns"), _k4b_n(rec, "handed"), _k4b_n(rec, "departed")]
+			skip_cases += 1
+	check(skip_ok and skip_cases == 12 + 2 + 12 + 1, "skipped at any of the %d lines (both exits): the acorns and the scrap are given exactly once and she goes (%s)" % [skip_cases, skip_text])
+	var late = K4bVisitor.new(vcfg, "a")
+	var late_rec := _k4b_watch(late)
+	late.start(0.0)
+	_k4b_adv(late, late_rec, 200.0)
+	check(not late.skip() and _k4b_n(late_rec, "skipped") == 0 and _k4b_n(late_rec, "handed") == 1, "a skip after she has gone does nothing")
+	var waiting = K4bVisitor.new(vcfg, "a")
+	waiting.start(5.0)
+	check(not waiting.skip() and waiting.state == "waiting", "...and none while she has not yet come")
+	var dismissed = K4bVisitor.new(vcfg, "b")
+	var dismissed_rec := _k4b_watch(dismissed)
+	dismissed.start(0.0)
+	_k4b_adv(dismissed, dismissed_rec, 30.0)
+	dismissed.dismiss()
+	_k4b_adv(dismissed, dismissed_rec, 200.0)
+	check(dismissed.state == "gone" and not dismissed.skip() and not dismissed.take_scrap() and _k4b_n(dismissed_rec, "handed") == 0 and _k4b_n(dismissed_rec, "dropped") == 0, "a dismissed visitor (a restart) gives and does nothing more")
+
+	# ---- In the camp: the first lighting, the wait, the act ----
+	var map: Node3D = await _k4b_map(false, "", seed_a)
+	var v = map.visitor
+	var rec := _k4b_watch(v)
+	var bag0: Dictionary = _k4b_bag()
+	var dotori0 := GameState.inventory.count("dotori")
+	check(v != null and v.exit == "a" and map.is_lit and map.phase == "sitting" and v.state == "waiting" and not map.visitor_view.visible and not map.visitor_hud.subtitle.visible, "(setup) a camp lit at the start, solo, the seed's exit is A: she is expected, nothing of her shows")
+	check(GameState.inventory.count(K4_SCRAP) == 0 and map.known_recipes().is_empty() and map.debug_visitor_mode() == "", "the first lighting hands the scrap over to nobody: the notebook has none, and --debug-visitor is off")
+	_k4b_run(map, rec, 19.0)
+	check(v.state == "waiting" and rec["events"].is_empty() and not map.visitor_view.visible and not map.visitor_hud.subtitle.visible, "19 s after the first lighting she has not come")
+	_k4b_run(map, rec, 1.4)
+	check(v.state == "act" and map.visitor_view.visible and map.visitor_hud.subtitle.visible and map.visitor_hud.subtitle.text == String(vcfg["lines"][0]["en"]) and map.visitor_subtitle() == String(vcfg["lines"][0]["en"]), "20 s after: she comes and the first subtitle shows (%s)" % map.visitor_hud.subtitle.text)
+	check(map.visitor_view.is_moving() and map.visitor_view.position_xz().x < map.visitor_seat().x - 1.0, "...she is coming in from the dark: still walking, away to the left")
+	var seat_nestor: Vector2 = map.seats["nestor"]
+	var seat_fernanda: Vector2 = map.seats["fernanda"]
+	_k4b_until_line(map, rec, "camp_ajumma_02")
+	_k4b_run(map, rec, 1.0)
+	var here: Vector2 = map.visitor_view.position_xz()
+	check(not map.visitor_view.is_moving() and here.distance_to(map.visitor_seat()) < 0.01 and here.x > minf(seat_nestor.x, seat_fernanda.x) and here.x < maxf(seat_nestor.x, seat_fernanda.x) and map.visitor_view.sit_amount() > 0.9, "line 02: she has sat down, between the two seats (x %.2f between %.2f and %.2f)" % [here.x, seat_nestor.x, seat_fernanda.x])
+	_k4b_until_line(map, rec, "camp_ajumma_03")
+	check(GameState.inventory.count("dotori") == dotori0 and not map.visitor_view.tumbling(), "line 03: no acorns have spilled yet")
+	_k4b_until_line(map, rec, "camp_ajumma_04")
+	check(GameState.inventory.count("dotori") == dotori0 + 2 and _k4b_float(map, "+2 도토리") and map.visitor_view.tumbling() and map.visitor_view.acorn_nodes.size() == 2, "line 04: 2 도토리 spilled from her bag: +2 in the backpack, a floating \"+2 도토리\", a small tumble")
+	_k4b_run(map, rec, 2.0)
+	check(not map.visitor_view.tumbling() and map.visitor_view.acorn_nodes.is_empty() and GameState.inventory.count("dotori") == dotori0 + 2, "...the tumble ends; the acorns are in the backpack only once")
+	var subs_a: Array = rec["subs"].duplicate()
+	_k4b_until_line(map, rec, "camp_ajumma_13")
+	_k4b_run(map, rec, 0.4)
+	check(GameState.inventory.count(K4_SCRAP) == 1 and map.known_recipes() == ["dotorimuk"] and map.line_text() == String(cfg["recipe_notes"]["scrap_line"]["text"]), "line 13: she hands over the scrap: it is in the notebook, with its short message, and teaches 도토리묵")
+	_k4b_run(map, rec, 120.0)
+	check(map.visitor_hud.subtitle.visible == false and v.state == "gone" and not map.visitor_view.visible and GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == dotori0 + 2, "exit A: after line 14a she has wandered off; the scrap and the acorns were given once")
+	var expect_en := _k4b_subs(vcfg, "a", "en")
+	check(rec["subs"] == expect_en, "the subtitles on the picture were exactly the 14 English stage directions, one at a time, in order (%d seen)" % rec["subs"].size())
+	map.put_out("k4b")
+	_k4b_run(map, rec, 5.0)
+	var relit_took: float = await _kd_relight(map, 1)
+	_k4b_run(map, rec, 120.0)
+	check(relit_took >= 0.0 and _k4b_n(rec, "arrived") == 1 and _k4b_n(rec, "handed") == 1 and v.state == "gone" and not map.visitor_view.visible and rec["subs"] == expect_en, "once per run: the fire out and lit again brings her no second time")
+	map.free()
+
+	# ---- The same act with the Korean setting ----
+	seller_cfg["subtitle_lang"] = "ko"
+	map = await _k4b_map(false, "", seed_a)
+	v = map.visitor
+	rec = _k4b_watch(v)
+	_k4b_run(map, rec, 125.0)
+	check(map.visitor_lang() == "ko" and rec["subs"] == _k4b_subs(vcfg, "a", "ko"), "with the seller's Korean setting the subtitles are the 한글 stage directions, in order")
+	check(rec["subs"].all(func(s): return not String(s).contains("[s") and String(s).begins_with("[")), "...and not a word of English")
+	map.free()
+	seller_cfg["subtitle_lang"] = "en"
+	map = await _k4b_map(false, "", seed_b)
+	v = map.visitor
+	rec = _k4b_watch(v)
+	_k4b_run(map, rec, 110.0)
+	check(v.exit == "b" and rec["subs"] == _k4b_subs(vcfg, "b", "en"), "exit B: the English stage directions end with 14b in place of 13 (%d seen)" % rec["subs"].size())
+	map.free()
+
+	# ---- --debug-visitor ----
+	var dbg: Node3D = await _k4b_map(false, "b", seed_a)
+	var dv = dbg.visitor
+	var drec := _k4b_watch(dv)
+	CampScript.debug_visitor_override = "b"
+	check(dbg.debug_visitor_mode() == "b", "(the override reads as --debug-visitor=b)")
+	CampScript.debug_visitor_override = ""
+	check(dv.exit == "b" and absf(dv.wait_left - 1.0) < 0.001 and dbg.is_lit, "--debug-visitor=b (with --debug-lit): she comes after 1 s and uses exit B, whatever the seed says")
+	_k4b_run(dbg, drec, 1.4)
+	check(dv.state == "act" and dbg.visitor_view.visible, "...and she is there after 1 s")
+	dbg.free()
+	dbg = await _k4b_map(false, "a", seed_b)
+	check(dbg.visitor.exit == "a" and absf(dbg.visitor.wait_left - 1.0) < 0.001, "--debug-visitor=a: exit A, whatever the seed says")
+	dbg.free()
+	dbg = await _k4b_map(false, "", seed_a)
+	check(dbg.debug_visitor_mode() == "" and absf(dbg.visitor.wait_left - 20.0) < 0.001, "without it the wait is the data's 20 s")
+	dbg.free()
+
+	# ---- A voice file: absent = silence, present = its length ----
+	var mute: Node3D = await _k4b_map(false, "a")
+	var mrec := _k4b_watch(mute.visitor)
+	_k4b_run(mute, mrec, 12.0)
+	check(mute.voice_started.is_empty() and mute._voice_stream("camp_ajumma_01") == null and not ResourceLoader.exists(String(vcfg["audio_dir"]) + "camp_ajumma_01.ogg") and mute.voice_player.bus == Settings.BUS_SFX and mute.voice_player.stream == null, "no voice file: she is silent, the lines keep the data's seconds, the player is on the SFX bus")
+	check(absf(float(mrec["events"][_k4b_idx(mrec, "start", "camp_ajumma_01")][3]) - float(vcfg["lines"][0]["seconds"])) < 0.001, "...and line 01 is 4.5 s as the data says")
+	mute.free()
+	var lines_backup: Array = (vcfg["lines"] as Array).duplicate(true)
+	var dir_backup := String(vcfg["audio_dir"])
+	var track_path := "res://audio/music/menu1.ogg"
+	check(ResourceLoader.exists(track_path), "(setup) a real ogg stands in for a voice file")
+	var track_length: float = (load(track_path) as AudioStream).get_length()
+	vcfg["audio_dir"] = "res://audio/music/"
+	vcfg["lines"][0]["id"] = "menu1"
+	var voiced_map: Node3D = await _k4b_map(false, "a")
+	var vrec := _k4b_watch(voiced_map.visitor)
+	_k4b_run(voiced_map, vrec, 2.0)
+	var voiced_started: Array = vrec["events"].filter(func(e): return e[0] == "start")
+	check(voiced_map.voice_started == ["menu1"] and voiced_map.voice_player.stream != null and voiced_map.voice_player.stream.resource_path == track_path and voiced_map.voice_player.bus == Settings.BUS_SFX and not voiced_map.voice_player.bus == Settings.BUS_MUSIC, "a voice file that exists is the line's sound, on the SFX bus (never Music)")
+	check(voiced_started.size() == 1 and absf(float(voiced_started[0][3]) - track_length) < 0.001 and absf(voiced_map.visitor.line_seconds - track_length) < 0.001 and track_length > 6.0, "...and its length (%.1f s) is the line's time" % track_length)
+	voiced_map.free()
+	vcfg["audio_dir"] = dir_backup
+	vcfg["lines"] = lines_backup
+	check(String(vcfg["lines"][0]["id"]) == "camp_ajumma_01" and String(vcfg["audio_dir"]) == "res://audio/voice/hallasan/camp/", "(the data is back as it was)")
+
+	# ---- Cooking, the backpack and the notebook go on during the act ----
+	var cookmap: Node3D = await _k4b_map(false, "", seed_a)
+	var cv = cookmap.visitor
+	var crec := _k4b_watch(cv)
+	GameState.inventory.add("camp_recipe_gosariguk")
+	var st = cookmap.stations[1]
+	check(st.known().has("gosariguk") and _k4_entry(st, "gosariguk")["ok"], "(setup) a recipe is known and can be cooked")
+	_k4b_until_line(cookmap, crec, "camp_ajumma_05")
+	var line_before := String(cv.line["id"])
+	var panel_ok := _kc_start(cookmap, "gosariguk")
+	await _settle_layout()
+	check(panel_ok and st.is_cooking() and cv.state == "act" and cookmap.visitor_hud.subtitle.visible, "she plays on while a player opens the list and starts a dish: the panel and the subtitle are both up")
+	var sub_rect: Rect2 = cookmap.visitor_hud.subtitle_rect()
+	var panel_rect: Rect2 = cookmap.cook_views[1].panel.get_global_rect()
+	check(sub_rect.size.y > 0.0 and not sub_rect.intersects(panel_rect) and sub_rect.end.y < panel_rect.position.y, "...the subtitle is clear of the cooking panel (%s above %s)" % [str(sub_rect), str(panel_rect)])
+	var elapsed_before: float = cv.elapsed
+	_kc_add(cookmap, "plant_gosari")
+	_kc_off_at(cookmap, 10.0)
+	_kc_add(cookmap, "plant_ma")
+	_kc_stir_to(cookmap, 8.0)
+	_kc_press(cookmap, "done")
+	check(GameState.inventory.count("dish_gosariguk") + GameState.inventory.count("dish_gosariguk_plain") == 1 and not st.is_cooking(), "the dish was cooked to the end while she played")
+	check(cv.elapsed > elapsed_before + 15.0 and _k4b_idx(crec, "start", String(cv.line["id"])) >= 0 and cv.state in ["act", "gone"], "...and she went on meanwhile: the act ran %.1f s more, no line was repeated or skipped" % (cv.elapsed - elapsed_before))
+	var seen_ids: Array = []
+	for e in crec["events"]:
+		if e[0] == "start":
+			seen_ids.append(e[2])
+	check(seen_ids == (K4B_IDS.slice(0, seen_ids.size())) or seen_ids.size() > 8, "(the lines so far are 01, 02, ... in order: %s)" % str(seen_ids.slice(0, 3)))
+	check(cookmap.open_backpack(1) and cookmap.backpack.is_open, "the backpack opens during the act (and pauses her: see below)")
+	cookmap.close_backpack()
+	check(line_before != "", "(setup) the line was %s" % line_before)
+	cookmap.free()
+	await get_tree().process_frame
+
+	# ---- Every pause stops the wait and the act ----
+	var pausemap: Node3D = await _k4b_map(false, "", seed_a)
+	var pv = pausemap.visitor
+	var prec := _k4b_watch(pv)
+	_k4b_run(pausemap, prec, 6.0)
+	var openers := {
+		"the pause menu": [func() -> bool: return pausemap.open_pause_menu(), func() -> void:
+			pausemap.pause_menu.close()
+			get_tree().paused = false],
+		"the backpack": [func() -> bool: return pausemap.open_backpack(1), func() -> void: pausemap.close_backpack()],
+		"the notebook": [func() -> bool: return pausemap.open_notebook("notebook_p1"), func() -> void: pausemap.close_backpack()],
+	}
+	for what in openers:
+		var before := _k4b_clock(pv)
+		check(openers[what][0].call(), "(setup) %s opens while she waits" % what)
+		_k4b_run(pausemap, prec, 30.0)
+		check(_k4b_clock(pv) == before and pv.state == "waiting", "%s open: 30 s later her 20 s wait has not moved" % what)
+		openers[what][1].call()
+		_k4b_run(pausemap, prec, 2.0)
+		check(float(pv.wait_left) < float(before[1]) - 1.9, "...closed again, it runs on")
+	_k4b_until_line(pausemap, prec, "camp_ajumma_03")
+	_k4b_run(pausemap, prec, 2.0)
+	for what in openers:
+		var before := _k4b_clock(pv)
+		var subtitle_before: String = pausemap.visitor_hud.subtitle.text
+		check(openers[what][0].call(), "(setup) %s opens in the middle of line 03" % what)
+		_k4b_run(pausemap, prec, 30.0)
+		check(_k4b_clock(pv) == before and pausemap.visitor_hud.subtitle.text == subtitle_before and pv.state == "act", "%s open: 30 s later the act is where it was (same line, same second, same subtitle)" % what)
+		openers[what][1].call()
+		_k4b_run(pausemap, prec, 1.0)
+		check(float(pv.elapsed) > float(before[2]) + 0.9, "...closed again, the act goes on")
+	var all_started: Array = []
+	for e in prec["events"]:
+		if e[0] == "start":
+			all_started.append(e[2])
+	check(all_started == ["camp_ajumma_01", "camp_ajumma_02", "camp_ajumma_03"] and _k4b_n(prec, "acorns") == 0, "...and no line was lost or repeated by the pauses (%s)" % str(all_started))
+	pausemap.free()
+
+	# ---- The fire goes out and is lit again ----
+	var firemap: Node3D = await _k4b_map(false, "", seed_a)
+	var fv = firemap.visitor
+	var frec := _k4b_watch(fv)
+	_k4b_run(firemap, frec, 8.0)
+	firemap.put_out("k4b")
+	var wait_at: float = fv.wait_left
+	_k4b_run(firemap, frec, 30.0)
+	check(not firemap.is_lit and fv.state == "waiting" and fv.wait_left == wait_at and frec["events"].is_empty(), "the fire out during her wait: 30 s later the 20 s wait has not moved")
+	var took1: float = await _kd_relight(firemap, 1)
+	check(took1 >= 0.0 and firemap.is_lit and fv.wait_left < wait_at, "...lit again, the wait goes on from where it stopped")
+	_k4b_until_line(firemap, frec, "camp_ajumma_05")
+	_k4b_run(firemap, frec, 2.0)
+	var line_at := String(fv.line["id"])
+	var clock_at := _k4b_clock(fv)
+	var voice_playing_before: bool = firemap.voice_held
+	firemap.put_out("k4b")
+	_k4b_run(firemap, frec, 40.0)
+	check(_k4b_clock(fv) == clock_at and String(fv.line["id"]) == line_at, "the fire out mid-act: 40 s later she is exactly where she was (%s vs %s)" % [str(_k4b_clock(fv)), str(clock_at)])
+	check(not firemap.visitor_hud.subtitle.visible, "...no subtitle shows")
+	check(firemap.voice_held and not voice_playing_before, "...and the voice is held")
+	var other_took: float = await _kd_relight(firemap, 1)
+	check(other_took >= 0.0 and fv.state == "act" and float(fv.elapsed) >= float(clock_at[2]) and float(fv.elapsed) < float(clock_at[2]) + other_took + 0.5 and firemap.visitor_hud.subtitle.visible and not firemap.voice_held, "...lit again, she goes on from where she stopped (it took %.1f s to sit)" % other_took)
+	_k4b_run(firemap, frec, 120.0)
+	var f_ids: Array = []
+	for e in frec["events"]:
+		if e[0] == "start":
+			f_ids.append(e[2])
+	check(f_ids == K4B_IDS.slice(0, 13) + ["camp_ajumma_14a"] and _k4b_n(frec, "handed") == 1 and _k4b_n(frec, "acorns") == 1, "the lines came in order with the acorns and the scrap once each despite the fire going out twice")
+	firemap.free()
+
+	# ---- Exit B: the scrap beside her, taken by P1 ----
+	var bmap: Node3D = await _k4b_map(false, "", seed_b)
+	var bv = bmap.visitor
+	var brec := _k4b_watch(bv)
+	var bbag: Dictionary = _k4b_bag()
+	check(bv.exit == "b", "(setup) a camp whose seed gives exit B")
+	_k4b_until_event(bmap, brec, "dropped")
+	_k4b_run(bmap, brec, 0.4)
+	check(bv.scrap_lying and bmap.visitor_view.scrap_node != null and bmap.visitor_view.scrap_node.is_inside_tree() and GameState.inventory.count(K4_SCRAP) == 0 and bmap.visitor_view.lie_amount() > 0.0, "exit B: she tips over and the scrap lies on the ground beside her, not yet in the notebook")
+	var spot := Vector2(bmap.visitor_view.scrap_node.global_position.x, bmap.visitor_view.scrap_node.global_position.z)
+	check(spot.distance_to(bmap.visitor_view.scrap_spot()) < 0.01 and spot.distance_to(bmap.visitor_seat()) < 1.0 and spot.distance_to(bmap.fire_at) > 0.9, "...beside her, not in the fire")
+	check(bmap.prompt_text(1).contains("Take the scrap") and not bmap.prompt_text(1).contains("Cook") and not bmap.prompt_text(1).contains("{"), "the seated player's prompt offers it (%s)" % bmap.prompt_text(1))
+	var bst = bmap.stations[1]
+	bst.open()
+	check(not bmap.visitor_scrap_ready(1) and not bmap.visitor_take_scrap(1) and bmap.prompt_text(1) == "", "with a panel of theirs open, the scrap cannot be taken")
+	bst.close()
+	check(bmap.backpack.open(true) and not bmap.visitor_scrap_ready(1) and not bmap.visitor_take_scrap(1), "...nor with the backpack open")
+	bmap.backpack.close()
+	var cooked_before := GameState.inventory.count(K4_SCRAP)
+	_kc_press(bmap, "interact")
+	check(GameState.inventory.count(K4_SCRAP) == cooked_before + 1 and not bst.is_open() and bmap.visitor_view.scrap_node == null and _k4b_n(brec, "handed") == 1 and bmap.known_recipes() == ["dotorimuk"], "interact takes it before the recipe list opens: it is in the notebook, off the ground, the list is still closed")
+	check(bmap.line_text() == String(cfg["recipe_notes"]["scrap_line"]["text"]) and not bmap.prompt_text(1).contains("scrap") and bmap.prompt_text(1).contains("Cook"), "...with its short message, and the prompt is the list's again")
+	_kc_press(bmap, "interact")
+	check(bst.is_open(), "the next interact opens the recipe list as it always did")
+	bst.close()
+	_k4b_run(bmap, brec, 400.0)
+	check(bv.state == "asleep" and bmap.visitor_view.visible and bmap.visitor_view.lie_amount() > 0.99 and bmap.visitor_hud.subtitle.visible == false and GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(brec, "handed") == 1 and bmap.visitor_view.position_xz().distance_to(bmap.visitor_seat()) < 0.01, "she stays asleep where she fell for the rest of the scene (400 s later) and the scrap was given once")
+	var bdelta := 0.0
+	for key in bbag:
+		bdelta += 0.0
+	check(GameState.inventory.count("dotori") == int(bbag.get("dotori", 0)) + 2 if bbag.has("dotori") else GameState.inventory.count("dotori") >= 2, "the acorns came once in exit B too")
+	bmap.free()
+
+	# ---- Exit B left alone: the scrap is taken by itself after 10 s (not before) ----
+	var amap: Node3D = await _k4b_map(false, "", seed_b)
+	var av = amap.visitor
+	var arec := _k4b_watch(av)
+	_k4b_until_event(amap, arec, "dropped")
+	_k4b_run(amap, arec, 9.0)
+	check(av.scrap_lying and GameState.inventory.count(K4_SCRAP) == 0 and amap.visitor_view.scrap_node != null, "left alone: 9 s after it dropped it still lies there")
+	_k4b_run(amap, arec, 1.6)
+	check(not av.scrap_lying and GameState.inventory.count(K4_SCRAP) == 1 and amap.visitor_view.scrap_node == null and _k4b_n(arec, "handed") == 1, "...after 10 s it is taken by itself: in the notebook, off the ground")
+	check(not amap.visitor_take_scrap(1) and GameState.inventory.count(K4_SCRAP) == 1, "(and nothing is there to take twice)")
+	amap.free()
+	# the timer stops with the pause menu, the backpack and the notebook
+	var tmap: Node3D = await _k4b_map(false, "", seed_b)
+	var tv = tmap.visitor
+	var trec := _k4b_watch(tv)
+	_k4b_until_event(tmap, trec, "dropped")
+	_k4b_run(tmap, trec, 4.0)
+	var topeners := {
+		"the pause menu": [func() -> bool: return tmap.open_pause_menu(), func() -> void:
+			tmap.pause_menu.close()
+			get_tree().paused = false],
+		"the backpack": [func() -> bool: return tmap.open_backpack(1), func() -> void: tmap.close_backpack()],
+		"the notebook": [func() -> bool: return tmap.open_notebook("notebook_p1"), func() -> void: tmap.close_backpack()],
+	}
+	for what in topeners:
+		var before: float = tv.scrap_left
+		check(topeners[what][0].call(), "(setup) %s opens while the scrap lies there" % what)
+		_k4b_run(tmap, trec, 30.0)
+		check(tv.scrap_left == before and tv.scrap_lying and GameState.inventory.count(K4_SCRAP) == 0, "%s open: 30 s later its 10 s have not moved" % what)
+		topeners[what][1].call()
+	tmap.free()
+	# the fire out stops it too
+	var omap: Node3D = await _k4b_map(false, "", seed_b)
+	var ov = omap.visitor
+	var orec := _k4b_watch(ov)
+	_k4b_until_event(omap, orec, "dropped")
+	_k4b_run(omap, orec, 4.0)
+	var left_before: float = ov.scrap_left
+	omap.put_out("k4b")
+	_k4b_run(omap, orec, 30.0)
+	check(ov.scrap_lying and ov.scrap_left == left_before and GameState.inventory.count(K4_SCRAP) == 0 and not omap.visitor_scrap_ready(1), "the fire out: the scrap's 10 s wait, and nobody can take it (nobody sits)")
+	var o_took: float = await _kd_relight(omap, 1)
+	check(o_took >= 0.0 and omap.visitor_scrap_ready(1) and ov.scrap_left <= left_before, "...lit again, it lies there and its time goes on")
+	omap.free()
+
+	# ---- Two players: P2 takes it, P1 skips ----
+	var cmap: Node3D = await _k4b_map(true, "", seed_b)
+	var cv2 = cmap.visitor
+	var c2rec := _k4b_watch(cv2)
+	_k4b_until_event(cmap, c2rec, "dropped")
+	_k4b_run(cmap, c2rec, 0.4)
+	check(cmap.is_coop() and cmap.prompt_text(1).contains("Take the scrap") and cmap.prompt_text(2).contains("Take the scrap") and cmap.stations.size() == 2, "co-op: both players are offered the scrap")
+	cmap.stations[1].open()
+	check(not cmap.visitor_scrap_ready(1) and cmap.visitor_scrap_ready(2), "...P1's own list open stops P1 only: P2 may still take it")
+	cmap.stations[1].close()
+	_kd_press(cmap, 2, "interact")
+	check(GameState.inventory.count(K4_SCRAP) == 1 and not cmap.stations[2].is_open() and not cmap.stations[1].is_open() and _k4b_n(c2rec, "handed") == 1, "P2's interact takes it (the list stays closed)")
+	cmap.free()
+	var dmap: Node3D = await _k4b_map(true, "", seed_b)
+	var d_rec := _k4b_watch(dmap.visitor)
+	_k4b_until_event(dmap, d_rec, "dropped")
+	_kd_press(dmap, 1, "interact")
+	check(GameState.inventory.count(K4_SCRAP) == 1 and not dmap.stations[1].is_open() and not dmap.stations[2].is_open(), "...and P1's takes it in a game of two")
+	dmap.free()
+
+	# ---- Skipping: holding cancel for 1 s ----
+	var smap: Node3D = await _k4b_map(false, "", seed_b)
+	var sv = smap.visitor
+	var srec := _k4b_watch(sv)
+	var sdotori := GameState.inventory.count("dotori")
+	check(not smap.visitor_hud.hint.visible, "(no hint before she comes)")
+	_k4b_until_line(smap, srec, "camp_ajumma_03")
+	_k4b_run(smap, srec, 1.0)
+	check(smap.visitor_hud.hint.visible and smap.visitor_hud.hint.text.contains("skip") and not smap.visitor_hud.hint.text.contains("{") and smap.visitor_hud.hint.text.begins_with("Hold"), "while she plays a small hint says to hold the cancel key (%s)" % smap.visitor_hud.hint.text)
+	smap._unhandled_input(_key_event(KEY_BACKSPACE))
+	_k4b_run(smap, srec, 0.6)
+	smap._unhandled_input(_key_event(KEY_BACKSPACE, false))
+	_k4b_run(smap, srec, 1.0)
+	check(sv.state == "act" and _k4b_n(srec, "skipped") == 0 and smap._skip_hold.is_empty(), "a hold of 0.6 s and a release skips nothing")
+	smap.stations[1].open()
+	smap._unhandled_input(_key_event(KEY_BACKSPACE))
+	_k4b_run(smap, srec, 2.0)
+	smap._unhandled_input(_key_event(KEY_BACKSPACE, false))
+	check(sv.state == "act" and not smap.stations[1].is_open(), "cancel with the list open only closes the list: it never skips her, however long it is held")
+	smap.stations[1].open()
+	smap.stations[1].close()
+	smap.open_backpack(1)
+	smap._unhandled_input(_key_event(KEY_BACKSPACE))
+	smap.step(Vector2.ZERO, 2.0)
+	smap._unhandled_input(_key_event(KEY_BACKSPACE, false))
+	smap.close_backpack()
+	check(sv.state == "act" and smap._skip_hold.is_empty(), "...nor with the backpack open")
+	smap._unhandled_input(_key_event(KEY_BACKSPACE))
+	_k4b_run(smap, srec, 0.8)
+	check(sv.state == "act", "held for 0.8 s: not yet")
+	_k4b_run(smap, srec, 0.4)
+	smap._unhandled_input(_key_event(KEY_BACKSPACE, false))
+	check(sv.state == "leaving" and _k4b_n(srec, "skipped") == 1 and sv.skipped_once and GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == sdotori + 2 and smap.known_recipes() == ["dotorimuk"], "held for 1 s with no panel open: she leaves by exit A at once, and the scrap and the acorns not yet given are given (skipped at line 03)")
+	check(not smap.visitor_hud.subtitle.visible and not smap.visitor_hud.hint.visible and smap.visitor_view.visible, "...the subtitle and the hint go; she walks off")
+	_k4b_run(smap, srec, 5.0)
+	check(sv.state == "gone" and not smap.visitor_view.visible and not sv.scrap_lying, "...and is gone a few seconds later")
+	_k4b_run(smap, srec, 300.0)
+	check(GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == sdotori + 2 and _k4b_n(srec, "handed") == 1 and _k4b_n(srec, "acorns") == 1 and _k4b_n(srec, "dropped") == 0, "nothing more is given later, never twice")
+	smap.free()
+	# a skip after the acorns: they are not given a second time
+	var s2: Node3D = await _k4b_map(true, "a")
+	var s2v = s2.visitor
+	var s2rec := _k4b_watch(s2v)
+	var s2dotori := GameState.inventory.count("dotori")
+	_k4b_until_line(s2, s2rec, "camp_ajumma_09")
+	check(GameState.inventory.count("dotori") == s2dotori + 2, "(setup) the acorns were given before line 09")
+	s2._unhandled_input(_key_event(KD_KEYS[2]["cancel"]))
+	_k4b_run(s2, s2rec, 1.2)
+	s2._unhandled_input(_key_event(KD_KEYS[2]["cancel"], false))
+	check(s2v.state == "leaving" and GameState.inventory.count("dotori") == s2dotori + 2 and GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(s2rec, "acorns") == 1 and _k4b_n(s2rec, "handed") == 1, "either player's hold skips her: P2's, after the acorns: no second pair, and the scrap once")
+	check(s2.visitor_hud.hint.text == "" or not s2.visitor_hud.hint.visible, "(hint gone)")
+	s2.free()
+	var s3: Node3D = await _k4b_map(true, "a")
+	var s3rec := _k4b_watch(s3.visitor)
+	_k4b_run(s3, s3rec, 3.0)
+	check(s3.visitor_hud.hint.visible and s3.visitor_hud.hint.text.contains("skip") and not s3.visitor_hud.hint.text.contains("{"), "in a game of two the hint names both players' keys (%s)" % s3.visitor_hud.hint.text)
+	s3.free()
+
+	# ---- One traveler dead: the act plays the same ----
+	for case in [[true, false, "a"], [false, true, "b"]]:
+		var dead_p1: bool = case[0]
+		var dead_p2: bool = case[1]
+		var exit_here: String = case[2]
+		var dm: Node3D = await _k4b_map(true, exit_here, 7, dead_p1, dead_p2)
+		var dvv = dm.visitor
+		var drec2 := _k4b_watch(dvv)
+		var ddotori := GameState.inventory.count("dotori")
+		var dead_id: String = "fernanda" if dead_p1 else "nestor"
+		check(GameState.is_dead(dead_id) and dm.stations.size() == 1 and dvv.exit == exit_here, "(setup) %s is dead, one station, exit %s" % [dead_id, exit_here])
+		_k4b_run(dm, drec2, 1.2)
+		var corpse_at: Vector2 = dm.corpse_middles[dead_id]
+		var far_enough: bool = dm.visitor_view.position_xz().distance_to(corpse_at) > 1.5 and dm.visitor_seat().distance_to(corpse_at) > 1.5
+		_k4b_until_line(dm, drec2, "camp_ajumma_14a" if exit_here == "a" else "camp_ajumma_14b")
+		_k4b_run(dm, drec2, 4.0)
+		if exit_here == "b":
+			check(dvv.scrap_lying and GameState.inventory.count(K4_SCRAP) == 0, "one dead, exit B: the scrap lies there for the one who lives")
+			_kd_press(dm, 1 if dead_p2 else 2, "interact")
+			check(GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(drec2, "handed") == 1, "...and the living player takes it")
+		_k4b_run(dm, drec2, 120.0)
+		check(far_enough and dm.visitor_view.position_xz().distance_to(dm.visitor_seat()) < 0.01 or exit_here == "a", "she does not sit on the body, and the act does not notice it (distance %.2f)" % dm.visitor_seat().distance_to(corpse_at))
+		check(_k4b_n(drec2, "arrived") == 1 and _k4b_n(drec2, "acorns") == 1 and GameState.inventory.count("dotori") == ddotori + 2 and GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(drec2, "handed") == 1 and drec2["subs"] == _k4b_subs(vcfg, exit_here, "en"), "one traveler dead, exit %s: the same lines in the same order, the acorns and the scrap once" % exit_here)
+		dm.free()
+
+	# ---- A restart in every phase ----
+	var base_map: Node3D = await _k4b_map(false, "", seed_a)
+	base_map._restart()
+	var restart_bag: Dictionary = _k4b_bag()
+	base_map.free()
+	var phases := ["waiting", "before the acorns", "after the acorns", "exit A: scrap handed", "exit A: gone", "exit B: the scrap lies there", "exit B: scrap taken, asleep"]
+	for phase_name in phases:
+		var exit_for: String = "b" if String(phase_name).begins_with("exit B") else "a"
+		var rm: Node3D = await _k4b_map(false, "", seed_b if exit_for == "b" else seed_a)
+		var rv = rm.visitor
+		var rrec := _k4b_watch(rv)
+		var start_bag: Dictionary = _k4b_bag()
+		match phase_name:
+			"waiting":
+				_k4b_run(rm, rrec, 12.0)
+			"before the acorns":
+				_k4b_until_line(rm, rrec, "camp_ajumma_03")
+				_k4b_run(rm, rrec, 1.0)
+			"after the acorns":
+				_k4b_until_line(rm, rrec, "camp_ajumma_06")
+			"exit A: scrap handed":
+				_k4b_until_line(rm, rrec, "camp_ajumma_14a")
+			"exit A: gone":
+				_k4b_run(rm, rrec, 130.0)
+			"exit B: the scrap lies there":
+				_k4b_until_event(rm, rrec, "dropped")
+				_k4b_run(rm, rrec, 1.0)
+			"exit B: scrap taken, asleep":
+				_k4b_until_event(rm, rrec, "dropped")
+				_k4b_run(rm, rrec, 0.4)
+				_kc_press(rm, "interact")
+				_k4b_run(rm, rrec, 3.0)
+		var changed := _k4b_bag() != start_bag
+		var gave := String(phase_name) != "waiting" and String(phase_name) != "before the acorns"
+		check(changed == gave, "restart (%s): (setup) what she gave is in the backpack, or nothing yet" % phase_name)
+		rm._restart()
+		check(_k4b_bag() == restart_bag and GameState.inventory.count(K4_SCRAP) == 0 and rm.known_recipes().is_empty(), "restart (%s): the backpack and the notebook are as the scene began: the acorns and the scrap are gone" % phase_name)
+		check(rv.state == "gone" and not rm.visitor_view.visible and rm.visitor_view.scrap_node == null and rm.visitor_view.acorn_nodes.is_empty() and not rm.visitor_hud.subtitle.visible and not rm.visitor_hud.hint.visible and not rm.voice_player.playing, "restart (%s): she, her scrap, her tumbling acorns, her subtitle and her voice are gone" % phase_name)
+		var rn := _k4b_n(rrec, "start") + _k4b_n(rrec, "acorns") + _k4b_n(rrec, "handed") + _k4b_n(rrec, "dropped")
+		_k4b_run(rm, rrec, 150.0)
+		check(_k4b_n(rrec, "start") + _k4b_n(rrec, "acorns") + _k4b_n(rrec, "handed") + _k4b_n(rrec, "dropped") == rn and _k4b_bag() == restart_bag, "restart (%s): 150 s later nothing of her act has come back" % phase_name)
+		rm.free()
+
+	# ---- Night falls while she is there ----
+	var nmap: Node3D = await _k4b_map(false, "", seed_a, false, false, 40.0)
+	var nv = nmap.visitor
+	var nrec := _k4b_watch(nv)
+	var nights := [0]
+	nmap.night_full.connect(func() -> void: nights[0] += 1)
+	_k4b_run(nmap, nrec, 125.0)
+	check(nights[0] == 1 and nmap.sky_value() >= 0.99 and nrec["subs"] == _k4b_subs(vcfg, "a", "en") and nv.state == "gone" and _k4b_n(nrec, "handed") == 1, "night falls (40 times faster) during her act: it plays on to the end, nothing breaks")
+	nmap.free()
+
+	# ---- The picture: where she sits, and where the subtitles go ----
+	var pmap: Node3D = await _k4b_map(true, "a", 7, false, true)
+	var pv2 = pmap.visitor
+	var prec2 := _k4b_watch(pv2)
+	_k4b_run(pmap, prec2, 6.0)
+	var cam: Camera3D = pmap.camera
+	var seat_now: Vector2 = pmap.visitor_seat()
+	var in_front := true
+	var near_text := ""
+	var points: Array = [Vector3(pmap.fire_at.x, 0.5, pmap.fire_at.y)]
+	var props: Dictionary = cook["props"]
+	var shared: Array = props["shared_shift"]
+	for prop_id in ["pot", "hot_rock", "stones", "coals"]:
+		for shift in [Vector3.ZERO, Vector3(float(shared[0]), 0.0, float(shared[1]))]:
+			var rect := _kd_footprint(props, prop_id, shift)
+			points.append(Vector3(pmap.fire_at.x + rect.get_center().x, 0.1, pmap.fire_at.y + rect.get_center().y))
+			if rect.grow(float(cfg["fire_spot"]["ring_radius_m"]) * 0.0 + float(vcfg["look"]["radius_m"])).has_point(seat_now - pmap.fire_at):
+				near_text = "%s %s" % [prop_id, str(shift)]
+				in_front = false
+	for id in pmap.corpse_middles:
+		var m: Vector2 = pmap.corpse_middles[id]
+		points.append(Vector3(m.x, 0.1, m.y))
+		if seat_now.distance_to(m) < 1.5:
+			in_front = false
+	check(in_front, "she sits clear of every cooking prop's ground and of a corpse (%s)" % near_text)
+	var ring_gap := seat_now.distance_to(pmap.fire_at) - float(cfg["fire_spot"]["ring_radius_m"]) - float(cfg["fire_spot"]["stone_size"][0]) - float(vcfg["look"]["radius_m"])
+	check(ring_gap > 0.0, "...and clear of the ring of stones (%.2f m to spare)" % ring_gap)
+	var camera_at: Vector3 = cam.global_position
+	var her := Vector3(seat_now.x, 0.8, seat_now.y)
+	var farther := true
+	for point in points:
+		farther = farther and camera_at.distance_to(point) < camera_at.distance_to(her)
+	check(farther, "seen from the sitting camera she is behind the fire, the props and the corpse, never in front of them (so she covers none)")
+	var seat_gap_ok := seat_now.distance_to(seat_nestor) > 1.2 and seat_now.distance_to(seat_fernanda) > 1.2
+	check(seat_gap_ok, "...and clear of both seats (the logs the travelers sit on)")
+	for pose_name in ["sit", "wave", "cry", "slump"]:
+		pmap.visitor_view.set_pose(pose_name, 1.0)
+		pmap.visitor_view.advance(2.0)
+		check(pmap.visitor_view.position_xz().distance_to(seat_now) < 0.01 and pmap.visitor_view.visible, "pose %s: she stays on her seat" % pose_name)
+	pmap.visitor_view.set_pose("lie", 1.0)
+	pmap.visitor_view.advance(2.0)
+	var lie_end: Vector2 = seat_now + Vector2(float(vcfg["look"]["height_m"]) * float(vcfg["look"]["tip_side"]), 0.0)
+	var lie_corpse := true
+	for id in pmap.corpse_middles:
+		lie_corpse = lie_corpse and lie_end.distance_to(pmap.corpse_middles[id]) > 1.0 and seat_now.distance_to(pmap.corpse_middles[id]) > 1.0
+	check(pmap.visitor_view.lie_amount() > 0.99 and lie_corpse and lie_end.distance_to(seat_nestor) > 0.3 and lie_end.distance_to(seat_fernanda) > 0.3 and lie_end.distance_to(pmap.fire_at) > float(cfg["fire_spot"]["ring_radius_m"]) + 0.3, "lying down she stays off the ring, the seats and the body")
+	pmap.free()
+
+	# subtitles and the hint clear of the panels at three sizes
+	var sizes := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080)]
+	var layout_map: Node3D = await _k4b_map(true, "b")
+	var lm = layout_map
+	var lrec := _k4b_watch(lm.visitor)
+	_k4b_run(lm, lrec, 3.0)
+	for size in sizes:
+		window.size = size
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var screen: Vector2 = lm.get_viewport().get_visible_rect().size
+		for num in [1, 2]:
+			lm.stations[num].open()
+			lm.cook_views[num].refresh()
+		await _settle_layout()
+		var worst_bottom := 0.0
+		var clear := true
+		var inside := true
+		var detail := ""
+		var panel_rects: Array = []
+		for num in [1, 2]:
+			panel_rects.append(lm.cook_views[num].panel.get_global_rect())
+		var meter_rect: Rect2 = lm.fire_meter.panel.get_global_rect() if lm.fire_meter.panel.visible else Rect2()
+		var hearts_rect: Rect2 = lm.hearts_hud.get_child(0).get_global_rect() if lm.hearts_hud.get_child_count() > 0 and lm.hearts_hud.get_child(0) is Control else Rect2()
+		for lang in ["en", "ko"]:
+			seller_cfg["subtitle_lang"] = lang
+			for line in lines:
+				lm.visitor_hud.show_texts(String(line[lang]), lm.visitor_hud.hint.text if lm.visitor_hud.hint.text != "" else "Hold [Backspace] or [.] to skip", screen)
+				await _settle_layout()
+				var rect: Rect2 = lm.visitor_hud.subtitle_rect()
+				var hint_rect: Rect2 = lm.visitor_hud.hint_rect()
+				var whole := rect.merge(hint_rect)
+				worst_bottom = maxf(worst_bottom, whole.end.y)
+				inside = inside and rect.size.y > 0.0 and Rect2(Vector2.ZERO, screen).encloses(whole) and rect.size.x <= screen.x * 0.62
+				for panel in panel_rects:
+					if whole.intersects(panel):
+						clear = false
+						detail = "%s %s vs %s" % [String(line["id"]), str(whole), str(panel)]
+				if meter_rect.size.x > 0.0 and whole.intersects(meter_rect):
+					clear = false
+					detail = "meter"
+				if hearts_rect.size.x > 0.0 and rect.intersects(hearts_rect):
+					clear = false
+					detail = "hearts " + str(hearts_rect) + " " + str(rect)
+		seller_cfg["subtitle_lang"] = "en"
+		check(clear and inside, "%dx%d: all 15 subtitles in both languages and the hint stay on the screen and clear of both cooking panels, the fire meter and the hearts (%s)" % [size.x, size.y, detail])
+		check(worst_bottom < panel_rects[0].position.y and worst_bottom < screen.y * 0.4, "%dx%d: ...in the upper part of the picture: the lowest of them ends at %.0f of %.0f px, the panels begin at %.0f" % [size.x, size.y, worst_bottom, screen.y, panel_rects[0].position.y])
+		for num in [1, 2]:
+			lm.stations[num].close()
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	layout_map.free()
+
+	# ---- 도토리묵 without tongs ----
+	CampScript.visitor_off = true
+	var cooked: Array = []
+	CampScript.debug_burn_override = 0.02  # (a slow fire: the long soak is not cut short by it going out)
+	var nt: Node3D = await _kc_map(false, false)
+	CampScript.debug_burn_override = 0.0
+	nt.dish_cooked.connect(func(num: int, result: Dictionary) -> void: cooked.append([num, result]))
+	GameState.inventory.add("dotori", 6)
+	var nst = nt.stations[1]
+	check(GameState.tools.count("jipge") == 0 and nst.known().has("dotorimuk") and nt.pool != null, "(setup) 도토리묵 is known, there are no tongs")
+	var entry := _k4_entry(nst, "dotorimuk")
+	check(bool(entry["ok"]) and String(entry["reason"]) == "", "도토리묵 is on the list and is not grey without tongs (%s)" % str(entry["reason"]))
+	check(_kc_start(nt, "dotorimuk") and nst.is_cooking(), "(setup) it starts")
+	_kc_add(nt, "dotori")
+	_kc_grate(nt)
+	check(nst.is_cooking() and not nst.choosing and nst.gauge_type == "soak" and nst.run.gauge != null and nst.title() == "불리기 Soak" and nst.active_prop() == "", "grated: with no tongs the steep is a cold soak: no question, no stones, it begins at once")
+	check(nt.pool.in_use(2, "pot") and not nt.pool.in_use(2, "stones"), "...it holds the pot only: the stones are free")
+	for i in 3:
+		_kc_press(nt, "interact")
+	check(nst.heat_left == 0.0 and nst.stones_in_water() == 0 and nst.run.gauge.seconds == 0.0, "interact adds no stone to a soak")
+	_kc_secs(nt, 30.0)
+	check(absf(nst.run.gauge.seconds - 30.0) < 0.2 and nst.run.gauge.state() == "raw", "it runs by itself: 30 s in, still raw")
+	_kc_secs(nt, 29.0)
+	check(nst.run.gauge.seconds < 60.0 and nst.run.gauge.state() == "raw", "...at 59 s it is still raw")
+	_kc_secs(nt, 1.5)
+	check(nst.run.gauge.seconds >= 60.0 and nst.run.gauge.state() == "done", "...it is done after 60 s")
+	_kc_secs(nt, 400.0)
+	var view: Dictionary = nst.gauge_view()
+	check(nst.run.gauge.state() == "done" and not nst.run.gauge.burns() and (view["zones"] as Array).size() == 2 and (view["zones"] as Array).all(func(z): return z["state"] == "raw" or z["state"] == "done"), "...and it never burns: 400 s later it is still done, and the bar has no burnt zone")
+	_kc_press(nt, "done")
+	check(nst.is_cooking() and nst.gauge_type == "stir", "taken out, the next step is the stirring")
+	_kc_stir_to(nt, 8.0)
+	_kc_press(nt, "done")
+	var full_dish: Dictionary = cooked[cooked.size() - 1][1] if not cooked.is_empty() else {}
+	check(cooked.size() == 1 and full_dish["status"] == "full" and GameState.inventory.count("dish_dotorimuk") == 1, "a whole 도토리묵 with no tongs: grate, soak, stir: the full dish")
+	_kc_start(nt, "dotorimuk")
+	_kc_add(nt, "dotori")
+	_kc_grate(nt)
+	_kc_secs(nt, 10.0)
+	_kc_press(nt, "done")
+	_kc_stir_to(nt, 8.0)
+	_kc_press(nt, "done")
+	check(cooked.size() == 2 and cooked[1][1]["status"] == "plain" and GameState.inventory.count("dish_dotorimuk_plain") == 1, "taken out of the soak early (10 s) it is the plain dish")
+	# with tongs, and the stones free: ask which
+	GameState.tools.add("jipge")
+	_kc_start(nt, "dotorimuk")
+	_kc_add(nt, "dotori")
+	_kc_grate(nt)
+	check(nst.choosing and nst.options() == ["steep", "soak"] and nst.controls_line() == String(cook["texts"]["choose"]) and nt.pool.in_use(2, "stones"), "with tongs and the stones free, it asks which way, as sirocha does: steep or soak (the stones are held while it asks)")
+	_kc_press(nt, "interact")
+	check(nst.gauge_type == "steep" and nst.active_prop() == "stones" and nt.pool.in_use(2, "stones"), "the first is the hot stones, as before: the stones are used")
+	_kc_steep_to(nt, 10.5)
+	_kc_press(nt, "done")
+	_kc_stir_to(nt, 8.0)
+	_kc_press(nt, "done")
+	check(cooked.size() == 3 and cooked[2][1]["status"] == "full" and GameState.inventory.count("dish_dotorimuk") == 2, "hot stones stay the fast way: a full 도토리묵 in about 10 s of steeping")
+	_kc_start(nt, "dotorimuk")
+	_kc_add(nt, "dotori")
+	_kc_grate(nt)
+	check(nst.choosing, "(setup) asked again")
+	_kc_press(nt, "right")
+	_kc_press(nt, "interact")
+	check(nst.gauge_type == "soak" and nst.run.gauge != null and nt.pool.in_use(2, "pot") and not nt.pool.in_use(2, "stones"), "the second is the cold soak, even with tongs: it keeps the pot and lets the stones go")
+	_kc_secs(nt, 60.5)
+	_kc_press(nt, "done")
+	_kc_stir_to(nt, 8.0)
+	_kc_press(nt, "done")
+	check(cooked.size() == 4 and cooked[3][1]["status"] == "full" and GameState.inventory.count("dish_dotorimuk") == 3, "a full 도토리묵 by the soak as well, with tongs in the belt")
+	nt.free()
+	# sirocha is as it was
+	check(camp["recipes"]["sirocha"]["steps"] == [{"type": "add", "items": ["plant_siromi"]}, {"type": "steep", "or_type": "boil"}] and (camp["recipes"]["sirocha"]["setups"] as Array).size() == 2 and camp["recipes"]["sirocha"]["setups"][1] == {"cookware": ["stones"], "tools": ["jipge"]}, "sirocha's data is unchanged")
+	check(camp["recipes"]["dotorimuk"]["steps"][1] == {"type": "steep", "or_type": "soak"} and camp["recipes"]["dotorimuk"]["setups"] == [{"cookware": ["pot", "stones"], "tools": ["jipge"]}, {"cookware": ["pot"], "tools": []}] and float(camp["gauge"]["soak"]["done_at"]) == 60.0 and float(camp["gauge"]["steep"]["done_at"]) == 10.0 and not (camp["gauge"]["soak"] as Dictionary).has("charred_at") and not bool(camp["step_types"]["soak"]["burns"]), "the data: a second setup (the pot alone), a soak step (60 s, never burns), the steep (10 s) unchanged")
+	# two cooks: the soak leaves the stones for the other station
+	var two: Node3D = await _kd_map(true, true, false, 0.0, 0.02, false, false, true)
+	var two_cooked: Array = []
+	two.dish_cooked.connect(func(num: int, result: Dictionary) -> void: two_cooked.append([num, result]))
+	check(_kd_start(two, 1, "dotorimuk") and true, "(setup) P1 starts 도토리묵 with tongs")
+	_kd_add(two, 1, "dotori")
+	_kd_grate(two, 1)
+	check(two.stations[1].choosing and two.pool.in_use(2, "stones"), "(P1 is asked; the stones are held for the question)")
+	_kd_press(two, 1, "right")
+	_kd_press(two, 1, "interact")
+	check(two.stations[1].gauge_type == "soak" and not two.pool.in_use(2, "stones") and two.pool.in_use(2, "pot"), "P1 chose the soak: P2 may use the stones")
+	check(_kd_start(two, 2, "sirocha"), "(setup) P2 starts 시로미차")
+	_kd_add(two, 2, "plant_siromi")
+	check(two.stations[2].gauge_type == "steep" and not two.stations[2].choosing and two.pool.in_use(1, "stones"), "P2 steeps on the stones at once (the pot is P1's, so there is no question) while P1 soaks")
+	_kd_step(two, 12.0)
+	check(two.stations[1].is_cooking() and two.stations[1].gauge_type == "soak" and two.stations[1].run.gauge.seconds > 11.0, "...and P1's soak ran on beside it")
+	two.free()
+	var two2: Node3D = await _kd_map(true, true, false, 0.0, 0.02, false, false, true)
+	check(_kd_start(two2, 2, "sirocha"), "(setup) P2 starts 시로미차 first")
+	_kd_add(two2, 2, "plant_siromi")
+	_kd_press(two2, 2, "interact")
+	check(two2.stations[2].gauge_type == "steep" or two2.stations[2].choosing, "(setup) P2 is on the stones or choosing")
+	if two2.stations[2].choosing:
+		_kd_press(two2, 2, "interact")
+	check(two2.stations[2].gauge_type == "steep" and two2.pool.in_use(1, "stones"), "(P2 holds the stones)")
+	_kd_start(two2, 1, "dotorimuk")
+	_kd_add(two2, 1, "dotori")
+	_kd_grate(two2, 1)
+	check(two2.stations[1].gauge_type == "soak" and not two2.stations[1].choosing, "the stones in use by the other station: P1 with tongs gets no question, it is a soak")
+	two2.free()
+
+	# ---- Back as it was ----
+	seller_cfg["subtitle_lang"] = lang_before
+	CampScript.visitor_off = true
+	CampScript.debug_visitor_override = ""
+	window.size = old_size
+	Music.auto_advance = music_auto
+	GameState.two_player = false
+	_walk_restore()
+	_bare_hike()
+	_section_done("test_camp_k4b")

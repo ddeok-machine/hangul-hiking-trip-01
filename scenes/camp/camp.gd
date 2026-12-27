@@ -41,10 +41,19 @@ extends Node3D
 ##
 ## K4a: recipe notes. The players cook only the recipes whose note is in the notebook. 3 or 4 of the data's
 ## random notes lie at seeded spots (layout.gd; a dead traveler guarantees one), picked up with interact. The
-## first lighting hands over the scrap that is always found (hand_over_scrap(), the one place K4b replaces). A dish whose
+## scrap that is always found goes into the notebook through hand_over_scrap(). A dish whose
 ## missing part was guessed right completes its recipe for the scene (GameState.recipes_done): the traveler
 ## who writes it down is named, the note's page gains a line with what worked, and the recipe's missing part
 ## is known from then on.
+##
+## K4b: the visitor (visitor.gd, visitor_view.gd, visitor_hud.gd; data camp.walk.visitor). visitor.wait_s after the
+## fire is first lit (counted only while it burns and no menu, backpack or notebook is open) she comes in from the dark,
+## sits between the two seats and plays her lines as subtitles in the upper picture, never blocking anybody. Some lines
+## spill acorns into the backpack; she leaves by exit A (she hands the scrap over, it goes into the notebook through
+## hand_over_scrap()) or exit B (she falls asleep, the scrap drops: interact by a seated player with no panel open, or
+## visitor.scrap.take_s later). Holding cancel visitor.skip.hold_s with no panel open skips to exit A. The scrap goes
+## into the notebook at no other time (a mountain with no visitor block hands it over at the first lighting).
+## --debug-visitor=a or =b: she comes after visitor.debug_wait_s and uses that exit.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -74,9 +83,13 @@ const Notebook := preload("res://scenes/foraging/notebook.gd")
 const Burn := preload("res://scenes/camp/burn.gd")
 const CookwarePool := preload("res://scenes/camp/cookware_pool.gd")
 const FireMeter := preload("res://scenes/camp/fire_meter.gd")
+const Visitor := preload("res://scenes/camp/visitor.gd")
+const VisitorView := preload("res://scenes/camp/visitor_view.gd")
+const VisitorHud := preload("res://scenes/camp/visitor_hud.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const SEED_KEY := "camp"
+const VISITOR_ARG := "--debug-visitor"
 const COOP_ARG := "--coop"
 const KIT_ARG := "--debug-kit"
 const WOUNDED_ARG := "--debug-wounded"
@@ -107,6 +120,10 @@ static var debug_recipes_override := false
 static var debug_sky_override := 0.0
 ## Set by tests: > 0 acts as --debug-burn=N.
 static var debug_burn_override := 0.0
+## Set by tests: "a" or "b" acts as --debug-visitor=a / =b.
+static var debug_visitor_override := ""
+## Set by tests (and nothing else): the camp has no visitor (the sections that are not about her).
+static var visitor_off := false
 
 @onready var camera: Camera3D = $Camera3D
 
@@ -157,6 +174,12 @@ var cook_props  ## CookProps of the first station
 var pool  ## CookwarePool: the cookware the stations share
 var burn  ## Burn: the fire's burning time
 var fire_meter  ## FireMeter
+var visitor  ## Visitor (K4b), or null (the data has none)
+var visitor_view  ## VisitorView
+var visitor_hud  ## VisitorHud
+var voice_player: AudioStreamPlayer  ## her voice lines (SFX bus)
+var voice_started: Array[String] = []  ## ids of the voice files that were started
+var voice_held := false  ## the voice waits (the fire is out)
 var lit_once := false  ## the fire has been lit at least once (it may be out now)
 var fuel_holder: Node3D
 var _refills := 0  ## fuel pickups added after the first light
@@ -209,6 +232,8 @@ var _pad_of := {1: false, 2: false}  ## player number -> true while their last i
 var _slumped: Dictionary = {}  ## id -> true while a downed (not dead) body lies
 var _line_text := ""
 var _debug_blocked := false  ## a real arrival (a bank was waiting): the dev aids stay off
+var _skip_hold: Dictionary = {}  ## player number -> seconds their cancel key has been held (no panel open)
+var _voice_streams: Dictionary = {}  ## line id -> AudioStream, or null when there is no file
 var _seat_t := 0.0
 var _settle_left := 0.0
 var _drop_t := 0.0
@@ -276,6 +301,7 @@ func _ready() -> void:
 	_build_recipe_notes()
 	_build_fire_view()
 	_build_cook()
+	_build_visitor()
 	hearts_hud = HeartsHud.new()
 	add_child(hearts_hud)
 	hearts_hud.setup(_ui["hearts_hud"])
@@ -330,6 +356,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	_track_skip(event)
 	if event.is_action_pressed("pause"):
 		open_pause_menu()
 		get_viewport().set_input_as_handled()
@@ -407,6 +434,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 		else:
 			_tick_lit(delta)
 		_tick_revive(delta)
+		_tick_visitor(delta)
 		for id in views:
 			views[id].advance(delta)
 		line_left = maxf(line_left - delta, 0.0)
@@ -431,6 +459,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_ensure_fuel()
 	_sync_fire()
 	_sync_cook()
+	_sync_visitor()
 	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
 
@@ -738,8 +767,9 @@ func _note_completion(result: Dictionary) -> bool:
 	return true
 
 
-## The scrap that is always found goes into the notebook, with a short line. The one function K4b replaces with the
-## 아줌마's visit. False if the notebook has it already. `show_line` false: the caller shows the message.
+## The scrap that is always found goes into the notebook, with a short line. The visitor calls it (exit A: she
+## hands it over; exit B: it is taken or its time runs out; a skip): the only way it gets there. False if the
+## notebook has it already. `show_line` false: the caller shows the message.
 func hand_over_scrap(show_line := true) -> bool:
 	var cfg: Dictionary = config["recipe_notes"]
 	if GameState.inventory.count(String(cfg["scrap"])) > 0:
@@ -820,6 +850,8 @@ func _cook_input(event: InputEvent) -> bool:
 			if InputPrompts.pressed(event, String(actions[verb])):
 				if not station_allowed(num):
 					return false
+				if verb == "interact" and visitor_scrap_ready(num):  # (before the list opens)
+					return visitor_take_scrap(num)
 				var did: String = stations[num].handle(verb)
 				_sync_cook()
 				return did != ""
@@ -831,6 +863,8 @@ func _cook_prompt(num: int) -> String:
 	var n := _num(num)
 	if not station_allowed(n) or stations[n].is_open():
 		return ""
+	if visitor_scrap_ready(n):
+		return String(config["visitor"]["scrap"]["prompt"]).replace("{interact}", "{%s}" % String(cook_cfg["actions"][str(n)]["interact"]))
 	return String(cook_cfg["prompts"]["open"]).replace("{interact}", "{%s}" % String(cook_cfg["actions"][str(n)]["interact"]))
 
 
@@ -868,6 +902,219 @@ func _on_dish_finished(result: Dictionary, num: int) -> void:
 	var lift := Vector3(0.0, float(config["float_lift_m"]) - 1.0, 0.0)
 	FloatLabel.make(self, "+1 %s" % GroundItems.name_of(item), travelers[id].global_position + lift, _float_config)
 	dish_cooked.emit(num, result)
+
+
+# ---- The visitor (K4b) ----
+
+## --debug-visitor=a / =b ("" otherwise, and for a real arrival): she comes after debug_wait_s by that exit.
+func debug_visitor_mode() -> String:
+	if _debug_blocked:
+		return ""
+	if debug_visitor_override == "a" or debug_visitor_override == "b":
+		return debug_visitor_override
+	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if arg.begins_with(VISITOR_ARG + "="):
+			var text: String = arg.substr(VISITOR_ARG.length() + 1)
+			if text == "a" or text == "b":
+				return text
+			push_error("%s needs a or b (got '%s'): ignored" % [VISITOR_ARG, text])
+	return ""
+
+
+## The exit a camp seed gives: "a" or "b", half and half over the seeds.
+static func seeded_exit(seed_value: int, salt: int) -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 7919 + salt
+	return "a" if rng.randi() % 2 == 0 else "b"
+
+
+func _build_visitor() -> void:
+	var cfg: Dictionary = config.get("visitor", {})
+	if cfg.is_empty() or visitor_off:
+		return
+	var mode := debug_visitor_mode()
+	var exit := mode if mode != "" else seeded_exit(camp_seed, int(cfg["seed_salt"]))
+	visitor = Visitor.new(cfg, exit, _voice_length)
+	visitor_view = VisitorView.new()
+	add_child(visitor_view)
+	visitor_view.setup(cfg, fire_at)
+	visitor_hud = VisitorHud.new()
+	add_child(visitor_hud)
+	visitor_hud.setup(cfg["subtitle"])
+	voice_player = AudioStreamPlayer.new()
+	voice_player.name = "Voice"
+	voice_player.bus = Settings.BUS_SFX
+	add_child(voice_player)
+	visitor.arrived.connect(func() -> void: visitor_view.arrive(float(cfg["arrive_s"])))
+	visitor.pose_changed.connect(func(pose: String, seconds: float) -> void: visitor_view.set_pose(pose, seconds))
+	visitor.line_started.connect(_on_visitor_line)
+	visitor.acorns_spilled.connect(_on_visitor_acorns)
+	visitor.scrap_dropped.connect(func() -> void: visitor_view.show_scrap(true))
+	visitor.scrap_handed.connect(_on_visitor_scrap)
+	visitor.skipped.connect(_stop_voice)
+	visitor.departed.connect(_on_visitor_departed)
+
+
+## The subtitle language the seller uses ("en": the English one, "ko": the Korean one), from the data's path.
+func visitor_lang() -> String:
+	var node: Variant = Content.mountain(GameState.game_id)
+	for key in config["visitor"]["lang_from"]:
+		node = (node as Dictionary).get(key, {}) if node is Dictionary else {}
+	return "ko" if node is String and node == "ko" else "en"
+
+
+## The line on show as the subtitle ("" when none): the stage direction in the language of the setting.
+func visitor_subtitle() -> String:
+	if visitor == null or visitor.line.is_empty():
+		return ""
+	return String(visitor.line[visitor_lang()])
+
+
+## Where she sits (x, z).
+func visitor_seat() -> Vector2:
+	return fire_at + Vector2(float(config["visitor"]["seat"][0]), float(config["visitor"]["seat"][1]))
+
+
+func _tick_visitor(delta: float) -> void:
+	if visitor == null:
+		return
+	_tick_skip_hold(delta)
+	if not is_lit:  # (the wait and the act stop while the fire is out)
+		return
+	visitor.advance(delta)
+	visitor_view.advance(delta)
+
+
+## The picture of her: the subtitle, the hint, the voice paused with the fire.
+func _sync_visitor() -> void:
+	if visitor == null:
+		return
+	var acting: bool = is_lit and visitor.is_acting() and not restarting
+	var hint := ""
+	if acting and visitor.can_skip() and phase == SITTING:
+		var skip: Dictionary = config["visitor"]["skip"]
+		hint = InputPrompts.fill(String(skip["hint_coop"] if is_coop() else skip["hint"]))
+	visitor_hud.show_texts(visitor_subtitle() if acting else "", hint, get_viewport().get_visible_rect().size)
+	voice_held = not is_lit
+	voice_player.stream_paused = voice_held
+
+
+## True if she is acting now, so the subtitle shows (not while the fire is out).
+func visitor_on_show() -> bool:
+	return visitor != null and is_lit and visitor.is_acting()
+
+
+func _on_visitor_line(line: Dictionary, _seconds: float) -> void:
+	_stop_voice()
+	var stream := _voice_stream(String(line["id"]))
+	if stream == null:
+		return
+	voice_player.stream = stream
+	voice_started.append(String(line["id"]))
+	if not Music.skips_playback():
+		voice_player.play()
+
+
+func _stop_voice() -> void:
+	if voice_player != null:
+		voice_player.stop()
+
+
+## The voice file of line `id` (config audio_dir + id + audio_ext), or null if there is none. A missing file
+## is not an error.
+func _voice_stream(id: String) -> AudioStream:
+	if _voice_streams.has(id):
+		return _voice_streams[id]
+	var cfg: Dictionary = config["visitor"]
+	var path := String(cfg["audio_dir"]) + id + String(cfg["audio_ext"])
+	var stream: AudioStream = null
+	if ResourceLoader.exists(path):
+		stream = load(path) as AudioStream
+	_voice_streams[id] = stream
+	return stream
+
+
+func _voice_length(id: String) -> float:
+	var stream := _voice_stream(id)
+	return stream.get_length() if stream != null else 0.0
+
+
+## The acorns from her bag go into the backpack, with a small tumble and a floating "+2 도토리".
+func _on_visitor_acorns(item: String, count: int) -> void:
+	GameState.inventory.add(item, count)
+	visitor_view.spill(count)
+	var seat := visitor_seat()
+	FloatLabel.make(self, "+%d %s" % [count, GroundItems.name_of(item)], Vector3(seat.x, float(config["float_lift_m"]) - 0.6, seat.y), _float_config)
+
+
+## The scrap is handed over (or taken, or its time ran out): it goes into the notebook, off the ground.
+func _on_visitor_scrap() -> void:
+	visitor_view.show_scrap(false)
+	hand_over_scrap()
+
+
+func _on_visitor_departed() -> void:
+	_stop_voice()
+	visitor_view.vanish()
+
+
+## True while the scrap lies beside her and player `num` may take it: seated at the fire, no panel of theirs open.
+func visitor_scrap_ready(num: int) -> bool:
+	return visitor != null and visitor.scrap_lying and station_allowed(num) and not stations[num].is_open() and not backpack.is_open and not pause_menu.is_open
+
+
+## Player `num` (0: the first who can act) takes the scrap lying beside her. True if it was taken.
+func visitor_take_scrap(num := 0) -> bool:
+	var n := num if num > 0 else (player_of(actor_of(0)) if is_coop() else 1)
+	return visitor_scrap_ready(_num(n)) and visitor.take_scrap()
+
+
+## Skips her act (exit A at once). True if it could.
+func visitor_skip() -> bool:
+	_skip_hold.clear()
+	return visitor != null and is_lit and visitor.skip()
+
+
+## A press of a player's cancel key with no panel open starts a hold; its release ends it.
+func _track_skip(event: InputEvent) -> void:
+	if visitor == null:
+		return
+	var closed: bool = not backpack.is_open and not pause_menu.is_open and not restarting
+	for num in stations:
+		var action := String(cook_cfg["actions"][str(num)]["cancel"])
+		if event.is_action_pressed(action):
+			if closed and visitor.can_skip() and station_allowed(num) and not stations[num].is_open() and not _skip_hold.has(num):
+				_skip_hold[num] = 0.0
+		elif event.is_action_released(action):
+			_skip_hold.erase(num)
+
+
+## Seconds of held cancel keys: skip.hold_s of either player's skips her act.
+func _tick_skip_hold(delta: float) -> void:
+	for num in _skip_hold.keys():
+		if not station_allowed(num) or stations[num].is_open() or not visitor.can_skip():
+			_skip_hold.erase(num)
+			continue
+		_skip_hold[num] = float(_skip_hold[num]) + delta
+		if float(_skip_hold[num]) >= float(config["visitor"]["skip"]["hold_s"]) - 0.0001:
+			visitor_skip()
+			return
+
+
+## Restart scene: she and what she brought are gone (the backpack is the scene start's again).
+func _visitor_clear() -> void:
+	if visitor == null:
+		return
+	_skip_hold.clear()
+	_stop_voice()
+	visitor.dismiss()
+	visitor_view.show_scrap(false)
+	visitor_view.vanish()
+	for node in visitor_view.acorn_nodes:
+		if is_instance_valid(node):
+			node.queue_free()
+	visitor_view.acorn_nodes.clear()
+	visitor_hud.show_texts("", "", get_viewport().get_visible_rect().size)
 
 
 # ---- Feeding the fire (K3b) ----
@@ -1128,9 +1375,11 @@ func _ignite(instant: bool) -> void:
 		var line: Dictionary = config["note"]["auto_line"]
 		lines.append(String(line["text"]))
 		line_s = float(line["show_s"])
-	if not relit and hand_over_scrap(false):  # (the first lighting only)
+	if not relit and not config.has("visitor") and hand_over_scrap(false):  # (a mountain with no visitor: the first lighting hands the scrap over)
 		lines.append(String(config["recipe_notes"]["scrap_line"]["text"]))
 		line_s = maxf(line_s, float(config["recipe_notes"]["scrap_line"]["show_s"]))
+	if not relit and visitor != null:  # (the first lighting only: she comes once per run)
+		visitor.start(float(config["visitor"]["debug_wait_s"]) if debug_visitor_mode() != "" else -1.0)
 	if not lines.is_empty():
 		_show_line("\n".join(lines), line_s)
 	sitters.clear()
@@ -1554,6 +1803,7 @@ func open_pause_menu() -> bool:
 	if backpack.is_open or restarting or not pause_menu.open(true):
 		return false
 	pause_hud.refresh()
+	_skip_hold.clear()
 	get_tree().paused = true
 	return true
 
@@ -1594,6 +1844,7 @@ func _panel_allowed(num := 0) -> bool:
 
 
 func _pause_for_panel() -> void:
+	_skip_hold.clear()
 	backpack_hud.refresh()
 	get_tree().paused = true
 
@@ -1621,6 +1872,7 @@ func _on_pause_chosen(result: String) -> void:
 ## Restart scene: hearts, wounds, the dead, the backpack and tools go back to what the scene began
 ## with and the scene is reloaded (the pot lies under the same rock: the seed is kept for the hike).
 func _restart() -> void:
+	_visitor_clear()  # (she and everything she gave go: the backpack is the scene start's again)
 	GameState.restart_scene()
 	for num in stations:
 		stations[num].reset()

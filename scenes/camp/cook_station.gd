@@ -180,16 +180,22 @@ func _claim_all() -> void:
 	_pool.claim(num, keep)
 
 
-## The way was chosen: only the cookware of the setups that work that way stay held.
+## The way was chosen: only the cookware of the setups that work that way stay held. Where several setups
+## work (a soak needs only the pot, a setup with stones has it too), those that take the fewest cookware
+## are the ones kept, so the stones stay free for the other station.
 func _narrow(type: String) -> void:
 	var need := _cookware_for(type)
 	if _pool == null or need == "":
 		return
 	var setups: Array = CampData.recipe(_camp, recipe_id).get("setups", [])
 	var lack: Array = run.lacking()
-	var keep: Array = []
+	var fewest := 999
 	for i in setups.size():
 		if (lack[i]["cookware"] as Array).is_empty() and (lack[i]["tools"] as Array).is_empty() and (setups[i].get("cookware", []) as Array).has(need):
+			fewest = mini(fewest, (setups[i].get("cookware", []) as Array).size())
+	var keep: Array = []
+	for i in setups.size():
+		if (lack[i]["cookware"] as Array).is_empty() and (lack[i]["tools"] as Array).is_empty() and (setups[i].get("cookware", []) as Array).has(need) and (setups[i].get("cookware", []) as Array).size() == fewest:
 			for c in setups[i].get("cookware", []):
 				if not keep.has(c):
 					keep.append(c)
@@ -644,7 +650,7 @@ func tick(delta: float) -> void:
 		return
 	var rate := 0.0
 	match gauge_type:
-		"boil":
+		"boil", "soak":  # (a cold soak runs by itself, as a boil does)
 			rate = 1.0
 		"roast":
 			rate = _roast_rate(delta)
