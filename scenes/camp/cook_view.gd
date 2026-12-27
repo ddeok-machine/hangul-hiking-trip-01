@@ -9,7 +9,7 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 var station  ## CookStation
 var panel: Panel
-var buttons: Dictionary = {}  ## name -> Button (recipe_0.., item_0.., grate, done, cancel, stone, turn_left, turn_right, choice_0..)
+var buttons: Dictionary = {}  ## name -> Button (recipe_0.., item_0.., grate, done, cancel, stone, turn_left, turn_right, choice_0.., offer_eat, offer_keep, who_<id>, who_cancel)
 var gauge_bar: GaugeBar = null
 var stir_pad: StirPad = null
 var title_label: Label
@@ -97,7 +97,11 @@ func _screen() -> Vector2:
 
 func _signature() -> String:
 	var parts: Array = [station.state, station.recipe_id, _screen(), station.choosing]
-	if station.state == "list":
+	if station.state == "done":
+		parts.append(station.offer_item)
+	elif station.state == "who":
+		parts.append(station.who_list)
+	elif station.state == "list":
 		var feed: Dictionary = station.feed_info()
 		parts.append("feed%s" % bool(feed.get("show", false)))
 		for entry in station.recipes():
@@ -161,6 +165,10 @@ func _rebuild() -> void:
 	_column.add_child(hint_label)
 	if station.state == "list":
 		_build_list()
+	elif station.state == "done":
+		_build_offer()
+	elif station.state == "who":
+		_build_who()
 	elif station.is_cooking():
 		_build_step()
 
@@ -206,6 +214,45 @@ func _build_list() -> void:
 		none.text = String(_cfg["texts"]["no_recipes"])
 		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_body.add_child(none)
+
+
+## K5a: the finished dish asks "Eat now" or "Keep".
+func _build_offer() -> void:
+	var eat_cfg: Dictionary = _cfg["eat"]
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.add_child(row)
+	var eat := _button(String(eat_cfg["offer_eat"]), "offer_eat", int(_cfg["panel"]["row_size"]))
+	eat.pressed.connect(func() -> void:
+		station.offer_cursor = 0
+		_act("interact"))
+	row.add_child(eat)
+	var keep := _button(String(eat_cfg["offer_keep"]), "offer_keep", int(_cfg["panel"]["row_size"]))
+	keep.pressed.connect(func() -> void:
+		station.offer_cursor = 1
+		_act("interact"))
+	row.add_child(keep)
+
+
+## K5a: "Who eats?": the travelers (the player's own first), then Cancel.
+func _build_who() -> void:
+	var size := int(_cfg["panel"]["row_size"])
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.add_child(column)
+	for i in station.who_list.size():
+		var who: String = station.who_list[i]
+		var b := _button(who.capitalize(), "who_%s" % who, size)
+		var index: int = i
+		b.pressed.connect(func() -> void:
+			station.who_cursor = index
+			_act("interact"))
+		column.add_child(b)
+	var cancel := _button(String(_cfg["eat"]["who_cancel"]), "who_cancel", size)
+	cancel.pressed.connect(func() -> void:
+		station.who_cursor = station.who_list.size()
+		_act("interact"))
+	column.add_child(cancel)
 
 
 func _build_step() -> void:
@@ -318,7 +365,22 @@ func _button(text: String, key: String, size: int) -> Button:
 func _update_dynamic() -> void:
 	var p: Dictionary = _cfg["panel"]
 	var texts: Dictionary = _cfg["texts"]
-	if station.state == "list":
+	if station.state == "done":
+		title_label.text = "%s — %s" % [station.offer_name(), String(_cfg["eat"]["offer_title"])]
+		controls_label.visible = true
+		controls_label.text = String(texts["result"][String(station.result.get("status", "full"))])
+		hint_label.text = _filled(String(_cfg["eat"]["hint_offer"]))
+		_style_row(buttons.get("offer_eat"), station.offer_cursor == 0, true)
+		_style_row(buttons.get("offer_keep"), station.offer_cursor == 1, true)
+	elif station.state == "who":
+		title_label.text = "%s — %s" % [station.offer_name(), String(_cfg["eat"]["who_title"])]
+		controls_label.text = ""
+		controls_label.visible = false
+		hint_label.text = _filled(String(_cfg["eat"]["hint_who"]))
+		for i in station.who_list.size():
+			_style_row(buttons.get("who_%s" % station.who_list[i]), i == station.who_cursor, true)
+		_style_row(buttons.get("who_cancel"), station.who_cursor == station.who_list.size(), true)
+	elif station.state == "list":
 		title_label.text = String(texts["list_title"])
 		controls_label.text = ""
 		controls_label.visible = false

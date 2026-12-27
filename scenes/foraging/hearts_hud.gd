@@ -6,6 +6,7 @@ extends CanvasLayer
 
 const NAME_FONT_SIZE := 20
 const HEART_STEPS := 16  # points per half of the heart outline
+const PANEL_PAD := 10.0  # the panel's content margin
 
 var heart_size := 26.0
 var heart_gap := 4.0
@@ -77,7 +78,7 @@ func setup(config: Dictionary) -> void:
 	var back := StyleBoxFlat.new()
 	back.bg_color = Color(0.05, 0.07, 0.06, 0.7)
 	back.set_corner_radius_all(6)
-	back.set_content_margin_all(10.0)
+	back.set_content_margin_all(PANEL_PAD)
 	_panel.add_theme_stylebox_override("panel", back)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 6)
@@ -185,6 +186,21 @@ func drawn_states(traveler: String) -> Array[int]:
 ## The on-screen rectangle of the panel.
 func panel_rect() -> Rect2:
 	return _panel.get_global_rect()
+
+
+## K5a: where the panel is (or will be) in the top right corner, worked out from its content at once, with
+## no layout pass to wait for: the camp's fire meter hangs under it.
+func panel_area() -> Rect2:
+	var screen := _panel.get_viewport().get_visible_rect().size if _panel.is_inside_tree() else Vector2(1280.0, 720.0)
+	var size := _panel.get_combined_minimum_size()
+	return Rect2(Vector2(screen.x - margin - size.x, margin), size)
+
+
+## The part of panel_area() the hearts take (the names are to their left): the column under which the meter centres.
+func hearts_area() -> Rect2:
+	var panel := panel_area()
+	var width := float(GameState.max_hearts()) * heart_size + float(GameState.max_hearts() - 1) * heart_gap
+	return Rect2(panel.end.x - PANEL_PAD - width, panel.position.y + PANEL_PAD, width, panel.size.y - 2.0 * PANEL_PAD)
 
 
 static func _color(channels: Array) -> Color:

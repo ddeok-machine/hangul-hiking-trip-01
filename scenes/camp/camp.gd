@@ -54,6 +54,15 @@ extends Node3D
 ## visitor.scrap.take_s later). Holding cancel visitor.skip.hold_s with no panel open skips to exit A. The scrap goes
 ## into the notebook at no other time (a mountain with no visitor block hands it over at the first lighting).
 ## --debug-visitor=a or =b: she comes after visitor.debug_wait_s and uses that exit.
+##
+## K5a: eating. A finished dish's panel offers "Eat now" or "Keep" (cook_station.gd); the backpack's place key on
+## a dish row starts the same eating; "Who eats?" lists the living travelers (the player's own first; the question is
+## skipped when only one lives). eating.gd owns every healing rule and the camp only calls it: hearts rise in the
+## HUD, the part that grew back pops out of its stump on the mannequin (body_view.restore_part) and the bleeding at
+## that cut stops (a returned arm without its hand bleeds at the wrist), a message names what happened with the
+## part's Korean name from the data, 머루 막걸리 makes the eater dizzy (drift walking, a light camera sway seated; the
+## animal scene's dizzy.gd), a downed traveler who is fed gets up (and sits at a lit fire). The mannequins sit with
+## hips and knees bent on logs. --debug-dishes: one full dish of each recipe and one plain 군고구마 in the backpack.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -83,6 +92,8 @@ const Notebook := preload("res://scenes/foraging/notebook.gd")
 const Burn := preload("res://scenes/camp/burn.gd")
 const CookwarePool := preload("res://scenes/camp/cookware_pool.gd")
 const FireMeter := preload("res://scenes/camp/fire_meter.gd")
+const Eating := preload("res://scenes/camp/eating.gd")
+const Dizzy := preload("res://scenes/animals/dizzy.gd")
 const Visitor := preload("res://scenes/camp/visitor.gd")
 const VisitorView := preload("res://scenes/camp/visitor_view.gd")
 const VisitorHud := preload("res://scenes/camp/visitor_hud.gd")
@@ -99,6 +110,7 @@ const SKY_ARG := "--debug-sky"
 const LARDER_ARG := "--debug-larder"
 const BURN_ARG := "--debug-burn"
 const RECIPES_ARG := "--debug-recipes"
+const DISHES_ARG := "--debug-dishes"
 ## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
 ## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
 const WALK := "walk"
@@ -124,6 +136,11 @@ static var debug_burn_override := 0.0
 static var debug_visitor_override := ""
 ## Set by tests (and nothing else): the camp has no visitor (the sections that are not about her).
 static var visitor_off := false
+## Set by tests (and nothing else): a finished dish goes straight to the backpack with no "Eat now / Keep" panel
+## (the sections that are not about eating; test_camp_k5a turns the panel on).
+static var eat_offer_off := false
+## Set by tests: act as --debug-dishes.
+static var debug_dishes_override := false
 
 @onready var camera: Camera3D = $Camera3D
 
@@ -180,6 +197,9 @@ var visitor_hud  ## VisitorHud
 var voice_player: AudioStreamPlayer  ## her voice lines (SFX bus)
 var voice_started: Array[String] = []  ## ids of the voice files that were started
 var voice_held := false  ## the voice waits (the fire is out)
+var dizzy  ## Dizzy (the animal scene's): who the 머루 막걸리 made dizzy
+var cut_drips: Dictionary = {}  ## id -> Array of {piece, node}: the bleeding at each cut of a wounded traveler
+var _cuts_due: Dictionary = {}  ## id -> seconds until the cuts are worked out again (a part is still growing back)
 var lit_once := false  ## the fire has been lit at least once (it may be out now)
 var fuel_holder: Node3D
 var _refills := 0  ## fuel pickups added after the first light
@@ -275,6 +295,7 @@ func _ready() -> void:
 	_give_debug_kit()
 	_give_debug_larder()
 	_give_debug_recipes()
+	_give_debug_dishes()
 	GameState.begin_scene(String(config["begin_id"]))  # a pending bank for this scene is applied here
 	_choose_seed()
 	layout = Layout.build(config, camp_seed, GameState.is_dead(GameState.TRAVELERS[0]) or GameState.is_dead(GameState.TRAVELERS[1]))
@@ -305,6 +326,8 @@ func _ready() -> void:
 	hearts_hud = HeartsHud.new()
 	add_child(hearts_hud)
 	hearts_hud.setup(_ui["hearts_hud"])
+	fire_meter.attach(hearts_hud, float(cook_cfg["panel"]["top"]))
+	dizzy = Dizzy.new(_dizzy_config())
 	pause_menu = PauseMenu.new()
 	pause_hud = PauseMenuHud.new()
 	add_child(pause_hud)
@@ -324,6 +347,8 @@ func _ready() -> void:
 	add_child(ground_items)
 	backpack_hud.drop_handler = drop_item
 	backpack_hud.feed_handler = feed_from_backpack
+	backpack_hud.eat_handler = eat_from_backpack
+	backpack_hud.eat_texts = cook_cfg["eat"]
 	revive_config = (Content.rules["revive"] as Dictionary).duplicate()
 	revive_config["bleed_out_s"] = 0.0  # nobody bleeds out here
 	revive = Revive.new(revive_config)
@@ -420,6 +445,8 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	for num in stations:  # (a menu freezes the gauge, the cues and the stones' heat)
 		stations[num].set_frozen(not menus_closed or restarting)
 	if not restarting and menus_closed:
+		dizzy.tick(delta, true)
+		_apply_dizzy()
 		if phase == WALK:
 			if is_coop():  # two players: each drives their own traveler, if it stands (a dead one's player does nothing)
 				if can_act(p_ids[0]):
@@ -437,6 +464,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 		_tick_visitor(delta)
 		for id in views:
 			views[id].advance(delta)
+		_tick_cuts(delta)
 		line_left = maxf(line_left - delta, 0.0)
 		fuel.tick(delta, GameState.tools)
 		_sync_suspension()
@@ -451,6 +479,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 			_apply_sky()
 	_sync_downed()
 	_tick_trail()
+	_apply_sway()
 	if phase == WALK:
 		_keep_in_view()  # (against the view as it was: one who walks on into the edge is held there, the other is not dragged)
 	if phase == WALK or phase == SEATING:
@@ -573,6 +602,23 @@ func _give_debug_recipes() -> void:
 	for id in ids:
 		if GameState.inventory.count(String(id)) < 1:
 			GameState.inventory.add(String(id))
+
+
+func debug_dishes_on() -> bool:
+	return debug_dishes_override or OS.get_cmdline_user_args().has(DISHES_ARG) or OS.get_cmdline_args().has(DISHES_ARG)
+
+
+## --debug-dishes: one full dish of every recipe and the plain ones the data lists, once per hike. Not when a bank is
+## waiting (a real arrival).
+func _give_debug_dishes() -> void:
+	if not debug_dishes_on() or _debug_blocked or GameState.kits_given.has("camp_debug_dishes"):
+		return
+	GameState.kits_given["camp_debug_dishes"] = true
+	var camp := _camp_block()
+	for rid in camp.get("recipes", {}):
+		GameState.inventory.add(String(camp["recipes"][rid]["items"]["full"]))
+	for item in config["debug"]["dishes"]["plain"]:
+		GameState.inventory.add(String(item))
 
 
 ## The seed of this scene start: `seed_override` (tests), else --seed=N, else the one this hike
@@ -802,6 +848,9 @@ func _build_cook() -> void:
 		"feed_info": feed_info,
 		"feed": feed_fire,
 	}
+	if not eat_offer_off:  # (K5a: a finished dish offers "Eat now / Keep")
+		host["eaters"] = func(num: int) -> Array: return eaters(actor_of(num))
+		host["eat"] = func(_num_: int, item_id: String, who: String) -> Dictionary: return eat_dish(item_id, who)
 	var numbers: Array = [1, 2] if is_coop() else [1]
 	for num in numbers:
 		if is_coop() and GameState.is_dead(p_ids[num - 1]):  # a dead traveler's player has no station
@@ -1115,6 +1164,140 @@ func _visitor_clear() -> void:
 			node.queue_free()
 	visitor_view.acorn_nodes.clear()
 	visitor_hud.show_texts("", "", get_viewport().get_visible_rect().size)
+
+
+# ---- Eating (K5a) ----
+
+## The mountain's dizziness settings (the animal scene's own: the data says where they are).
+func _dizzy_config() -> Dictionary:
+	var node: Variant = Content.mountain(GameState.game_id)
+	for key in config["dizzy_from"]:
+		node = (node as Dictionary).get(key, {}) if node is Dictionary else {}
+	return node as Dictionary
+
+
+## The travelers who may eat now, in the order the question lists them: the living (not the dead), `first` (the
+## one asking, the player's own) first. A downed traveler is alive and is listed.
+func eaters(first: String) -> Array[String]:
+	var out: Array[String] = []
+	var order: Array = [first, GameState.partner_of(first)] if GameState.TRAVELERS.has(first) else GameState.TRAVELERS
+	for id in order:
+		if not GameState.is_dead(String(id)):
+			out.append(String(id))
+	return out
+
+
+## `eater` eats the dish item `item_id` from the backpack. Eating.eat decides everything; this shows it: the part that
+## grew back pops out on the body, the 막걸리's dizziness starts. {ok, text, result}; a refusal keeps the dish.
+func eat_dish(item_id: String, eater: String) -> Dictionary:
+	if not travelers.has(eater) or GameState.is_dead(eater):  # (the dead are not fed here: reviving comes later)
+		return {"ok": false, "text": String(cook_cfg["eat"]["texts"]["nobody"]), "result": {"ok": false, "reason": "dead"}}
+	var was_downed := GameState.is_downed(eater)
+	var rules := {"refuse_unneeded": true, "defer_choice": true}
+	var res: Dictionary = Eating.eat(_camp_block(), GameState, eater, item_id, GameState.inventory, "", "", rules)
+	var text := _eat_text(res, eater, was_downed)
+	if bool(res["ok"]):
+		if res["restored"] != null:
+			_regrow(eater, String(res["restored"]["part"]), String(res["restored"]["side"]))
+		if String(res["effect"]) == "dizzy":
+			dizzy.start(eater)
+	_refresh_texts()
+	return {"ok": bool(res["ok"]), "text": text, "result": res}
+
+
+## The sentence for an eat() result: what grew back, or what could not and why, or that it only filled the
+## stomach; then who got up and who is dizzy. Part names are the data's Korean words.
+func _eat_text(res: Dictionary, eater: String, was_downed: bool) -> String:
+	var texts: Dictionary = cook_cfg["eat"]["texts"]
+	var who := eater.capitalize()
+	if not bool(res["ok"]):
+		match String(res["reason"]):
+			"not_needed":
+				return String(texts["not_needed"]).replace("{who}", who)
+			"choice_todo":
+				return String(texts["choice_todo"]).replace("{who}", who)
+		return String(texts["nobody"])
+	var lines: Array[String] = []
+	if res["restored"] != null:
+		lines.append(String(texts["grew"]).replace("{part}", _part_ko(String(res["restored"]["part"]))))
+	elif bool(res["full"]) and not (res["blocked"] as Array).is_empty():
+		var wait: Dictionary = res["blocked"][0]
+		lines.append(String(texts["blocked"]).replace("{part}", _part_ko(String(wait["part"]))).replace("{needs}", _part_ko(String(wait["blocked_by"]))))
+	else:
+		lines.append(String(texts["filled"]))
+	if was_downed and not GameState.is_downed(eater):
+		lines.append(String(texts["got_up"]).replace("{who}", who))
+	if String(res["effect"]) == "dizzy":
+		lines.append(String(texts["dizzy"]).replace("{who}", who))
+	return " ".join(lines)
+
+
+## The Korean word of a body part, from the disaster data.
+func _part_ko(part: String) -> String:
+	for word in _disaster["words"]:
+		if String(word["part"]) == part:
+			return String(word["ko"])
+	return part
+
+
+## The backpack's place key on a dish row (or a click): `who` "" starts it: {result: "ask", who: [ids]} when more than one
+## may eat, else it eats at once; with a `who` that one eats. {result: "ate" | "refused" | "ask" | "", who, text}.
+func eat_from_backpack(item_id: String, who := "") -> Dictionary:
+	var none := {"result": "", "who": [], "text": ""}
+	if backpack_user == "" or restarting or (phase != WALK and phase != SITTING):
+		return none
+	if CampData.recipe_of_item(_camp_block(), item_id) == "" or GameState.inventory.count(item_id) < 1:
+		return none
+	var list := eaters(backpack_user)
+	if who == "":
+		if list.is_empty():
+			return {"result": "refused", "who": [], "text": String(cook_cfg["eat"]["texts"]["nobody"])}
+		if list.size() > 1:
+			return {"result": "ask", "who": list, "text": ""}
+		who = list[0]
+	elif not list.has(who):
+		return {"result": "refused", "who": [], "text": String(cook_cfg["eat"]["texts"]["nobody"])}
+	var done := eat_dish(item_id, who)
+	return {"result": "ate" if bool(done["ok"]) else "refused", "who": [], "text": String(done["text"])}
+
+
+## A lost part of `id` grows back on the body: it pops out of its stump over eat.grow_s with a last spurt of blood;
+## the bleeding at that cut stops at once and the cuts are worked out again when it has grown (a returned arm
+## still lacks its hand: that cut bleeds at the wrist). The body state follows GameState.
+func _regrow(id: String, part: String, side: String) -> void:
+	var eat_cfg: Dictionary = cook_cfg["eat"]
+	var names: Array = views[id].restore_part(part, side, float(eat_cfg["grow_s"]), eat_cfg["spurt"])
+	_remove_drips(id, names)
+	(bodies[id] as BodyState).import_state(GameState.carried_of(id)["lost"])
+	_cuts_due[id] = float(eat_cfg["grow_s"])
+
+
+func _tick_cuts(delta: float) -> void:
+	for id in _cuts_due.keys():
+		_cuts_due[id] = float(_cuts_due[id]) - delta
+		if float(_cuts_due[id]) <= 0.0:
+			_cuts_due.erase(id)
+			_refresh_cuts(String(id))
+
+
+## The sideways drift of every dizzy traveler's walking (where they face is where the walk goes).
+func _apply_dizzy() -> void:
+	for id in travelers:
+		var body: CharacterBody3D = travelers[id]
+		var facing := Vector2(-sin(body.rotation.y), -cos(body.rotation.y))
+		body.drift = dizzy.drift(facing) if dizzy.is_dizzy(id) and phase == WALK else Vector2.ZERO
+
+
+## A light sway of the sitting camera while someone seated is dizzy (none otherwise: the offsets are 0).
+func _apply_sway() -> void:
+	var sway := Vector2.ZERO
+	if _sit_camera_on:
+		for id in seated:
+			if dizzy.is_dizzy(String(id)):
+				sway = dizzy.sway()
+				break
+	camera.h_offset = sway.x
+	camera.v_offset = sway.y
 
 
 # ---- Feeding the fire (K3b) ----
@@ -1456,7 +1639,7 @@ func _snap_to_seat(id: String) -> void:
 	if not _seat_layers.has(id):
 		_seat_layers[id] = traveler.collision_layer
 	traveler.collision_layer = 0
-	views[id].sit(float(config["sit"]["body_drop_m"]), float(config["sit"]["sit_s"]))
+	views[id].sit(float(config["sit"]["sit_s"]))
 	seated[id] = true
 
 
@@ -1653,6 +1836,8 @@ func _build_seat_logs() -> void:
 		add_child(seat)
 		var spot: Vector2 = seats[id]
 		seat.global_position = Vector3(spot.x, float(size[1]) / 2.0, spot.y)
+		var toward := fire_at - spot  # (the log lies across the way they face)
+		seat.rotation.y = atan2(-toward.x, -toward.y)
 
 
 ## --debug-lit: the pot on the fire, the fuel in, the fire lit, everyone seated and the camera down.
@@ -1876,6 +2061,7 @@ func _restart() -> void:
 	GameState.restart_scene()
 	for num in stations:
 		stations[num].reset()
+	dizzy.left.clear()
 	pool.clear()
 	burn.reset()
 	_sync_cook()
@@ -2009,16 +2195,10 @@ func _apply_body(id: String, traveler: Node3D, view: Node3D) -> void:
 	state.import_state(carried["lost"])
 	bodies[id] = state
 	var lost := state.export_state()
-	var first_cut := ""
 	for part in lost:
 		for side in lost[part]:
 			view.remove_part(String(part), String(side))
-			if _nested_in_lost(String(part), String(side), lost):
-				continue
-			for piece in view.pieces_for(String(part), String(side)):
-				view.add_stump(piece)
-				if first_cut == "":
-					first_cut = piece
+	_add_cuts(id, view, lost, not GameState.is_dead(id))
 	if GameState.is_dead(id):
 		var missing: Array = config["corpse"]["missing"].get(String(carried["death_cause"]), [])
 		for i in missing.size():
@@ -2028,8 +2208,48 @@ func _apply_body(id: String, traveler: Node3D, view: Node3D) -> void:
 		view.fall()  # on the ground, not sitting
 		view.advance(view.fall_seconds() + 0.1)  # lying already
 		_add_pool(id)
-	elif first_cut != "":
-		_add_drip(id, view, first_cut)
+
+
+## A stump on every piece of each cut (a lost part that did not go with a bigger one), and, for a traveler who
+## lives, a drip at the first piece of each: every cut bleeds, where it is, in whatever pose the body has.
+func _add_cuts(id: String, view: Node3D, lost: Dictionary, bleeding: bool) -> void:
+	for part in lost:
+		for side in lost[part]:
+			if _nested_in_lost(String(part), String(side), lost):
+				continue
+			var first := true
+			for piece in view.pieces_for(String(part), String(side)):
+				view.add_stump(piece)
+				if bleeding and first:
+					_add_drip(id, view, piece)
+					first = false
+
+
+## Every stump and drip of `id` goes, and is made again from what the body lacks now.
+func _refresh_cuts(id: String) -> void:
+	var view = views[id]
+	for cap in view.stumps.duplicate():
+		if cap.has_meta("piece"):
+			view.remove_stump(String(cap.get_meta("piece")))
+	_remove_drips(id, [])
+	_add_cuts(id, view, (bodies[id] as BodyState).export_state(), not GameState.is_dead(id))
+
+
+## Takes the drips at the cuts of `pieces` away ([] = all of them). `drips[id]` is the first that is left.
+func _remove_drips(id: String, pieces: Array) -> void:
+	var left: Array = []
+	for entry in cut_drips.get(id, []):
+		if pieces.is_empty() or pieces.has(entry["piece"]):
+			views[id].unfollow(entry["node"])
+			(entry["node"] as Node).queue_free()
+		else:
+			left.append(entry)
+	if left.is_empty():
+		cut_drips.erase(id)
+		drips.erase(id)
+	else:
+		cut_drips[id] = left
+		drips[id] = left[0]["node"]
 
 
 ## True when `part` on `side` went with a bigger lost part (the hand with its arm).
@@ -2046,8 +2266,6 @@ func _nested_in_lost(part: String, side: String, lost: Dictionary) -> bool:
 
 func _add_drip(id: String, view: Node3D, piece: String) -> void:
 	var cfg: Dictionary = config["wounds"]["drip"]
-	var def: Dictionary = _body_cfg["pieces"][piece]
-	var at: Array = def["stump"] if def.has("stump") else def["at"]
 	var drops := CPUParticles3D.new()
 	drops.name = "Drip"
 	drops.amount = int(cfg["amount"])
@@ -2062,10 +2280,13 @@ func _add_drip(id: String, view: Node3D, piece: String) -> void:
 	drop.height = 2.0 * float(cfg["radius_m"])
 	drops.mesh = drop
 	drops.mesh.material = _flat_material(_color(cfg["color"]))
-	drops.position = Vector3(float(at[0]), float(at[1]), float(at[2]))
 	drops.emitting = true
 	view.root.add_child(drops)
-	drips[id] = drops
+	view.follow_cut(drops, piece)
+	if not cut_drips.has(id):
+		cut_drips[id] = []
+		drips[id] = drops
+	cut_drips[id].append({"piece": piece, "node": drops})
 
 
 func _add_pool(id: String) -> void:

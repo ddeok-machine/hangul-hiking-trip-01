@@ -8,11 +8,19 @@ extends Node3D
 ## leg makes it hop, fall() tips it over. advance() runs all the motion by hand (the scene's
 ## step()), so nothing here depends on the frame rate or on tweens.
 ##
+## K5a: sit() really sits the body: the thighs turn forward from the hips until level, the shins stay
+## down with the feet on the ground, and the body sinks by what the thighs take of its height, so the
+## hips end on whatever is as high as the thighs' undersides (the log). The arms swing forward a little.
+## Stumps and followers (the blood drip) stay on their cuts in the pose. restore_part() grows a lost part
+## back out of its stump.
+##
 ## D3b: slump() tips a downed (alive) body forward; fall() is the tip-over after a death cutscene.
 ## set_overlay() tints pieces toward a colour (the charred head) and composes with flash();
 ## group_nodes() lists the nodes a cutscene moves together; add_cap() puts a red cap on a cut.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
+const LEG_PIECES: Array[String] = ["leg_l", "leg_r", "foot_l", "foot_r"]
+const ARM_PIECES: Array[String] = ["upper_arm_l", "upper_arm_r", "arm_l", "arm_r", "hand_l", "hand_r"]
 
 var cfg: Dictionary = {}
 ## The node that leans, hops and falls; every piece is its child.
@@ -31,8 +39,13 @@ var _fall_t := -1.0  ## < 0: upright; else seconds since fall()
 var _fall_sign := 1.0
 var _slump_t := -1.0  ## < 0: not slumped; else seconds since slump()
 var _sit_t := -1.0  ## < 0: standing; else seconds since sit()
-var _sit_drop := 0.0
+var _sit_u := 0.0  ## 0 standing .. 1 seated (the pose's amount now)
 var _sit_seconds := 0.5
+var _sit_cfg: Dictionary = {}
+var _base := {}  ## piece name -> its standing centre
+var _followers: Array[Dictionary] = []  ## {node, piece, base}: nodes that stay on a cut in the pose
+var _grow := {}  ## piece name -> [seconds so far, seconds in all]: a part popping back out
+var _spurts: Array[Dictionary] = []  ## {node, left}
 var _working := false  ## the arms move a little (cooking)
 var _work_u := 0.0  ## 0..1, how far into the working movement
 var _work_deg := 16.0
@@ -46,6 +59,7 @@ var _flash_tint := Color.WHITE
 ## `body_cfg` is scene.body. `traveler_color` tints the pieces whose colour is "traveler".
 func setup(body_cfg: Dictionary, traveler_color: Color) -> void:
 	cfg = body_cfg
+	_sit_cfg = cfg.get("sit", {})
 	name = "BodyView"
 	root = Node3D.new()
 	root.name = "Root"
@@ -77,6 +91,7 @@ func setup(body_cfg: Dictionary, traveler_color: Color) -> void:
 		instance.position = _vec3(def["at"])
 		root.add_child(instance)
 		_pieces[String(piece_name)] = instance
+		_base[String(piece_name)] = instance.position
 		_base_colors[String(piece_name)] = color
 	advance(0.0)
 
@@ -144,6 +159,79 @@ func remove_part(part: String, side: String) -> Array[String]:
 	return names
 
 
+## K5a: a lost part grows back out of its stump over `seconds`: its pieces show again from the joint, small to
+## whole, with one last burst of blood from `spurt` (hit_fx-like numbers: amount, lifetime_s, speed_mps, radius_m,
+## color). The stumps of those pieces go. A body that no longer lacks the lean or hop part stops leaning or hopping.
+## Returns the piece names that were brought back.
+func restore_part(part: String, side: String, seconds: float, spurt := {}) -> Array[String]:
+	var names := pieces_for(part, side)
+	var key := part if side == "" else "%s:%s" % [part, side]
+	var at := _lost_parts.find(key)
+	if at >= 0:
+		_lost_parts.remove_at(at)
+	for piece_name in names:
+		if not _pieces.has(piece_name):
+			continue
+		_pieces[piece_name].visible = true
+		_grow[piece_name] = [0.0, maxf(seconds, 0.001)]
+		remove_stump(piece_name)
+		if not spurt.is_empty():
+			_add_spurt(piece_name, spurt)
+	var lean: Dictionary = cfg["lean"]
+	if part == String(lean["part"]) and not _still_lost(part):
+		_lean_target = 0.0
+	if part == String(cfg["hop"]["part"]):
+		_hopping = _still_lost(part)
+	_place_all()
+	return names
+
+
+func _still_lost(part: String) -> bool:
+	for key in _lost_parts:
+		if key == part or key.begins_with(part + ":"):
+			return true
+	return false
+
+
+## True while any restored part is still popping out.
+func is_growing() -> bool:
+	return not _grow.is_empty()
+
+
+func growing_pieces() -> Array[String]:
+	var out: Array[String] = []
+	for piece_name in _grow:
+		out.append(piece_name)
+	return out
+
+
+func _add_spurt(piece_name: String, spurt: Dictionary) -> void:
+	var drops := CPUParticles3D.new()
+	drops.name = "Spurt_" + piece_name
+	drops.amount = int(spurt["amount"])
+	drops.lifetime = float(spurt["lifetime_s"])
+	drops.one_shot = true
+	drops.explosiveness = 1.0
+	drops.direction = Vector3(0.0, 1.0, -0.3)
+	drops.spread = 60.0
+	drops.initial_velocity_min = float(spurt["speed_mps"]) * 0.5
+	drops.initial_velocity_max = float(spurt["speed_mps"])
+	drops.gravity = Vector3(0.0, -4.0, 0.0)
+	var drop := SphereMesh.new()
+	drop.radius = float(spurt["radius_m"])
+	drop.height = 2.0 * float(spurt["radius_m"])
+	var material := StandardMaterial3D.new()
+	material.albedo_color = _color(spurt["color"])
+	material.roughness = 1.0
+	drop.material = material
+	drops.mesh = drop
+	var def: Dictionary = cfg["pieces"][piece_name]
+	drops.position = pose_point(piece_name, _vec3(def["stump"]) if def.has("stump") else _vec3(def["at"]))
+	root.add_child(drops)
+	drops.emitting = true
+	_spurts.append({"node": drops, "left": float(spurt["lifetime_s"]) + 0.1})
+
+
 ## The dark red cap where `piece_name` joined: a small sphere, shown for good. Null if the piece
 ## has no stump entry.
 func add_stump(piece_name: String) -> MeshInstance3D:
@@ -156,17 +244,115 @@ func add_stump(piece_name: String) -> MeshInstance3D:
 	sphere.height = 2.0 * float(s[3])
 	var cap := Traveler.gray_mesh(sphere, _color(cfg["stump_color"]))
 	cap.name = "Stump_" + piece_name
-	cap.position = Vector3(float(s[0]), float(s[1]), float(s[2]))
+	var joint := Vector3(float(s[0]), float(s[1]), float(s[2]))
+	cap.set_meta("piece", piece_name)
+	cap.set_meta("base", joint)
+	cap.position = pose_point(piece_name, joint)
 	root.add_child(cap)
 	stumps.append(cap)
 	return cap
 
 
-## Where `piece_name` joined the body, in world space (its stump's place, else its centre).
+## Takes the stump of `piece_name` away (the part grew back); true if there was one.
+func remove_stump(piece_name: String) -> bool:
+	var found := false
+	for cap in stumps.duplicate():
+		if cap.has_meta("piece") and String(cap.get_meta("piece")) == piece_name:
+			stumps.erase(cap)
+			cap.queue_free()
+			found = true
+	return found
+
+
+## The stump of `piece_name` (null if none).
+func stump_of(piece_name: String) -> MeshInstance3D:
+	for cap in stumps:
+		if cap.has_meta("piece") and String(cap.get_meta("piece")) == piece_name:
+			return cap
+	return null
+
+
+## Keeps `node` (a child of root) on the cut of `piece_name`, in whatever pose the body is in.
+func follow_cut(node: Node3D, piece_name: String) -> void:
+	var def: Dictionary = cfg["pieces"].get(piece_name, {})
+	var base := _vec3(def["stump"]) if def.has("stump") else _vec3(def["at"])
+	_followers.append({"node": node, "piece": piece_name, "base": base})
+	node.position = pose_point(piece_name, base)
+
+
+func unfollow(node: Node3D) -> void:
+	for entry in _followers.duplicate():
+		if entry["node"] == node:
+			_followers.erase(entry)
+
+
+## Where `piece_name` joined the body, in world space (its stump's place, else its centre), in the pose
+## the body has now.
 func joint_world(piece_name: String) -> Vector3:
 	var def: Dictionary = cfg["pieces"][piece_name]
 	var at := _vec3(def["stump"]) if def.has("stump") else _vec3(def["at"])
-	return root.to_global(at)
+	return root.to_global(pose_point(piece_name, at))
+
+
+# ---- The sitting pose ----
+
+## The thighs' length and the hips' standing place of one side ("l" or "r"): {L, hip}; L 0 if the body has no thigh.
+func _thigh(side: String) -> Dictionary:
+	var def: Dictionary = cfg["pieces"].get("thigh_" + side, {})
+	if def.is_empty():
+		return {"L": 0.0, "hip": Vector3.ZERO}
+	var at := _vec3(def["at"])
+	var length := float(def["size"][1])
+	return {"L": length, "hip": at + Vector3(0.0, length / 2.0, 0.0)}
+
+
+## The shoulder end of the arm pieces on one side: the arm swings about it.
+func _arm_pivot(side: String) -> Vector3:
+	var def: Dictionary = cfg["pieces"].get("upper_arm_" + side, {})
+	if def.is_empty():
+		return Vector3.ZERO
+	return _vec3(def["at"]) + Vector3(0.0, float(def["size"][1]) / 2.0, 0.0)
+
+
+func _hip_angle() -> float:
+	return deg_to_rad(float(_sit_cfg.get("thigh_deg", 0.0))) * _sit_u
+
+
+func _arm_angle() -> float:
+	return deg_to_rad(float(_sit_cfg.get("arm_deg", 0.0))) * _sit_u
+
+
+## How far the body has sunk because the thighs lie forward (m): the hips' height lost.
+func sit_drop() -> float:
+	var length := float(_thigh("l")["L"])
+	return length * (1.0 - cos(_hip_angle()))
+
+
+## Where a point that belongs to `piece_name` (standing coordinates, this node's root space) is in the pose
+## now: the shins and feet hang from the knees the thighs carry forward, the arms swing from the shoulders.
+func pose_point(piece_name: String, point: Vector3) -> Vector3:
+	if _sit_u <= 0.0 or _sit_cfg.is_empty():
+		return point
+	var side := "l" if piece_name.ends_with("_l") else ("r" if piece_name.ends_with("_r") else "")
+	if side == "":
+		return point
+	if LEG_PIECES.has(piece_name):
+		var theta := _hip_angle()
+		var length := float(_thigh(side)["L"])
+		return point + Vector3(0.0, length * (1.0 - cos(theta)), -length * sin(theta))
+	if ARM_PIECES.has(piece_name):
+		var pivot := _arm_pivot(side)
+		var phi := _arm_angle()
+		var v := point - pivot
+		return pivot + Vector3(v.x, v.y * cos(phi) - v.z * sin(phi), v.y * sin(phi) + v.z * cos(phi))
+	return point
+
+
+## The lowest point of a piece in the pose, relative to the traveler's feet (tests): its centre less half its height.
+func piece_bottom(piece_name: String) -> float:
+	var def: Dictionary = cfg["pieces"][piece_name]
+	var height := 2.0 * float(def["size"][0]) if String(def["shape"]) == "sphere" else float(def["size"][1])
+	return root.position.y + (_pieces[piece_name] as Node3D).position.y - height / 2.0
 
 
 ## A blood patch on the torso, at the next of the data's spots.
@@ -252,20 +438,20 @@ func slump() -> void:
 		_slump_t = 0.0
 
 
-## K2b: the body sits down: it sinks `drop_m` over `seconds` (onto a log or the ground; the legs go
-## under it, placeholder) and stops hopping. Once; the lost parts stay lost.
-func sit(drop_m: float, seconds: float) -> void:
+## K2b / K5a: the body sits down over `seconds` onto what is as high as the thighs' undersides once they lie
+## level (a log): hips bent, knees bent, feet on the ground, and it stops hopping. Once; the lost parts stay lost.
+func sit(seconds: float) -> void:
 	if _sit_t >= 0.0:
 		return
 	_sit_t = 0.0
-	_sit_drop = drop_m
 	_sit_seconds = maxf(seconds, 0.001)
 
 
-## K3b: a seated body stands up again (the fire went out). It may sit again.
+## K3b: a seated body stands up again (the fire went out), straight, as before. It may sit again.
 func stand() -> void:
 	_sit_t = -1.0
-	_sit_drop = 0.0
+	_sit_u = 0.0
+	_place_all()
 
 
 ## The arms move a little while `on` (a traveler who works with their hands). `deg` is how far, `hz` how fast.
@@ -338,28 +524,83 @@ func advance(delta: float) -> void:
 	var idle_y := 0.0
 	if _hopping and _sit_t < 0.0:
 		idle_y = absf(sin(_t * float(cfg["hop"]["hz"]) * PI)) * float(cfg["hop"]["height_m"])
-	else:
+	elif _sit_t < 0.0:
 		idle_y = (0.5 + 0.5 * sin(_t * float(cfg["idle"]["hz"]) * TAU)) * float(cfg["idle"]["bob_m"])
 	var slump_u := 0.0
 	if _slump_t >= 0.0:
 		_slump_t = minf(_slump_t + delta, slump_seconds())
 		slump_u = smoothstep(0.0, 1.0, _slump_t / maxf(slump_seconds(), 0.001))
-	var sit_u := 0.0
 	if _sit_t >= 0.0:
 		_sit_t = minf(_sit_t + delta, _sit_seconds)
-		sit_u = smoothstep(0.0, 1.0, _sit_t / _sit_seconds)
+		_sit_u = smoothstep(0.0, 1.0, _sit_t / _sit_seconds)
+	else:
+		_sit_u = 0.0
 	root.rotation.z = lerpf(deg_to_rad(_lean), _fall_sign * deg_to_rad(float(cfg["fall"]["deg"])), fall_u)
 	root.rotation.x = -deg_to_rad(float(cfg["slump"]["deg"])) * slump_u  # forward is -z, the front
-	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u) - _sit_drop * sit_u
+	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u) - sit_drop()
 	_work_u = move_toward(_work_u, 1.0 if _working else 0.0, delta * 6.0)
-	if _work_u > 0.0 or _working:
-		for arm in ["upper_arm_l", "upper_arm_r", "arm_l", "arm_r", "hand_l", "hand_r"]:
-			if _pieces.has(arm):
-				var side := 1.0 if arm.ends_with("_l") else -1.0
-				_pieces[arm].rotation.x = deg_to_rad(_work_deg) * _work_u * sin(_t * _work_hz * TAU + (0.0 if side > 0.0 else PI))
+	_tick_grow(delta)
+	_place_all()
+	_tick_spurts(delta)
 	if _flash_left > 0.0:
 		_flash_left = maxf(_flash_left - delta, 0.0)
 		_paint()
+
+
+## Every piece where the pose puts it: the thighs level, the shins and feet under the knees, the arms
+## forward (and the cooking movement on top), a growing piece small and coming out of its joint; the
+## stumps and followers stay on their cuts.
+func _place_all() -> void:
+	var theta := _hip_angle()
+	var phi := _arm_angle()
+	var min_scale := float(_sit_cfg.get("grow_min_scale", 0.02))
+	for piece_name in _pieces:
+		var node: MeshInstance3D = _pieces[piece_name]
+		var base: Vector3 = _base[piece_name]
+		var spot := pose_point(piece_name, base)
+		if piece_name == "thigh_l" or piece_name == "thigh_r":
+			var thigh := _thigh("l" if piece_name.ends_with("_l") else "r")
+			var length := float(thigh["L"])
+			spot = Vector3(base.x, float(thigh["hip"].y) - length / 2.0 * cos(theta), -length / 2.0 * sin(theta))
+			node.rotation.x = theta
+		elif ARM_PIECES.has(piece_name):
+			var swing := 0.0
+			if _work_u > 0.0 or _working:
+				var sign_side := 1.0 if piece_name.ends_with("_l") else -1.0
+				swing = deg_to_rad(_work_deg) * _work_u * sin(_t * _work_hz * TAU + (0.0 if sign_side > 0.0 else PI))
+			node.rotation.x = phi + swing
+		if _grow.has(piece_name):
+			var entry: Array = _grow[piece_name]
+			var u := smoothstep(0.0, 1.0, float(entry[0]) / float(entry[1]))
+			var def: Dictionary = cfg["pieces"][piece_name]
+			var joint := pose_point(piece_name, _vec3(def["stump"]) if def.has("stump") else base)
+			spot = joint.lerp(spot, u)
+			node.scale = Vector3.ONE * lerpf(min_scale, 1.0, u)
+		elif node.scale != Vector3.ONE:
+			node.scale = Vector3.ONE
+		node.position = spot
+	for cap in stumps:
+		if cap.has_meta("piece"):
+			cap.position = pose_point(String(cap.get_meta("piece")), cap.get_meta("base"))
+	for entry in _followers:
+		if is_instance_valid(entry["node"]):
+			(entry["node"] as Node3D).position = pose_point(String(entry["piece"]), entry["base"])
+
+
+func _tick_grow(delta: float) -> void:
+	for piece_name in _grow.keys():
+		_grow[piece_name][0] = float(_grow[piece_name][0]) + delta
+		if float(_grow[piece_name][0]) >= float(_grow[piece_name][1]):
+			_grow.erase(piece_name)
+
+
+func _tick_spurts(delta: float) -> void:
+	for entry in _spurts.duplicate():
+		entry["left"] = float(entry["left"]) - delta
+		if float(entry["left"]) <= 0.0:
+			_spurts.erase(entry)
+			if is_instance_valid(entry["node"]):
+				(entry["node"] as Node).queue_free()
 
 
 ## Every piece's colour: its own, the flash tint fading back to it, then any overlay on top.

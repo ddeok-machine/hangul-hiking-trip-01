@@ -1,9 +1,11 @@
 extends CanvasLayer
-## The small fire meter between the two cooking panels (K3b, placeholder look). A tall bar of
-## max_fuel cells (one per fuel the fire can hold), filled from the bottom by what is left, with a
-## label over it and the time left under it as m:ss. It reads without colour: the fill's height, the
-## cell lines and the numbers say it, and a "!" shows and the fill turns hatched once the fire is
-## dying. It decides nothing; the camp tells it what to show. Data: camp.cook.fire_meter.
+## The small fire meter (K3b, placeholder look; K5a moved it): a tall bar of max_fuel cells (one per fuel the fire
+## can hold), filled from the bottom by what is left, with a label over it and the time left under it as m:ss.
+## K5a: it hangs on the right of the screen directly under both travelers' hearts (centred under the hearts, a
+## few pixels below their panel), 25% smaller than it was, and is shortened where the screen is too low so that
+## it stops short of the right cooking panel. It reads without colour: the fill's height, the cell lines and the
+## numbers say it, and a "!" shows and the fill turns hatched once the fire is dying. It decides nothing; the
+## camp tells it what to show. Data: camp.cook.fire_meter.
 
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
@@ -13,6 +15,8 @@ var bar: MeterBar
 var _cfg: Dictionary
 var _cells := 8
 var _scale := 1.0
+var _hearts  ## the HeartsHud the meter hangs under
+var _panel_top := 0.52  ## the cooking panels' top, as a share of the screen's height
 
 
 func setup(meter_cfg: Dictionary, cells: int) -> void:
@@ -39,11 +43,25 @@ func setup(meter_cfg: Dictionary, cells: int) -> void:
 	panel.visible = false
 
 
-## The rectangle (pixels) the meter keeps to: a strip round the middle of the screen, in the lower half.
+## The hearts panel it hangs under and the top of the cooking panels (a share of the screen's height) it stops short of.
+func attach(hearts_hud, cook_panel_top: float) -> void:
+	_hearts = hearts_hud
+	_panel_top = cook_panel_top
+
+
+## The rectangle (pixels) the meter keeps to: under the hearts, on the right, above the right cooking panel.
 func area() -> Rect2:
 	var size := get_viewport().get_visible_rect().size
 	var width := float(_cfg["width"]) * size.x
-	return Rect2((size.x - width) / 2.0, float(_cfg["top"]) * size.y, width, (float(_cfg["bottom"]) - float(_cfg["top"])) * size.y)
+	var under := Rect2(Vector2(size.x - width - 16.0, 0.0), Vector2(width, 0.0))
+	var top := 0.0
+	if _hearts != null:
+		var hearts_rect: Rect2 = _hearts.hearts_area()
+		under.position.x = hearts_rect.get_center().x - width / 2.0
+		top = _hearts.panel_area().end.y + float(_cfg["gap_px"])
+	var floor_y := _panel_top * size.y - float(_cfg["panel_gap_px"])
+	var height := minf(float(_cfg["height"]) * size.y, floor_y - top)
+	return Rect2(under.position.x, top, width, maxf(height, 0.0))
 
 
 func is_shown() -> bool:

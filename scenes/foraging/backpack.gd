@@ -5,7 +5,9 @@ extends RefCounted
 ## contents of GameState.inventory and this state. Every row can be selected (a tool
 ## row, "tool:<uid>", too) except items of the UNSELECTABLE_KINDS. An elixir asks who
 ## drinks it; the notebook row opens the 수첩 view in the panel (`notebook_open`); a
-## tool row equips; the place key does nothing on any other row.
+## tool row equips; K5a: the place key on a dish row asks "who eats?" (`eating`: the living travelers the camp lists,
+## then Cancel; the camp's own handler does the eating, the question only picks); the place key does nothing on any
+## other row.
 ## Every selectable row but the notebook can be dropped: the drop key asks first, and a
 ## second press on the same row while the question shows drops one. Any other key action,
 ## a new message, closing or the time running out takes the question back.
@@ -56,6 +58,12 @@ var message_left := 0.0
 var message_wasted := false
 ## The row the drop question is up for ("" if none).
 var drop_armed := ""
+## K5a: the "who eats?" question for the dish row `eat_item` is up; `eat_who` lists the travelers (ids) and `eat_choice`
+## points at one of them, or at "Cancel" after the last.
+var eating := false
+var eat_item := ""
+var eat_who: Array[String] = []
+var eat_choice := 0
 
 var _row := 0  # where the selected row was in the item list, to find its neighbour when it goes
 
@@ -94,6 +102,10 @@ func reset() -> void:
 	message_left = 0.0
 	message_wasted = false
 	drop_armed = ""
+	eating = false
+	eat_item = ""
+	eat_who = []
+	eat_choice = 0
 	_row = 0
 
 
@@ -115,6 +127,9 @@ func toggle(allowed: bool) -> String:
 ## ("close"), a quick-key notebook included; closed it does nothing ("", the map's
 ## own Esc opens the pause menu).
 func escape() -> String:
+	if eating:
+		cancel_eat()
+		return "cancel_eat"
 	if choosing:
 		cancel_choice()
 		return "cancel_choice"
@@ -152,7 +167,7 @@ static func is_droppable(item_id: String) -> bool:
 
 ## True if the drop key may act on the selected row now.
 func can_drop() -> bool:
-	return is_open and not choosing and not notebook_open and is_droppable(selected)
+	return is_open and not choosing and not eating and not notebook_open and is_droppable(selected)
 
 
 ## True if the drop question is up for the selected row: the next drop key drops.
@@ -181,6 +196,38 @@ func cancel_drop() -> bool:
 
 static func is_elixir(item_id: String) -> bool:
 	return Content.has_item(item_id) and String(Content.item(item_id).get("kind", "")) == "elixir"
+
+
+static func is_dish(item_id: String) -> bool:
+	return Content.has_item(item_id) and String(Content.item(item_id).get("kind", "")) == "dish"
+
+
+## Opens "who eats?" for the dish row `item_id`, offering `who` (traveler ids, the player's own first); the pointer
+## starts on the first. False if the list is empty or the panel is closed.
+func open_eat(item_id: String, who: Array) -> bool:
+	if not is_open or who.is_empty():
+		return false
+	eating = true
+	eat_item = item_id
+	eat_who.assign(who)
+	eat_choice = 0
+	return true
+
+
+## The question is taken back: the dish stays in the bag.
+func cancel_eat() -> bool:
+	if not eating:
+		return false
+	eating = false
+	eat_item = ""
+	eat_who = []
+	eat_choice = 0
+	return true
+
+
+## Who the pointer is on ("" on Cancel).
+func eat_pointed() -> String:
+	return eat_who[eat_choice] if eating and eat_choice < eat_who.size() else ""
 
 
 static func is_fuel(item_id: String) -> bool:
@@ -227,7 +274,7 @@ static func selectable_ids(items: Array) -> Array[String]:
 ## Selects a row. False (nothing changes) if it is not a selectable row of `items`
 ## or the question is up.
 func select(item_id: String, items: Array) -> bool:
-	if choosing or not is_selectable(item_id):
+	if choosing or eating or not is_selectable(item_id):
 		return false
 	for i in items.size():
 		if String(items[i]["id"]) == item_id:
@@ -241,6 +288,12 @@ func select(item_id: String, items: Array) -> bool:
 ## moves the selection to the nearest selectable row, or to nothing.
 func sync(items: Array) -> void:
 	book.sync(items)
+	if eating:
+		var held := false
+		for entry in items:
+			held = held or String(entry["id"]) == eat_item
+		if not held:
+			cancel_eat()
 	if selected == "":
 		return
 	for i in items.size():
@@ -282,6 +335,11 @@ func key(action: String, items: Array) -> String:
 		return ""
 	if notebook_open:
 		return ""  # the notebook's own keys (flip, scroll) are the HUD's business
+	if eating:
+		if action == "place":
+			return "eat_pick" if eat_choice < eat_who.size() else "eat_cancel"
+		eat_choice = posmod(eat_choice + (1 if action in ["right", "down"] else -1), eat_who.size() + 1)
+		return "moved"
 	if choosing:
 		if action == "place":
 			return "drink"
@@ -300,6 +358,8 @@ func key(action: String, items: Array) -> String:
 			return "notebook"
 		if is_fuel(selected):
 			return "feed"  # K3b: the camp's fire (the HUD's feed_handler; nothing where there is none)
+		if is_dish(selected):
+			return "eat"  # K5a: the camp's eating (the HUD's eat_handler; nothing where there is none)
 		return "ask" if is_elixir(selected) else ""
 	var at := ids.find(selected)
 	select(ids[posmod(at + (1 if action in ["right", "down"] else -1), ids.size())], items)

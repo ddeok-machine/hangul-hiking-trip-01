@@ -11,6 +11,9 @@ extends RefCounted
 ##   known     Callable   () -> Array of the recipe ids the player may cook (those whose note was found, K4a)
 ##   completed Callable   (recipe_id) -> true if the recipe's missing part was guessed right (optional)
 ##   name      Callable   (item_id) -> the item's Korean name
+##   eaters    Callable   (num) -> Array of traveler ids who may eat now, the player's own first (K5a; optional)
+##   eat       Callable   (num, item_id, who) -> {ok, text}: `who` eats the dish (K5a; optional; with both of these a
+##                        finished dish is offered: "Eat now" or "Keep", then "Who eats?" when more than one may)
 ##
 ## The input is one verb at a time (handle): "up" "down" "left" "right" "interact" "done" "cancel".
 ## Every station has its own number, its own run and reads nothing of the others' (K3b); they share the
@@ -27,6 +30,8 @@ signal changed
 const CLOSED := "closed"
 const LIST := "list"
 const COOKING := "cooking"
+const DONE := "done"  ## K5a: a dish is finished; its panel offers "Eat now" or "Keep"
+const WHO := "who"  ## K5a: "Who eats?" (the travelers, then Cancel)
 
 const DIRS: Array[String] = ["up", "right", "down", "left"]  ## the order a stirring hand goes round
 
@@ -46,6 +51,10 @@ var frozen := false
 var suspended := false  ## the station can't be used now (downed player, fire out): its dish waits
 var on_feed := false  ## the list points at the "Feed the fire" row
 var choosing := false  ## an either-or step waits for the player's way
+var offer_item := ""  ## the finished dish the panel offers (it is in the backpack)
+var offer_cursor := 0  ## 0 "Eat now", 1 "Keep"
+var who_list: Array = []  ## the travelers "Who eats?" lists
+var who_cursor := 0  ## one of them, or Cancel after the last
 var taps := 0  ## grating taps this step
 var heat_left := 0.0  ## seconds of steep the stones in the water still give
 var stir_credit := 0.0  ## seconds of stirring the last turns still give
@@ -92,6 +101,7 @@ func reset() -> void:
 	suspended = false
 	on_feed = false
 	_picked = ""
+	_clear_offer()
 	run = null
 	state = CLOSED
 	recipe_id = ""
@@ -138,9 +148,10 @@ func set_suspended(on: bool) -> void:
 	if suspended == on:
 		return
 	suspended = on
-	if on and state == LIST:
+	if on and (state == LIST or state == DONE or state == WHO):
 		state = CLOSED
 		on_feed = false
+		_clear_offer()
 		_clear_message()
 	_apply_freeze()
 	changed.emit()
@@ -386,6 +397,10 @@ func handle(action: String) -> String:
 
 
 func interact() -> String:
+	if state == DONE:
+		return _offer_choose()
+	if state == WHO:
+		return _who_choose()
 	if state == LIST:
 		if on_feed:
 			return feed()
@@ -419,6 +434,14 @@ func done() -> String:
 
 ## Closes the list; during a dish the first press asks, the second gives up.
 func cancel() -> String:
+	if state == DONE:
+		return keep()
+	if state == WHO:
+		state = DONE
+		who_list = []
+		_clear_message()
+		changed.emit()
+		return "back"
 	if state == LIST:
 		return "closed" if close() else ""
 	if not is_cooking():
@@ -442,6 +465,16 @@ func cancel() -> String:
 func _direction(action: String) -> String:
 	var dx := 1 if action == "right" else (-1 if action == "left" else 0)
 	var dy := 1 if action == "down" else (-1 if action == "up" else 0)
+	if state == DONE:
+		offer_cursor = posmod(offer_cursor + dx + dy, 2)
+		_clear_message()
+		changed.emit()
+		return "moved"
+	if state == WHO:
+		who_cursor = posmod(who_cursor + dx + dy, who_list.size() + 1)
+		_clear_message()
+		changed.emit()
+		return "moved"
 	if state == LIST:
 		move(dx, dy)
 		return "moved"
@@ -456,6 +489,78 @@ func _direction(action: String) -> String:
 		if gauge_type == "stir":
 			return "stirred" if stir_dir(action) else ""
 	return ""
+
+
+# ---- A finished dish (K5a) ----
+
+## True while the panel offers the finished dish or asks who eats it.
+func is_offering() -> bool:
+	return state == DONE or state == WHO
+
+
+## The Korean name of the dish on offer.
+func offer_name() -> String:
+	return String(CampData.recipe(_camp, String(result.get("recipe", ""))).get("name_ko", ""))
+
+
+## "Keep": the dish stays in the backpack and the list is back.
+func keep() -> String:
+	if state != DONE and state != WHO:
+		return ""
+	_clear_offer()
+	state = LIST
+	_clear_message()
+	changed.emit()
+	return "kept"
+
+
+func _offer_choose() -> String:
+	if offer_cursor == 1:
+		return keep()
+	var eaters: Array = (_host["eaters"] as Callable).call(num)
+	if eaters.is_empty():
+		_say(String(_cfg["eat"]["texts"]["nobody"]), float(_cfg["eat"]["message_s"]))
+		return "refused"
+	if eaters.size() == 1:  # nobody to choose between
+		return _eat_by(String(eaters[0]))
+	who_list = eaters
+	who_cursor = 0  # (the player's own is first)
+	state = WHO
+	_clear_message()
+	changed.emit()
+	return "who"
+
+
+func _who_choose() -> String:
+	if who_cursor >= who_list.size():  # Cancel: back to the offer, the dish is kept
+		state = DONE
+		who_list = []
+		_clear_message()
+		changed.emit()
+		return "back"
+	return _eat_by(String(who_list[who_cursor]))
+
+
+## `who` eats the offered dish: the camp's answer is shown; a dish that was eaten ends the offer, one that was refused
+## stays on offer (it is kept in the backpack either way) unless it is gone from the bag.
+func _eat_by(who: String) -> String:
+	var answer: Dictionary = (_host["eat"] as Callable).call(num, offer_item, who)
+	var gone: bool = int(_host["inventory"].count(offer_item)) < 1
+	if bool(answer.get("ok", false)) or gone:
+		_clear_offer()
+		state = LIST
+	else:
+		state = DONE
+		who_list = []
+	_say(String(answer.get("text", "")), float(_cfg["eat"]["message_s"]))
+	return "ate" if bool(answer.get("ok", false)) else "refused"
+
+
+func _clear_offer() -> void:
+	offer_item = ""
+	offer_cursor = 0
+	who_list = []
+	who_cursor = 0
 
 
 # ---- Feeding the fire ----
@@ -799,6 +904,10 @@ func _sync() -> void:
 		run = null
 		_release()
 		state = LIST
+		_clear_offer()
+		if _host.has("eaters") and _host.has("eat") and CampData.recipe_of_item(_camp, String(result["item"])) != "":
+			state = DONE  # K5a: "Eat now" or "Keep"
+			offer_item = String(result["item"])
 		_clear_step()
 		_seen_step = -1
 		_say(String(_cfg["texts"]["result"][key]), float(_cfg["texts"]["result_s"]))

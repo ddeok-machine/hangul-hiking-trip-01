@@ -50,6 +50,11 @@ var drop_handler := Callable()
 ## K3b: the place key on a fuel row calls this with the item's id and returns {ok: bool, text: String} (the
 ## camp's fire eats it, or says why not). Without one (the other scenes) the key does nothing there.
 var feed_handler := Callable()
+## K5a: the place key (or a click) on a dish row calls this with (item_id, who): who "" starts it and gets
+## {result: "ask", who: [ids]} (the question comes up) or {result: "ate" | "refused", text}; a who eats for that traveler.
+## Without one (the other scenes) the key does nothing there. `eat_texts` is the camp's eat block (the question's words).
+var eat_handler := Callable()
+var eat_texts: Dictionary = {}
 
 var _backpack
 var _inventory
@@ -72,6 +77,11 @@ var _hold_left := 0.0
 var _choice: PanelContainer
 var _choice_prompt: Label
 var _choice_buttons: Array[Button] = []
+var _eat: PanelContainer  ## K5a: "who eats?"
+var _eat_prompt: Label
+var _eat_row: HBoxContainer
+var _eat_buttons: Dictionary = {}  ## traveler id (or "cancel") -> Button
+var _eat_sig := ""
 var _message: Label
 var _book: HBoxContainer
 var _book_previous: Label
@@ -156,6 +166,7 @@ func setup(backpack, inventory, config: Dictionary) -> void:
 	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(_empty)
 	_build_choice(column)
+	_build_eat(column)
 	_build_book(column)
 	_message = _label("Message", int(config["message_font_size"]), _color(config["message_color"]))
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -223,6 +234,7 @@ func refresh() -> void:
 	_scroll.visible = _rows.get_child_count() > 0 and not in_book
 	_update_book(items)
 	_update_choice()
+	_update_eat()
 	_update_message()
 	_follow_frames = FOLLOW_FRAMES
 	if not _list_active():
@@ -231,7 +243,7 @@ func refresh() -> void:
 
 ## True while the list itself takes the movement keys.
 func _list_active() -> bool:
-	return _backpack.is_open and not _backpack.notebook_open and not _backpack.choosing
+	return _backpack.is_open and not _backpack.notebook_open and not _backpack.choosing and not _backpack.eating
 
 
 ## Counts a held direction on, and steps when its time has come (at most once a call).
@@ -339,7 +351,7 @@ func _input(event: InputEvent) -> void:
 		var action := BackpackLogic.action_for(event)
 		if action != "":
 			var direction := action != "place"
-			if direction and event.is_echo() and not _backpack.choosing:
+			if direction and event.is_echo() and not _backpack.choosing and not _backpack.eating:
 				get_viewport().set_input_as_handled()  # the list repeats on its own clock
 				return
 			var in_list := _list_active()  # (a step in the question starts no repeat)
@@ -352,7 +364,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if event.is_action_pressed("ui_cancel"):
 			get_viewport().set_input_as_handled()
-			if _backpack.choosing:
+			if _backpack.choosing or _backpack.eating:
 				_backpack.escape()
 				refresh()
 			else:
@@ -504,8 +516,43 @@ func _on_key_action(action: String) -> bool:
 			_backpack.set_message(String(fed["text"]), float(_config["message_seconds"]))
 	elif result == "notebook":
 		_backpack.show_notebook(_inventory.items())
+	elif result == "eat":
+		if not eat_handler.is_valid():
+			return false
+		start_eat(_backpack.selected)
+	elif result == "eat_pick":
+		eat_for(_backpack.eat_pointed())
+	elif result == "eat_cancel":
+		_backpack.cancel_eat()
 	refresh()
 	return true
+
+
+## K5a: the dish row `item_id` is to be eaten: the camp says whether to ask who first, or has it eaten at once.
+func start_eat(item_id: String) -> Dictionary:
+	if not eat_handler.is_valid():
+		return {}
+	var answer: Dictionary = eat_handler.call(item_id, "")
+	match String(answer.get("result", "")):
+		"ask":
+			_backpack.open_eat(item_id, answer["who"])
+		"ate", "refused":
+			_backpack.set_message(String(answer["text"]), float(_config["message_seconds"]))
+	refresh()
+	return answer
+
+
+## K5a: `who` eats the dish the question is about; the dish stays when the camp refuses.
+func eat_for(who: String) -> Dictionary:
+	var item_id: String = _backpack.eat_item
+	_backpack.cancel_eat()
+	if who == "" or not eat_handler.is_valid():
+		refresh()
+		return {}
+	var answer: Dictionary = eat_handler.call(item_id, who)
+	_backpack.set_message(String(answer.get("text", "")), float(_config["message_seconds"]))
+	refresh()
+	return answer
 
 
 ## Opens the "who drinks" question for the selected row, with the traveler who has
@@ -536,6 +583,8 @@ func _on_row_input(event: InputEvent, id: String) -> void:
 				equip_row(id)
 			elif BackpackLogic.is_notebook(id):
 				_backpack.show_notebook(_inventory.items())
+			elif BackpackLogic.is_dish(id):
+				start_eat(id)
 			else:
 				_ask()
 			refresh()
@@ -577,6 +626,94 @@ func _update_choice() -> void:
 			"max": str(GameState.max_hearts())})
 		_choice_buttons[i].text = String(_config["choice_button_text"]).format({"name": who.capitalize(), "hearts": hearts})
 		_style_choice_button(_choice_buttons[i], i == _backpack.choice)
+
+
+## K5a: the question "who eats?": its prompt, a button for each traveler it lists and Cancel. Hidden unless it is up.
+func _update_eat() -> void:
+	_eat.visible = _backpack.is_open and _backpack.eating
+	if not _backpack.eating:
+		_eat_sig = ""
+		return
+	var item: Dictionary = Content.item(_backpack.eat_item)
+	var item_name := String(item.get("name_ko", "")) if String(item.get("name_ko", "")) != "" else String(item.get("name_en", _backpack.eat_item))
+	_eat_prompt.text = String(eat_texts.get("backpack_prompt", "Who eats the {item}?")).replace("{item}", item_name)
+	var sig := str(_backpack.eat_who)
+	if sig != _eat_sig:
+		_eat_sig = sig
+		for child in _eat_row.get_children():
+			_eat_row.remove_child(child)
+			child.queue_free()
+		_eat_buttons.clear()
+		for who in _backpack.eat_who:
+			var button := _eat_button("Eat_" + who, who.capitalize())
+			button.pressed.connect(func() -> void: _on_eat_pressed(who))
+			_eat_buttons[who] = button
+		var cancel := _eat_button("EatCancel", String(eat_texts.get("backpack_cancel", "Cancel")))
+		cancel.pressed.connect(func() -> void: _on_eat_pressed(""))
+		_eat_buttons["cancel"] = cancel
+	for i in _backpack.eat_who.size():
+		_style_choice_button(_eat_buttons[_backpack.eat_who[i]], i == _backpack.eat_choice)
+	_style_choice_button(_eat_buttons["cancel"], _backpack.eat_choice == _backpack.eat_who.size())
+
+
+func _eat_button(button_name: String, text: String) -> Button:
+	var button := Button.new()
+	button.name = button_name
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size = _vec(_config["choice_button_size"])
+	button.add_theme_font_size_override("font_size", int(_config["button_font_size"]))
+	_eat_row.add_child(button)
+	return button
+
+
+func _on_eat_pressed(who: String) -> void:
+	if not _backpack.eating:
+		return
+	if who == "":
+		_backpack.cancel_eat()
+		refresh()
+	else:
+		eat_for(who)
+
+
+func _build_eat(column: VBoxContainer) -> void:
+	_eat = PanelContainer.new()
+	_eat.name = "Eat"
+	_eat.visible = false
+	_eat.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var back := StyleBoxFlat.new()
+	back.bg_color = _color(_config["choice_color"])
+	back.set_corner_radius_all(8)
+	back.set_content_margin_all(float(_config["choice_padding"]))
+	_eat.add_theme_stylebox_override("panel", back)
+	column.add_child(_eat)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_eat.add_child(box)
+	_eat_prompt = _label("Prompt", int(_config["choice_prompt_font_size"]), _color(_config["text_color"]))
+	_eat_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_eat_prompt)
+	_eat_row = HBoxContainer.new()
+	_eat_row.name = "Buttons"
+	_eat_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_eat_row.add_theme_constant_override("separation", 16)
+	_eat_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_eat_row)
+
+
+func eat_visible() -> bool:
+	return _eat.visible
+
+
+func eat_prompt_text() -> String:
+	return _eat_prompt.text
+
+
+## The question's buttons by name: "Eat_<traveler id>" and "EatCancel".
+func eat_button(button_name: String) -> Button:
+	return _eat_row.find_child(button_name, false, false) as Button
 
 
 func _update_message() -> void:

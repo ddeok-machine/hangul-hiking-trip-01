@@ -4,7 +4,7 @@ extends RefCounted
 ## set_carried, restore_part, heal, revive, is_downed, max_units); `inventory` is the bag the dish
 ## is taken from.
 ##
-##   Eating.eat(camp, state, traveler, item_id, inventory, part := "", side := "") -> Dictionary
+##   Eating.eat(camp, state, traveler, item_id, inventory, part := "", side := "", rules := {}) -> Dictionary
 ##   Eating.options(camp, state, traveler, item_id) -> {options, blocked}
 ##
 ## eat() returns {ok, reason, ...}. A refusal keeps the dish. On success: {ok: true, reason: "",
@@ -19,11 +19,20 @@ extends RefCounted
 ## A plain dish gives hearts only. A dead traveler (death_cause set) takes only a full dish whose
 ## recipe has revives: it clears the death, restores the fatal part (none for bleed_out) and
 ## gives its units; the other lost parts stay lost.
+##
+## K5a: `rules` (the camp passes both; the rest of the game and the K1 checks pass none):
+##   refuse_unneeded  a traveler at full hearts, with nothing the dish could regrow (a full dish: none of
+##                    its parts lost, or growable only as a blocked one's wait; a plain dish: never),
+##                    is refused ("not_needed") and the dish is kept
+##   defer_choice     a full dish whose part the player would choose (part_choice "player"), with no part
+##                    given: if the eater lost anything it is refused ("choice_todo") and kept; with
+##                    nothing lost it gives hearts only (the choosing itself comes later)
+## A refusal keeps the dish, the hearts and the body exactly as they were.
 
 const CampData := preload("res://scenes/camp/camp_data.gd")
 
 
-static func eat(camp: Dictionary, state, traveler: String, item_id: String, inventory, part := "", side := "") -> Dictionary:
+static func eat(camp: Dictionary, state, traveler: String, item_id: String, inventory, part := "", side := "", rules := {}) -> Dictionary:
 	var rid := CampData.recipe_of_item(camp, item_id)
 	if rid == "":
 		return _no("not_a_dish")
@@ -55,6 +64,17 @@ static func eat(camp: Dictionary, state, traveler: String, item_id: String, inve
 		return out
 	var found := options(camp, state, traveler, item_id)
 	out["blocked"] = found["blocked"]
+	if bool(rules.get("refuse_unneeded", false)) and before >= int(state.max_units()):
+		var could: bool = full and not ((found["options"] as Array).is_empty() and (found["blocked"] as Array).is_empty())
+		if not could:
+			var unneeded := _no("not_needed")
+			unneeded["blocked"] = found["blocked"]
+			return unneeded
+	if bool(rules.get("defer_choice", false)) and full and String(recipe["part_choice"]) == "player" and part == "" and side == "" and not (state.carried_of(traveler)["lost"] as Dictionary).is_empty():
+		var later := _no("choice_todo")
+		later["options"] = found["options"]
+		later["blocked"] = found["blocked"]
+		return later
 	var pick: Dictionary = {}
 	if full:
 		if String(recipe["part_choice"]) == "player":

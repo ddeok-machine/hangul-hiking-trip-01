@@ -4,6 +4,9 @@ extends Node3D
 ## on the ground and the acorns that tumble out of her bag. No collider: nobody bumps into her. The camp's
 ## clock drives it (advance), so it stops where the camp stops.
 ##
+## K5a: she has legs and sits as the travelers do: the thighs lie level on her own log, the shins stay down with
+## the feet on the ground, and the body sinks by what the thighs take of its height.
+##
 ## Places are world (x, z) over the ground; the data gives them as offsets from the fire spot.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
@@ -28,6 +31,10 @@ var _moving := false
 var _body: Node3D  ## at her feet; tilts and sinks as a whole
 var _arms: Array[Node3D] = []
 var _head: MeshInstance3D
+var _hips: Array[Node3D] = []  ## the thighs turn about these
+var _shins: Array[Node3D] = []  ## hang vertical from the knees
+var _feet: Array[Node3D] = []
+var _log: MeshInstance3D  ## her seat, shown while she is here
 var _t := 0.0
 var _sit := 0.0
 var _lean := 0.0
@@ -53,13 +60,44 @@ func setup(cfg: Dictionary, origin: Vector2) -> void:
 	_body = Node3D.new()
 	_body.name = "Body"
 	add_child(_body)
+	var hip := float(_look["hip_m"])
 	var capsule := CapsuleMesh.new()
 	capsule.radius = radius
-	capsule.height = height
+	capsule.height = height - hip
 	var torso := _bright(capsule, _color(_look["color"]))
 	torso.name = "Torso"
-	torso.position.y = height / 2.0
+	torso.position.y = hip + (height - hip) / 2.0
 	_body.add_child(torso)
+	var thick := float(_look["leg_thickness_m"])
+	var foot_size: Array = _look["foot_size_m"]
+	for side in [-1.0, 1.0]:
+		var x: float = side * (float(_look["leg_gap_m"]) / 2.0 + thick / 2.0)
+		var pivot := Node3D.new()
+		pivot.name = "Hip%s" % ("L" if side < 0.0 else "R")
+		pivot.position = Vector3(x, hip, 0.0)
+		var thigh_box := BoxMesh.new()
+		thigh_box.size = Vector3(thick, hip / 2.0, thick)
+		var thigh := _bright(thigh_box, _color(_look["color"]))
+		thigh.position.y = -hip / 4.0
+		pivot.add_child(thigh)
+		_body.add_child(pivot)
+		_hips.append(pivot)
+		var shin := Node3D.new()
+		shin.name = "Shin%s" % ("L" if side < 0.0 else "R")
+		var shin_box := BoxMesh.new()
+		shin_box.size = Vector3(thick, hip / 2.0 - float(foot_size[1]), thick)
+		var shin_mesh := _bright(shin_box, _color(_look["color"]))
+		shin_mesh.position.y = -(hip / 2.0 - float(foot_size[1])) / 2.0
+		shin.add_child(shin_mesh)
+		var foot_box := BoxMesh.new()
+		foot_box.size = Vector3(float(foot_size[0]), float(foot_size[1]), float(foot_size[2]))
+		var foot := _bright(foot_box, _color(_look["skin"]))
+		foot.name = "Foot"
+		foot.position = Vector3(0.0, -(hip / 2.0 - float(foot_size[1])) - float(foot_size[1]) / 2.0, -0.06)
+		shin.add_child(foot)
+		_body.add_child(shin)
+		_shins.append(shin)
+		_feet.append(foot)
 	var ball := SphereMesh.new()
 	ball.radius = float(_look["head_radius_m"])
 	ball.height = ball.radius * 2.0
@@ -80,6 +118,17 @@ func setup(cfg: Dictionary, origin: Vector2) -> void:
 		_body.add_child(shoulder)
 		_arms.append(shoulder)
 	visible = false
+	if get_parent() != null:
+		var log_size: Array = _look["log_size_m"]
+		var log_box := BoxMesh.new()
+		log_box.size = Vector3(float(log_size[0]), float(log_size[1]), float(log_size[2]))
+		_log = Traveler.gray_mesh(log_box, _color(_look["log_color"]))
+		_log.name = "Seat_visitor"
+		get_parent().add_child(_log)
+		_log.global_position = Vector3(_seat.x, float(log_size[1]) / 2.0, _seat.y)
+		var toward := origin - _seat
+		_log.rotation.y = atan2(-toward.x, -toward.y)
+		_log.visible = false
 	_apply()
 
 
@@ -97,6 +146,8 @@ func _bright(mesh: Mesh, color: Color) -> MeshInstance3D:
 func arrive(seconds: float) -> void:
 	hidden_now = false
 	visible = true
+	if _log != null:
+		_log.visible = true
 	_pos = _spawn
 	_walk_to(_seat, seconds)
 	_set_targets("walk")
@@ -120,6 +171,8 @@ func vanish() -> void:
 	hidden_now = true
 	visible = false
 	_moving = false
+	if _log != null:
+		_log.visible = false
 
 
 ## Her place now (x, z).
@@ -249,13 +302,21 @@ func _apply() -> void:
 	var facing := _facing()
 	global_position = Vector3(_pos.x + shake, 0.0, _pos.y)
 	rotation.y = facing
-	_body.position.y = -float(_look["sit_drop_m"]) * _sit * (1.0 - _lie) + float(_look["radius_m"]) * _lie + bob
+	var theta := deg_to_rad(90.0) * _sit * (1.0 - _lie)
+	var thigh_len := float(_look["hip_m"]) / 2.0
+	_body.position.y = -thigh_len * (1.0 - cos(theta)) + float(_look["radius_m"]) * _lie + bob
+	var foot_h := float(_look["foot_size_m"][1])
+	for i in _hips.size():  # the thighs forward from the hips, the shins and feet hang from the knees, vertical
+		_hips[i].rotation.x = theta
+		_shins[i].position = _hips[i].position + Vector3(0.0, -thigh_len * cos(theta), -thigh_len * sin(theta))
+		_shins[i].rotation = Vector3.ZERO
+		_feet[i].position.y = -(thigh_len - foot_h) - foot_h / 2.0
 	_body.rotation = Vector3(-deg_to_rad(float(_look["lean_deg"])) * _lean * (1.0 - _lie), 0.0, sway + deg_to_rad(90.0) * _lie * float(_look["tip_side"]))
 	var swing := sin(_t * TAU * float(_look["wave_hz"])) * deg_to_rad(float(_look["wave_deg"]))
 	for i in _arms.size():
 		var opposite := -1.0 if i == 1 else 1.0
 		var raise := -deg_to_rad(150.0) * _wave + -deg_to_rad(160.0) * _cry
-		_arms[i].rotation.x = raise + swing * _wave * opposite + sin(_t * TAU * float(_look["sway_hz"]) + float(i) * PI) * 0.5 * _walk
+		_arms[i].rotation.x = raise + swing * _wave * opposite + sin(_t * TAU * float(_look["sway_hz"]) + float(i) * PI) * 0.5 * _walk + deg_to_rad(float(_look["arm_sit_deg"])) * _sit * (1.0 - _lie)
 	_head.position.y = height + float(_look["head_radius_m"]) * 0.55
 
 
