@@ -63,6 +63,13 @@ extends Node3D
 ## part's Korean name from the data, 머루 막걸리 makes the eater dizzy (drift walking, a light camera sway seated; the
 ## animal scene's dizzy.gd), a downed traveler who is fed gets up (and sits at a lit fire). The mannequins sit with
 ## hips and knees bent on logs. --debug-dishes: one full dish of each recipe and one plain 군고구마 in the backpack.
+##
+## K5b: a full 시로미차 asks "Which part?" when the eater lost something (every part that can grow back, the blocked
+## ones greyed with the reason; Cancel goes back and keeps the tea); a dead traveler is offered only the full 시로미차
+## ("(dead)") and returns (_begin_return: twitch, the fatal part grows back with a big spurt, they stand up, and walk to
+## their seat at a lit fire). GameState changes once, at the drink; the show only follows (camp.walk.revive). A plain dish
+## shows the data's mark after its name. The recipe note for the 시로미차 also gives a 시로미 (camp.note_gifts). A downed
+## traveler who is fed at a lit fire walks to the seat. --debug-dead=head|neck|belly|bleed_out picks the cause.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -141,6 +148,8 @@ static var visitor_off := false
 static var eat_offer_off := false
 ## Set by tests: act as --debug-dishes.
 static var debug_dishes_override := false
+## Set by tests: act as --debug-dead=<this cause> (head, neck, belly or bleed_out).
+static var debug_dead_cause_override := ""
 
 @onready var camera: Camera3D = $Camera3D
 
@@ -227,6 +236,8 @@ var backpack_user := ""
 var debug_kit := false
 
 signal restarted
+## K5b: a dead traveler's return is over: they stand (and walk to their seat at a lit fire).
+signal traveler_returned(id: String)
 ## The pot went onto the fire spot for good.
 signal pot_placed
 ## The fire was lit (controls lock, the travelers walk to their seats).
@@ -250,6 +261,10 @@ var _trail_last: Dictionary = {}
 var _trail_acc: Dictionary = {}
 var _pad_of := {1: false, 2: false}  ## player number -> true while their last input was a gamepad's
 var _slumped: Dictionary = {}  ## id -> true while a downed (not dead) body lies
+var _returns: Dictionary = {}  ## K5b: id -> {t, stage, cause, yaw}: a dead traveler's return is on show (they cannot act yet)
+var _dead_layers: Dictionary = {}  ## K5b: id -> the collision layer a corpse had before it was laid down
+var _late_t: Dictionary = {}  ## K5b: id -> seconds a traveler has walked to their seat after the sitting began
+var _cook_host: Dictionary = {}  ## the host every station is built with
 var _line_text := ""
 var _debug_blocked := false  ## a real arrival (a bank was waiting): the dev aids stay off
 var _skip_hold: Dictionary = {}  ## player number -> seconds their cancel key has been held (no panel open)
@@ -427,9 +442,14 @@ func actor_of(num := 0) -> String:
 	return p_ids[num - 1]
 
 
-## True if `id` stands and may act: not downed, not dead.
+## True if `id` stands and may act: not downed, not dead, and not in the middle of coming back (K5b).
 func can_act(id: String) -> bool:
-	return id != "" and travelers.has(id) and not GameState.is_downed(id)
+	return id != "" and travelers.has(id) and not GameState.is_downed(id) and not _returns.has(id)
+
+
+## K5b: true while `id`'s return from the dead is on show.
+func is_returning(id: String) -> bool:
+	return _returns.has(id)
 
 
 ## The player number of traveler `id` in co-op (0 in solo or for nobody).
@@ -456,12 +476,13 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 			else:
 				if not GameState.is_downed(GameState.controlled):
 					player.drive(input, delta)
-				if not GameState.is_downed(GameState.partner_of(GameState.controlled)):
+				if can_act(GameState.partner_of(GameState.controlled)):
 					partner.follow(player.global_position, float(config["partner_stop_distance"]), delta)
 		else:
 			_tick_lit(delta)
 		_tick_revive(delta)
 		_tick_visitor(delta)
+		_tick_returns(delta)
 		for id in views:
 			views[id].advance(delta)
 		_tick_cuts(delta)
@@ -504,7 +525,28 @@ func debug_wounded_on() -> bool:
 
 
 func debug_dead_on() -> bool:
-	return debug_dead_override or OS.get_cmdline_user_args().has(DEAD_ARG) or OS.get_cmdline_args().has(DEAD_ARG)
+	if debug_dead_override or debug_dead_cause_override != "" or OS.get_cmdline_user_args().has(DEAD_ARG) or OS.get_cmdline_args().has(DEAD_ARG):
+		return true
+	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if arg.begins_with(DEAD_ARG + "="):
+			return true
+	return false
+
+
+## K5b: the cause --debug-dead gives the dead traveler: --debug-dead=<cause> if it is one of the data's, else the data's
+## own (neck). A bad word is reported and ignored.
+func debug_dead_cause() -> String:
+	var dead: Dictionary = config["debug"]["dead"]
+	var causes: Array = dead["causes"]
+	if debug_dead_cause_override != "":
+		return debug_dead_cause_override if causes.has(debug_dead_cause_override) else String(dead["cause"])
+	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if arg.begins_with(DEAD_ARG + "="):
+			var text: String = arg.substr(DEAD_ARG.length() + 1)
+			if causes.has(text):
+				return text
+			push_error("%s needs one of %s (got '%s'): neck used" % [DEAD_ARG, ", ".join(PackedStringArray(causes)), text])
+	return String(dead["cause"])
 
 
 func debug_larder_on() -> bool:
@@ -560,7 +602,7 @@ func _apply_debug_states() -> void:
 			GameState.hearts_changed.emit(id, GameState.heart_units[id])
 	if debug_dead_on():
 		GameState.two_player = true
-		GameState.set_carried(p2, GameState.carried_of(p2)["lost"], String(debug["dead"]["cause"]))
+		GameState.set_carried(p2, GameState.carried_of(p2)["lost"], debug_dead_cause())
 
 
 ## The kit (the debug_kit of the block named by debug_kit_from) goes into the backpack and onto the
@@ -618,6 +660,8 @@ func _give_debug_dishes() -> void:
 	for rid in camp.get("recipes", {}):
 		GameState.inventory.add(String(camp["recipes"][rid]["items"]["full"]))
 	for item in config["debug"]["dishes"]["plain"]:
+		GameState.inventory.add(String(item))
+	for item in config["debug"]["dishes"].get("extra_full", []):  # (K5b: a second full 시로미차)
 		GameState.inventory.add(String(item))
 
 
@@ -849,30 +893,37 @@ func _build_cook() -> void:
 		"feed": feed_fire,
 	}
 	if not eat_offer_off:  # (K5a: a finished dish offers "Eat now / Keep")
-		host["eaters"] = func(num: int) -> Array: return eaters(actor_of(num))
-		host["eat"] = func(_num_: int, item_id: String, who: String) -> Dictionary: return eat_dish(item_id, who)
+		host["eaters"] = func(num: int, item_id: String) -> Array: return eaters(actor_of(num), item_id)
+		host["eat"] = Callable(self, "_host_eat")
+		host["who_label"] = who_label
+	_cook_host = host
 	var numbers: Array = [1, 2] if is_coop() else [1]
 	for num in numbers:
-		if is_coop() and GameState.is_dead(p_ids[num - 1]):  # a dead traveler's player has no station
+		if is_coop() and GameState.is_dead(p_ids[num - 1]):  # a dead traveler's player has no station (until they return)
 			continue
-		var station = CookStation.new(cook_cfg, CampData.of_mountain(GameState.game_id), num, host)
-		station.finished.connect(_on_dish_finished.bind(num))
-		stations[num] = station
-		var props = CookProps.new()
-		props.setup(cook_cfg["props"])
-		props.name = "CookProps%d" % num
-		add_child(props)
-		props.position = Vector3(fire_at.x, 0.0, fire_at.y)
-		cook_props_of[num] = props
-		var view = CookView.new()
-		add_child(view)
-		var pad_of_player: int = num
-		view.setup(station, cook_cfg, host["name"], func() -> int: return InputPrompts.DEVICE_PAD if _pad_of[pad_of_player] else InputPrompts.DEVICE_KEYBOARD)
-		cook_views[num] = view
+		_make_station(num)
 	cook_props = cook_props_of[stations.keys()[0]] if not stations.is_empty() else null
 	fire_meter = FireMeter.new()
 	add_child(fire_meter)
 	fire_meter.setup(cook_cfg["fire_meter"], burn.max_fuel)
+
+
+## One player's station with its props and its panel (K3b; K5b: also for a traveler who came back).
+func _make_station(num: int) -> void:
+	var station = CookStation.new(cook_cfg, CampData.of_mountain(GameState.game_id), num, _cook_host)
+	station.finished.connect(_on_dish_finished.bind(num))
+	stations[num] = station
+	var props = CookProps.new()
+	props.setup(cook_cfg["props"])
+	props.name = "CookProps%d" % num
+	add_child(props)
+	props.position = Vector3(fire_at.x, 0.0, fire_at.y)
+	cook_props_of[num] = props
+	var view = CookView.new()
+	add_child(view)
+	var pad_of_player: int = num
+	view.setup(station, cook_cfg, _cook_host["name"], func() -> int: return InputPrompts.DEVICE_PAD if _pad_of[pad_of_player] else InputPrompts.DEVICE_KEYBOARD)
+	cook_views[num] = view
 
 
 ## True while player `num`'s station may be used: seated at the burning fire, a traveler who can act.
@@ -1176,28 +1227,81 @@ func _dizzy_config() -> Dictionary:
 	return node as Dictionary
 
 
-## The travelers who may eat now, in the order the question lists them: the living (not the dead), `first` (the
-## one asking, the player's own) first. A downed traveler is alive and is listed.
-func eaters(first: String) -> Array[String]:
+## The travelers who may eat now, in the order the question lists them: the living (a downed traveler is alive and is
+## listed), `first` (the one asking, the player's own) first. K5b: with `item_id` a FULL dish that revives (the
+## 시로미차) the dead are listed too, after the living ones in that order; no other dish ever offers them. A traveler whose
+## return is on show is not listed.
+func eaters(first: String, item_id := "") -> Array[String]:
 	var out: Array[String] = []
 	var order: Array = [first, GameState.partner_of(first)] if GameState.TRAVELERS.has(first) else GameState.TRAVELERS
+	var revives: bool = item_id != "" and Eating.revives(_camp_block(), item_id)
 	for id in order:
-		if not GameState.is_dead(String(id)):
-			out.append(String(id))
+		if _returns.has(String(id)):
+			continue
+		if GameState.is_dead(String(id)) and not revives:
+			continue
+		out.append(String(id))
 	return out
 
 
+## How the question names a traveler: their name, and the data's mark after a dead one's.
+func who_label(id: String) -> String:
+	var label := id.capitalize()
+	if GameState.is_dead(id):
+		label += " " + String(cook_cfg["eat"]["dead_mark"])
+	return label
+
+
+## The part rows of "Which part?" for `eater` and the full dish `item_id`: {options: [{part, side, label}], blocked:
+## [{part, side, label, reason}]}. A paired part reads "손 (left)"; a blocked one says why ("needs 팔").
+func part_rows(eater: String, item_id: String) -> Dictionary:
+	var found: Dictionary = Eating.options(_camp_block(), GameState, eater, item_id)
+	var rows: Array = []
+	for entry in found["options"]:
+		rows.append({"part": entry["part"], "side": entry["side"], "label": _part_label(String(entry["part"]), String(entry["side"]))})
+	var blocked: Array = []
+	for entry in found["blocked"]:
+		blocked.append({"part": entry["part"], "side": entry["side"], "label": _part_label(String(entry["part"]), String(entry["side"])),
+			"reason": String(cook_cfg["eat"]["blocked_reason"]).replace("{needs}", _part_ko(String(entry["blocked_by"]))), "blocked_by": entry["blocked_by"]})
+	return {"options": rows, "blocked": blocked}
+
+
+func _part_label(part: String, side: String) -> String:
+	if side == "":
+		return _part_ko(part)
+	var eat_cfg: Dictionary = cook_cfg["eat"]
+	return String(eat_cfg["part_label"]).replace("{part}", _part_ko(part)).replace("{side}", String(eat_cfg["sides"].get(side, side)))
+
+
+## The station's call (Callable(self, "_host_eat")): the player number is not needed.
+func _host_eat(_num_: int, item_id: String, who: String, part := "", side := "") -> Dictionary:
+	return eat_dish(item_id, who, part, side)
+
+
 ## `eater` eats the dish item `item_id` from the backpack. Eating.eat decides everything; this shows it: the part that
-## grew back pops out on the body, the 막걸리's dizziness starts. {ok, text, result}; a refusal keeps the dish.
-func eat_dish(item_id: String, eater: String) -> Dictionary:
-	if not travelers.has(eater) or GameState.is_dead(eater):  # (the dead are not fed here: reviving comes later)
-		return {"ok": false, "text": String(cook_cfg["eat"]["texts"]["nobody"]), "result": {"ok": false, "reason": "dead"}}
+## grew back pops out on the body, the 막걸리's dizziness starts, a dead traveler's return begins (K5b).
+## {ok, text, result}; a refusal keeps the dish. A full 시로미차 for a traveler who lost something says
+## {ok: false, ask: "part", who, parts, blocked, text: ""} and keeps it: the question "Which part?" is the UI's; the
+## answer is this call again with `part` and `side`.
+func eat_dish(item_id: String, eater: String, part := "", side := "") -> Dictionary:
+	var nobody := {"ok": false, "text": String(cook_cfg["eat"]["texts"]["nobody"]), "result": {"ok": false, "reason": "dead"}}
+	if not travelers.has(eater) or _returns.has(eater):
+		return nobody
+	var was_dead := GameState.is_dead(eater)
+	if was_dead and not Eating.revives(_camp_block(), item_id):  # (the dead take only a full 시로미차)
+		return nobody
+	var cause := String(GameState.carried_of(eater)["death_cause"])
 	var was_downed := GameState.is_downed(eater)
-	var rules := {"refuse_unneeded": true, "defer_choice": true}
-	var res: Dictionary = Eating.eat(_camp_block(), GameState, eater, item_id, GameState.inventory, "", "", rules)
-	var text := _eat_text(res, eater, was_downed)
+	var rules := {"refuse_unneeded": true}
+	var res: Dictionary = Eating.eat(_camp_block(), GameState, eater, item_id, GameState.inventory, part, side, rules)
+	if not bool(res["ok"]) and String(res["reason"]) == "choice_needed":
+		var rows := part_rows(eater, item_id)
+		return {"ok": false, "text": "", "ask": "part", "who": eater, "parts": rows["options"], "blocked": rows["blocked"], "result": res}
+	var text := _eat_text(res, eater, was_downed, was_dead)
 	if bool(res["ok"]):
-		if res["restored"] != null:
+		if was_dead and bool(res["revived"]):
+			_begin_return(eater, cause)
+		elif res["restored"] != null:
 			_regrow(eater, String(res["restored"]["part"]), String(res["restored"]["side"]))
 		if String(res["effect"]) == "dizzy":
 			dizzy.start(eater)
@@ -1206,17 +1310,17 @@ func eat_dish(item_id: String, eater: String) -> Dictionary:
 
 
 ## The sentence for an eat() result: what grew back, or what could not and why, or that it only filled the
-## stomach; then who got up and who is dizzy. Part names are the data's Korean words.
-func _eat_text(res: Dictionary, eater: String, was_downed: bool) -> String:
+## stomach; then who got up and who is dizzy. Part names are the data's Korean words. A traveler who came back
+## from the dead: "<name> is back.".
+func _eat_text(res: Dictionary, eater: String, was_downed: bool, was_dead := false) -> String:
 	var texts: Dictionary = cook_cfg["eat"]["texts"]
 	var who := eater.capitalize()
 	if not bool(res["ok"]):
-		match String(res["reason"]):
-			"not_needed":
-				return String(texts["not_needed"]).replace("{who}", who)
-			"choice_todo":
-				return String(texts["choice_todo"]).replace("{who}", who)
+		if String(res["reason"]) == "not_needed":
+			return String(texts["not_needed"]).replace("{who}", who)
 		return String(texts["nobody"])
+	if was_dead and bool(res["revived"]):
+		return String(texts["back"]).replace("{who}", who)
 	var lines: Array[String] = []
 	if res["restored"] != null:
 		lines.append(String(texts["grew"]).replace("{part}", _part_ko(String(res["restored"]["part"]))))
@@ -1240,24 +1344,31 @@ func _part_ko(part: String) -> String:
 	return part
 
 
-## The backpack's place key on a dish row (or a click): `who` "" starts it: {result: "ask", who: [ids]} when more than one
-## may eat, else it eats at once; with a `who` that one eats. {result: "ate" | "refused" | "ask" | "", who, text}.
-func eat_from_backpack(item_id: String, who := "") -> Dictionary:
+## The backpack's place key on a dish row (or a click): `who` "" starts it: {result: "ask", who: [ids], labels} when more
+## than one may eat, else it eats at once; with a `who` that one eats. With `part` (and `side`) the part chosen for
+## `who` is eaten for. {result: "ate" | "refused" | "ask" | "ask_part" | "", who, text}; "ask_part" also has eater,
+## parts, blocked (the question "Which part?").
+func eat_from_backpack(item_id: String, who := "", part := "", side := "") -> Dictionary:
 	var none := {"result": "", "who": [], "text": ""}
 	if backpack_user == "" or restarting or (phase != WALK and phase != SITTING):
 		return none
 	if CampData.recipe_of_item(_camp_block(), item_id) == "" or GameState.inventory.count(item_id) < 1:
 		return none
-	var list := eaters(backpack_user)
+	var list := eaters(backpack_user, item_id)
 	if who == "":
 		if list.is_empty():
 			return {"result": "refused", "who": [], "text": String(cook_cfg["eat"]["texts"]["nobody"])}
 		if list.size() > 1:
-			return {"result": "ask", "who": list, "text": ""}
+			var labels := {}
+			for id in list:
+				labels[id] = who_label(id)
+			return {"result": "ask", "who": list, "labels": labels, "text": ""}
 		who = list[0]
 	elif not list.has(who):
 		return {"result": "refused", "who": [], "text": String(cook_cfg["eat"]["texts"]["nobody"])}
-	var done := eat_dish(item_id, who)
+	var done := eat_dish(item_id, who, part, side)
+	if String(done.get("ask", "")) == "part":
+		return {"result": "ask_part", "who": [], "eater": who, "parts": done["parts"], "blocked": done["blocked"], "text": ""}
 	return {"result": "ate" if bool(done["ok"]) else "refused", "who": [], "text": String(done["text"])}
 
 
@@ -1270,6 +1381,89 @@ func _regrow(id: String, part: String, side: String) -> void:
 	_remove_drips(id, names)
 	(bodies[id] as BodyState).import_state(GameState.carried_of(id)["lost"])
 	_cuts_due[id] = float(eat_cfg["grow_s"])
+
+
+## K5b: a dead traveler drank the tea (GameState is final already: alive with the tea's hearts, the fatal part back).
+## The show: they twitch where they lie, the part that killed them grows back with a big spurt (a death by bleeding out
+## only gasps), they stand up, and when it is over they may act and (at a lit fire) walk to their seat. The other
+## player goes on meanwhile; the pool stays. `cause` is what killed them.
+func _begin_return(id: String, cause: String) -> void:
+	var cfg: Dictionary = config["revive"]
+	(bodies[id] as BodyState).import_state(GameState.carried_of(id)["lost"])
+	_returns[id] = {"t": 0.0, "stage": "twitch", "cause": cause, "yaw": travelers[id].rotation.y}
+	views[id].twitch(float(cfg["twitch_s"]), float(cfg["twitch_deg"]), float(cfg["twitch_hz"]))
+
+
+func _tick_returns(delta: float) -> void:
+	if _returns.is_empty():
+		return
+	var cfg: Dictionary = config["revive"]
+	for id in _returns.keys():
+		var rec: Dictionary = _returns[id]
+		rec["t"] = float(rec["t"]) + delta
+		var grow_at := float(cfg["twitch_s"])
+		var rise_at := grow_at + (float(cfg["gasp_s"]) if String(rec["cause"]) == "bleed_out" else float(cfg["grow_s"]))
+		var end_at := rise_at + float(cfg["rise_s"]) + float(cfg["pause_s"])
+		if String(rec["stage"]) == "twitch" and float(rec["t"]) >= grow_at:
+			rec["stage"] = "grow"
+			_return_grow(String(id), rec)
+		if String(rec["stage"]) == "grow" and float(rec["t"]) >= rise_at:
+			rec["stage"] = "rise"
+			_return_rise(String(id))
+		if String(rec["stage"]) == "rise":
+			var u := clampf((float(rec["t"]) - rise_at) / maxf(float(cfg["rise_s"]), 0.001), 0.0, 1.0)
+			travelers[id].rotation.y = lerp_angle(float(rec["yaw"]), PI, smoothstep(0.0, 1.0, u))
+			if float(rec["t"]) >= end_at:
+				_finish_return(String(id))
+
+
+## The part that killed them grows back: every piece the death hid that nothing else they lost keeps hidden, the first
+## of the death's own parts with the big spurt. A death by bleeding out has none: the body only gasps.
+func _return_grow(id: String, rec: Dictionary) -> void:
+	var cfg: Dictionary = config["revive"]
+	var view = views[id]
+	var cause := String(rec["cause"])
+	if cause == "bleed_out":
+		view.gasp(float(cfg["gasp_s"]), float(cfg["gasp_scale"]))
+		return
+	var lost_now: Dictionary = GameState.carried_of(id)["lost"]
+	var parts: Array = (config["corpse"]["missing"].get(cause, []) as Array).duplicate()
+	var spurt_part: String = String(parts[0]) if not parts.is_empty() else cause
+	if not parts.has(cause):
+		parts.append(cause)
+	var part_pieces: Dictionary = _body_cfg["part_pieces"]
+	for part in parts:
+		var sides: Array = ["left", "right"] if part_pieces.get(part) is Dictionary else [""]
+		for side in sides:
+			if (lost_now.get(part, []) as Array).has(side):
+				continue  # (still lost: it stays gone and bleeds)
+			var hidden := false
+			for piece in view.pieces_for(String(part), String(side)):
+				hidden = hidden or not view.piece_visible(piece)
+			if not hidden:
+				continue
+			view.restore_part(String(part), String(side), float(cfg["grow_s"]), cfg["spurt"] if String(part) == spurt_part else {})
+
+
+## They get up: the ground holds them again, the cuts they still have bleed again.
+func _return_rise(id: String) -> void:
+	var cfg: Dictionary = config["revive"]
+	if _dead_layers.has(id):
+		travelers[id].collision_layer = int(_dead_layers[id])
+		_dead_layers.erase(id)
+	views[id].get_up(float(cfg["rise_s"]))
+	_cuts_due.erase(id)
+	_refresh_cuts(id)
+
+
+## The show is over: they act as anyone does. A lit fire sends them to their seat (the late seaters walk); a fire
+## that is out or not lit yet leaves them standing, ready to walk.
+func _finish_return(id: String) -> void:
+	_returns.erase(id)
+	if is_coop() and p_ids.has(id) and not stations.has(player_of(id)):
+		_make_station(player_of(id))
+	_sync_cook()
+	traveler_returned.emit(id)
 
 
 func _tick_cuts(delta: float) -> void:
@@ -1496,6 +1690,10 @@ func _take_pickup(id: String) -> bool:
 		recipe_note_pickups.remove_at(int(found["index"]))
 		GameState.inventory.add(String(taken["id"]))
 		FloatLabel.make(self, String(config["note"]["pickup_text"]), (taken["node"] as Node3D).global_position + lift, _float_config)
+		var gift: Dictionary = _camp_block().get("note_gifts", {}).get(String(taken["id"]), {})  # (K5b: this note also gives an item)
+		if not gift.is_empty():
+			GameState.inventory.add(String(gift["item"]), int(gift["count"]))
+			FloatLabel.make(self, "+%d %s" % [int(gift["count"]), GroundItems.name_of(String(gift["item"]))], (taken["node"] as Node3D).global_position + lift + Vector3(0.0, 0.5, 0.0), _float_config)
 		(taken["node"] as Node3D).queue_free()
 		return true
 	var entry: Dictionary = fuel_pickups[int(found["index"])]
@@ -1595,11 +1793,25 @@ func _tick_lit(delta: float) -> void:
 			_tick_seating(delta)
 		DROPPING:
 			_tick_dropping(delta)
-		SITTING:
-			for id in GameState.TRAVELERS:  # (one revived since: they sit too)
-				if can_act(id) and not seated.has(id):
-					sitters.append(id)
-					_snap_to_seat(id)
+	_tick_late_seaters(delta)
+
+
+## K5b: a traveler who can act again after the sitting began (fed when downed, or back from the dead) walks to their
+## seat and sits, the way the others did (set on the seat after walk_timeout_s).
+func _tick_late_seaters(delta: float) -> void:
+	var cfg: Dictionary = config["sit"]
+	for id in GameState.TRAVELERS:
+		if seated.has(id) or sitters.has(id) or not can_act(id):
+			_late_t.erase(id)
+			continue
+		_late_t[id] = float(_late_t.get(id, 0.0)) + delta
+		var spot: Vector2 = seats[id]
+		if _flat_of(travelers[id]).distance_to(spot) <= float(cfg["arrive_m"]) or float(_late_t[id]) >= float(cfg["walk_timeout_s"]):
+			_late_t.erase(id)
+			sitters.append(id)
+			_snap_to_seat(id)
+		else:
+			travelers[id].follow(Vector3(spot.x, 0.0, spot.y), 0.0, delta)
 
 
 ## The living walk to their seats (set on them after walk_timeout_s), sit, and settle_s later the camera drops.
@@ -1733,6 +1945,7 @@ func put_out(reason := "") -> bool:
 		_stand(id)
 	sitters.clear()
 	seated.clear()
+	_late_t.clear()
 	_drop_stage = ""
 	fade_rect.color.a = 0.0
 	phase = WALK
@@ -2058,6 +2271,7 @@ func _on_pause_chosen(result: String) -> void:
 ## with and the scene is reloaded (the pot lies under the same rock: the seed is kept for the hike).
 func _restart() -> void:
 	_visitor_clear()  # (she and everything she gave go: the backpack is the scene start's again)
+	_returns.clear()  # (K5b: a return on show ends; the dead are dead again, as on arrival)
 	GameState.restart_scene()
 	for num in stations:
 		stations[num].reset()
@@ -2167,6 +2381,7 @@ func _build_travelers() -> void:
 			spot = middle - along * float(config["corpse"]["length_m"]) / 2.0
 			corpse_middles[id] = middle
 			traveler.rotation_degrees.y = facing
+			_dead_layers[id] = traveler.collision_layer
 			traveler.collision_layer = 0  # nobody bumps into it
 		else:
 			spot = Vector2(float(config["start"][id][0]), float(config["start"][id][1]))

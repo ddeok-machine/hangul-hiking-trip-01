@@ -522,8 +522,10 @@ func _on_key_action(action: String) -> bool:
 		start_eat(_backpack.selected)
 	elif result == "eat_pick":
 		eat_for(_backpack.eat_pointed())
+	elif result == "eat_part":
+		eat_part_for(_backpack.eat_pointed_part())
 	elif result == "eat_cancel":
-		_backpack.cancel_eat()
+		_backpack.eat_back()
 	refresh()
 	return true
 
@@ -535,7 +537,9 @@ func start_eat(item_id: String) -> Dictionary:
 	var answer: Dictionary = eat_handler.call(item_id, "")
 	match String(answer.get("result", "")):
 		"ask":
-			_backpack.open_eat(item_id, answer["who"])
+			_backpack.open_eat(item_id, answer["who"], answer.get("labels", {}))
+		"ask_part":  # K5b: only one may eat: straight to "Which part?"
+			_backpack.open_eat_part(item_id, String(answer["eater"]), answer["parts"], answer["blocked"])
 		"ate", "refused":
 			_backpack.set_message(String(answer["text"]), float(_config["message_seconds"]))
 	refresh()
@@ -545,11 +549,34 @@ func start_eat(item_id: String) -> Dictionary:
 ## K5a: `who` eats the dish the question is about; the dish stays when the camp refuses.
 func eat_for(who: String) -> Dictionary:
 	var item_id: String = _backpack.eat_item
+	var asked: Array = _backpack.eat_who.duplicate()
+	var labels: Dictionary = _backpack.eat_labels.duplicate()
 	_backpack.cancel_eat()
 	if who == "" or not eat_handler.is_valid():
 		refresh()
 		return {}
 	var answer: Dictionary = eat_handler.call(item_id, who)
+	if String(answer.get("result", "")) == "ask_part":  # K5b: "Which part?" (Cancel goes back to who, if that was asked)
+		_backpack.open_eat_part(item_id, String(answer["eater"]), answer["parts"], answer["blocked"])
+		_backpack.eat_who.assign(asked)
+		_backpack.eat_labels = labels
+		refresh()
+		return answer
+	_backpack.set_message(String(answer.get("text", "")), float(_config["message_seconds"]))
+	refresh()
+	return answer
+
+
+## K5b: the part row `row` ({part, side}) is chosen for the traveler the question is about; the tea stays when the
+## camp refuses.
+func eat_part_for(row: Dictionary) -> Dictionary:
+	var item_id: String = _backpack.eat_item
+	var eater: String = _backpack.eat_target
+	_backpack.cancel_eat()
+	if row.is_empty() or not eat_handler.is_valid():
+		refresh()
+		return {}
+	var answer: Dictionary = eat_handler.call(item_id, eater, String(row["part"]), String(row["side"]))
 	_backpack.set_message(String(answer.get("text", "")), float(_config["message_seconds"]))
 	refresh()
 	return answer
@@ -616,8 +643,7 @@ func _update_choice() -> void:
 	_choice.visible = _backpack.is_open and _backpack.choosing
 	if not _backpack.choosing:
 		return
-	var item: Dictionary = Content.item(_backpack.selected)
-	var item_name := String(item.get("name_ko", "")) if String(item.get("name_ko", "")) != "" else String(item.get("name_en", _backpack.selected))
+	var item_name := Content.item_name(_backpack.selected)
 	_choice_prompt.text = String(_config["choice_prompt"]).format({"item": item_name})
 	for i in BackpackLogic.CHOICES.size():
 		var who: String = BackpackLogic.CHOICES[i]
@@ -629,31 +655,53 @@ func _update_choice() -> void:
 
 
 ## K5a: the question "who eats?": its prompt, a button for each traveler it lists and Cancel. Hidden unless it is up.
+## K5b: its second stage "Which part?": a button for each part that can grow back, the blocked ones greyed with
+## their reason (never to be chosen), then Cancel.
 func _update_eat() -> void:
 	_eat.visible = _backpack.is_open and _backpack.eating
 	if not _backpack.eating:
 		_eat_sig = ""
 		return
-	var item: Dictionary = Content.item(_backpack.eat_item)
-	var item_name := String(item.get("name_ko", "")) if String(item.get("name_ko", "")) != "" else String(item.get("name_en", _backpack.eat_item))
-	_eat_prompt.text = String(eat_texts.get("backpack_prompt", "Who eats the {item}?")).replace("{item}", item_name)
-	var sig := str(_backpack.eat_who)
+	var item_name := Content.item_name(_backpack.eat_item)
+	var parting: bool = _backpack.eat_stage == "part"
+	if parting:
+		_eat_prompt.text = String(eat_texts.get("backpack_part_prompt", "Which part for {who}?")).replace("{who}", String(_backpack.eat_labels.get(_backpack.eat_target, _backpack.eat_target.capitalize()))).replace("{item}", item_name)
+	else:
+		_eat_prompt.text = String(eat_texts.get("backpack_prompt", "Who eats the {item}?")).replace("{item}", item_name)
+	var sig := str([_backpack.eat_stage, _backpack.eat_who, _backpack.eat_labels, _backpack.eat_parts, _backpack.eat_blocked])
 	if sig != _eat_sig:
 		_eat_sig = sig
 		for child in _eat_row.get_children():
 			_eat_row.remove_child(child)
 			child.queue_free()
 		_eat_buttons.clear()
-		for who in _backpack.eat_who:
-			var button := _eat_button("Eat_" + who, who.capitalize())
-			button.pressed.connect(func() -> void: _on_eat_pressed(who))
-			_eat_buttons[who] = button
+		if parting:
+			for i in _backpack.eat_parts.size():
+				var index: int = i
+				var part_button := _eat_button("EatPart_%d" % i, String(_backpack.eat_parts[i]["label"]))
+				part_button.pressed.connect(func() -> void: _on_eat_part_pressed(index))
+				_eat_buttons["part_%d" % i] = part_button
+			for i in _backpack.eat_blocked.size():
+				var entry: Dictionary = _backpack.eat_blocked[i]
+				var grey := _eat_button("EatBlocked_%d" % i, "%s  %s" % [entry["label"], entry["reason"]])
+				grey.disabled = true
+				grey.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				_eat_buttons["blocked_%d" % i] = grey
+		else:
+			for who in _backpack.eat_who:
+				var button := _eat_button("Eat_" + who, String(_backpack.eat_labels.get(who, who.capitalize())))
+				button.pressed.connect(func() -> void: _on_eat_pressed(who))
+				_eat_buttons[who] = button
 		var cancel := _eat_button("EatCancel", String(eat_texts.get("backpack_cancel", "Cancel")))
 		cancel.pressed.connect(func() -> void: _on_eat_pressed(""))
 		_eat_buttons["cancel"] = cancel
-	for i in _backpack.eat_who.size():
-		_style_choice_button(_eat_buttons[_backpack.eat_who[i]], i == _backpack.eat_choice)
-	_style_choice_button(_eat_buttons["cancel"], _backpack.eat_choice == _backpack.eat_who.size())
+	if parting:
+		for i in _backpack.eat_parts.size():
+			_style_choice_button(_eat_buttons["part_%d" % i], i == _backpack.eat_choice)
+	else:
+		for i in _backpack.eat_who.size():
+			_style_choice_button(_eat_buttons[_backpack.eat_who[i]], i == _backpack.eat_choice)
+	_style_choice_button(_eat_buttons["cancel"], _backpack.eat_choice == _backpack.eat_count())
 
 
 func _eat_button(button_name: String, text: String) -> Button:
@@ -671,10 +719,15 @@ func _on_eat_pressed(who: String) -> void:
 	if not _backpack.eating:
 		return
 	if who == "":
-		_backpack.cancel_eat()
+		_backpack.eat_back()
 		refresh()
 	else:
 		eat_for(who)
+
+
+func _on_eat_part_pressed(index: int) -> void:
+	if _backpack.eating and _backpack.eat_stage == "part" and index < _backpack.eat_parts.size():
+		eat_part_for(_backpack.eat_parts[index])
 
 
 func _build_eat(column: VBoxContainer) -> void:
@@ -1109,7 +1162,7 @@ func _make_row(id: String, count: int) -> PanelContainer:
 	var name_size := int(_config["name_font_size"])
 	if String(item.get("name_ko", "")) != "":
 		var ko := _label("NameKo", name_size, text_color)
-		ko.text = String(item["name_ko"])
+		ko.text = Content.item_name(id) if bool(item.get("plain", false)) else String(item["name_ko"])  # (a plain dish: with the mark)
 		ko.add_theme_font_override("font", FONT)
 		top.add_child(ko)
 	var en := _label("NameEn", name_size, text_color)

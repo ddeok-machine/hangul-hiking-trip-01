@@ -101,6 +101,9 @@ func _signature() -> String:
 		parts.append(station.offer_item)
 	elif station.state == "who":
 		parts.append(station.who_list)
+	elif station.state == "part":
+		parts.append(station.part_rows)
+		parts.append(station.part_blocked)
 	elif station.state == "list":
 		var feed: Dictionary = station.feed_info()
 		parts.append("feed%s" % bool(feed.get("show", false)))
@@ -169,6 +172,8 @@ func _rebuild() -> void:
 		_build_offer()
 	elif station.state == "who":
 		_build_who()
+	elif station.state == "part":
+		_build_part()
 	elif station.is_cooking():
 		_build_step()
 
@@ -242,7 +247,7 @@ func _build_who() -> void:
 	_body.add_child(column)
 	for i in station.who_list.size():
 		var who: String = station.who_list[i]
-		var b := _button(who.capitalize(), "who_%s" % who, size)
+		var b := _button(station.who_label(who), "who_%s" % who, size)
 		var index: int = i
 		b.pressed.connect(func() -> void:
 			station.who_cursor = index
@@ -251,6 +256,34 @@ func _build_who() -> void:
 	var cancel := _button(String(_cfg["eat"]["who_cancel"]), "who_cancel", size)
 	cancel.pressed.connect(func() -> void:
 		station.who_cursor = station.who_list.size()
+		_act("interact"))
+	column.add_child(cancel)
+
+
+## K5b: "Which part?": a row for every part that can grow back ("손 (left)"), the ones that must wait greyed with
+## their reason ("손 (left)  needs 팔"; not to be chosen), then Cancel.
+func _build_part() -> void:
+	var size := int(_cfg["panel"]["row_size"])
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.add_child(column)
+	for i in station.part_rows.size():
+		var b := _button(String(station.part_rows[i]["label"]), "part_%d" % i, size)
+		var index: int = i
+		b.pressed.connect(func() -> void:
+			station.part_cursor = index
+			_act("interact"))
+		column.add_child(b)
+	for i in station.part_blocked.size():
+		var entry: Dictionary = station.part_blocked[i]
+		var grey := _button("%s  %s" % [entry["label"], entry["reason"]], "blocked_%d" % i, size)
+		grey.disabled = true
+		grey.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		column.add_child(grey)
+		_style_row(grey, false, false)
+	var cancel := _button(String(_cfg["eat"]["part_cancel"]), "part_cancel", size)
+	cancel.pressed.connect(func() -> void:
+		station.part_cursor = station.part_rows.size()
 		_act("interact"))
 	column.add_child(cancel)
 
@@ -380,6 +413,14 @@ func _update_dynamic() -> void:
 		for i in station.who_list.size():
 			_style_row(buttons.get("who_%s" % station.who_list[i]), i == station.who_cursor, true)
 		_style_row(buttons.get("who_cancel"), station.who_cursor == station.who_list.size(), true)
+	elif station.state == "part":
+		title_label.text = "%s — %s" % [station.offer_name(), String(_cfg["eat"]["part_title"])]
+		controls_label.text = ""
+		controls_label.visible = false
+		hint_label.text = _filled(String(_cfg["eat"]["hint_part"]))
+		for i in station.part_rows.size():
+			_style_row(buttons.get("part_%d" % i), i == station.part_cursor, true)
+		_style_row(buttons.get("part_cancel"), station.part_cursor == station.part_rows.size(), true)
 	elif station.state == "list":
 		title_label.text = String(texts["list_title"])
 		controls_label.text = ""

@@ -14,6 +14,9 @@ extends Node3D
 ## Stumps and followers (the blood drip) stay on their cuts in the pose. restore_part() grows a lost part
 ## back out of its stump.
 ##
+## K5b: a body that lay dead comes back: twitch() shakes it where it lies, gasp() swells it once (a death with no
+## part to grow back), get_up() stands a fallen body up again over its seconds (the reverse of fall()).
+##
 ## D3b: slump() tips a downed (alive) body forward; fall() is the tip-over after a death cutscene.
 ## set_overlay() tints pieces toward a colour (the charred head) and composes with flash();
 ## group_nodes() lists the nodes a cutscene moves together; add_cap() puts a red cap on a cut.
@@ -38,6 +41,15 @@ var _t := 0.0
 var _fall_t := -1.0  ## < 0: upright; else seconds since fall()
 var _fall_sign := 1.0
 var _slump_t := -1.0  ## < 0: not slumped; else seconds since slump()
+var _twitch_left := 0.0  ## K5b: seconds of twitching left
+var _twitch_total := 0.001
+var _twitch_deg := 0.0
+var _twitch_hz := 8.0
+var _gasp_left := 0.0  ## K5b: seconds of the gasp left
+var _gasp_total := 0.001
+var _gasp_amount := 0.0
+var _getup_left := 0.0  ## K5b: seconds of getting up left
+var _getup_total := 0.001
 var _sit_t := -1.0  ## < 0: standing; else seconds since sit()
 var _sit_u := 0.0  ## 0 standing .. 1 seated (the pose's amount now)
 var _sit_seconds := 0.5
@@ -432,6 +444,42 @@ func fall_seconds() -> float:
 	return float(cfg["fall"]["seconds"])
 
 
+## K5b: the body shakes where it lies for `seconds`, up to `deg` degrees, `hz` times a second, fading out.
+func twitch(seconds: float, deg: float, hz: float) -> void:
+	_twitch_total = maxf(seconds, 0.001)
+	_twitch_left = _twitch_total
+	_twitch_deg = deg
+	_twitch_hz = hz
+
+
+func is_twitching() -> bool:
+	return _twitch_left > 0.0
+
+
+## K5b: the body swells once and sinks back over `seconds` (a gasping breath), `amount` of its size.
+func gasp(seconds: float, amount: float) -> void:
+	_gasp_total = maxf(seconds, 0.001)
+	_gasp_left = _gasp_total
+	_gasp_amount = amount
+
+
+func is_gasping() -> bool:
+	return _gasp_left > 0.0
+
+
+## K5b: a fallen body stands up again over `seconds`: the tip-over run backwards. The lost parts stay lost.
+func get_up(seconds: float) -> void:
+	if _fall_t < 0.0:
+		return
+	_getup_total = maxf(seconds, 0.001)
+	_getup_left = _getup_total
+	_fall_t = minf(_fall_t, fall_seconds())
+
+
+func is_getting_up() -> bool:
+	return _getup_left > 0.0
+
+
 ## The downed body tips forward over slump.seconds and stays alive, lying down. Once.
 func slump() -> void:
 	if _slump_t < 0.0:
@@ -518,7 +566,12 @@ func advance(delta: float) -> void:
 	_t += delta
 	_lean = move_toward(_lean, _lean_target, float(cfg["lean"]["speed_deg_s"]) * delta)
 	var fall_u := 0.0
-	if _fall_t >= 0.0:
+	if _getup_left > 0.0:
+		_getup_left = maxf(_getup_left - delta, 0.0)
+		_fall_t = fall_seconds() * _getup_left / _getup_total if _getup_left > 0.0 else -1.0
+		if _fall_t >= 0.0:
+			fall_u = smoothstep(0.0, 1.0, _fall_t / maxf(fall_seconds(), 0.001))
+	elif _fall_t >= 0.0:
 		_fall_t = minf(_fall_t + delta, fall_seconds())
 		fall_u = smoothstep(0.0, 1.0, _fall_t / maxf(fall_seconds(), 0.001))
 	var idle_y := 0.0
@@ -538,6 +591,18 @@ func advance(delta: float) -> void:
 	root.rotation.z = lerpf(deg_to_rad(_lean), _fall_sign * deg_to_rad(float(cfg["fall"]["deg"])), fall_u)
 	root.rotation.x = -deg_to_rad(float(cfg["slump"]["deg"])) * slump_u  # forward is -z, the front
 	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u) - sit_drop()
+	if _twitch_left > 0.0:  # K5b: shaking where it lies
+		_twitch_left = maxf(_twitch_left - delta, 0.0)
+		var fade := _twitch_left / _twitch_total
+		var shake := sin(_t * _twitch_hz * TAU) * deg_to_rad(_twitch_deg) * fade
+		root.rotation.x += shake
+		root.rotation.z += cos(_t * _twitch_hz * 0.7 * TAU) * deg_to_rad(_twitch_deg) * 0.5 * fade
+		root.position.y += absf(shake) * 0.4
+	if _gasp_left > 0.0:  # K5b: one swelling breath
+		_gasp_left = maxf(_gasp_left - delta, 0.0)
+		root.scale = Vector3.ONE * (1.0 + _gasp_amount * sin(PI * (1.0 - _gasp_left / _gasp_total)))
+	elif root.scale != Vector3.ONE:
+		root.scale = Vector3.ONE
 	_work_u = move_toward(_work_u, 1.0 if _working else 0.0, delta * 6.0)
 	_tick_grow(delta)
 	_place_all()

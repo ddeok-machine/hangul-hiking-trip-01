@@ -17,6 +17,8 @@ var curriculum: Dictionary = {}
 var rules: Dictionary = {}
 ## Item id -> its definition, in file order (see items.json).
 var items: Dictionary = {}
+## K5b: the mark a plain dish shows after its name (items.json plain_mark).
+var plain_mark := ""
 ## Note id -> {id, writer, text}, in file order (data/notes/*.json, files by name).
 ## Every note is also an item of kind "note" in `items`, after the items.json ones.
 var notes: Dictionary = {}
@@ -39,7 +41,9 @@ func _ready() -> void:
 ## Reads items.json. An entry that item_problem() rejects is reported and skipped.
 func _load_items() -> void:
 	items.clear()
-	for entry in load_json(ITEMS_PATH).get("items", []):
+	var file := load_json(ITEMS_PATH)
+	plain_mark = String(file.get("plain_mark", ""))
+	for entry in file.get("items", []):
 		var problem := item_problem(entry, items)
 		if problem != "":
 			push_error("%s in %s" % [problem, ITEMS_PATH])
@@ -162,6 +166,17 @@ static func _tool_problem(entry: Dictionary) -> String:
 ## The definition of item `id`, or {} if there is no such item.
 func item(id: String) -> Dictionary:
 	return items.get(id, {})
+
+
+## K5b: the name an item is shown by: name_ko, or name_en for one without a Korean name, and for a plain dish
+## (plain: true) the data's plain mark after it ("군고구마 (plain)"). The data's name_ko itself is unchanged.
+func item_name(id: String) -> String:
+	var def: Dictionary = item(id)
+	var ko := String(def.get("name_ko", ""))
+	var shown := ko if ko != "" else String(def.get("name_en", id))
+	if bool(def.get("plain", false)) and plain_mark != "":
+		shown += " " + plain_mark
+	return shown
 
 
 func has_item(id: String) -> bool:

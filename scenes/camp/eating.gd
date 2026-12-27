@@ -6,6 +6,7 @@ extends RefCounted
 ##
 ##   Eating.eat(camp, state, traveler, item_id, inventory, part := "", side := "", rules := {}) -> Dictionary
 ##   Eating.options(camp, state, traveler, item_id) -> {options, blocked}
+##   Eating.revives(camp, item_id) -> bool   (K5b: a dead traveler may take it)
 ##
 ## eat() returns {ok, reason, ...}. A refusal keeps the dish. On success: {ok: true, reason: "",
 ## traveler, item, recipe, full, units_added, hearts_before, hearts_after, restored (null or
@@ -102,6 +103,12 @@ static func eat(camp: Dictionary, state, traveler: String, item_id: String, inve
 	if not pick.is_empty() and state.restore_part(traveler, String(pick["part"]), String(pick["side"])):
 		out["restored"] = {"part": pick["part"], "side": pick["side"]}
 	return out
+
+
+## K5b: true if a dead traveler can take this item: a FULL dish whose recipe revives (never a plain one).
+static func revives(camp: Dictionary, item_id: String) -> bool:
+	var rid := CampData.recipe_of_item(camp, item_id)
+	return rid != "" and CampData.is_full_item(camp, item_id) and bool(CampData.recipe(camp, rid).get("revives", false))
 
 
 ## What a full dish of this item could regrow now: {options: [{part, side}] in the order auto takes

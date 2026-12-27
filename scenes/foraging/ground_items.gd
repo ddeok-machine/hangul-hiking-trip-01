@@ -106,11 +106,10 @@ func node_of(index: int) -> Node3D:
 	return _items[index]["node"]
 
 
-## The name an item is shown by: name_ko, or name_en for one without a Korean name.
+## The name an item is shown by: name_ko, or name_en for one without a Korean name; a plain dish has the
+## data's plain mark after it (K5b).
 static func name_of(item_id: String) -> String:
-	var def: Dictionary = Content.item(item_id)
-	var ko := String(def.get("name_ko", ""))
-	return ko if ko != "" else String(def.get("name_en", item_id))
+	return Content.item_name(item_id)
 
 
 func _free_node(node: Node3D) -> void:

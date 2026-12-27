@@ -11,9 +11,13 @@ extends RefCounted
 ##   known     Callable   () -> Array of the recipe ids the player may cook (those whose note was found, K4a)
 ##   completed Callable   (recipe_id) -> true if the recipe's missing part was guessed right (optional)
 ##   name      Callable   (item_id) -> the item's Korean name
-##   eaters    Callable   (num) -> Array of traveler ids who may eat now, the player's own first (K5a; optional)
-##   eat       Callable   (num, item_id, who) -> {ok, text}: `who` eats the dish (K5a; optional; with both of these a
-##                        finished dish is offered: "Eat now" or "Keep", then "Who eats?" when more than one may)
+##   eaters    Callable   (num, item_id) -> Array of traveler ids who may eat now, the player's own first (K5a; optional;
+##                        K5b: the dead too for a dish that revives)
+##   eat       Callable   (num, item_id, who[, part, side]) -> {ok, text}: `who` eats the dish (K5a; optional; with both of
+##                        these a finished dish is offered: "Eat now" or "Keep", then "Who eats?" when more than one may).
+##                        K5b: {ok: false, ask: "part", parts, blocked} asks "Which part?": the rows, the blocked ones
+##                        greyed, Cancel back; a row calls it again with part and side
+##   who_label Callable   (id) -> how "Who eats?" names a traveler (K5b; optional: the capitalised id)
 ##
 ## The input is one verb at a time (handle): "up" "down" "left" "right" "interact" "done" "cancel".
 ## Every station has its own number, its own run and reads nothing of the others' (K3b); they share the
@@ -32,6 +36,7 @@ const LIST := "list"
 const COOKING := "cooking"
 const DONE := "done"  ## K5a: a dish is finished; its panel offers "Eat now" or "Keep"
 const WHO := "who"  ## K5a: "Who eats?" (the travelers, then Cancel)
+const PART := "part"  ## K5b: "Which part?" (the parts that can grow back, the blocked ones greyed, then Cancel)
 
 const DIRS: Array[String] = ["up", "right", "down", "left"]  ## the order a stirring hand goes round
 
@@ -55,6 +60,10 @@ var offer_item := ""  ## the finished dish the panel offers (it is in the backpa
 var offer_cursor := 0  ## 0 "Eat now", 1 "Keep"
 var who_list: Array = []  ## the travelers "Who eats?" lists
 var who_cursor := 0  ## one of them, or Cancel after the last
+var part_rows: Array = []  ## K5b: the parts "Which part?" lists: {part, side, label}
+var part_blocked: Array = []  ## K5b: the parts that must wait, shown greyed: {part, side, label, reason}
+var part_cursor := 0  ## one of part_rows, or Cancel after the last (a blocked row is never pointed at)
+var part_who := ""  ## K5b: who the question is for
 var taps := 0  ## grating taps this step
 var heat_left := 0.0  ## seconds of steep the stones in the water still give
 var stir_credit := 0.0  ## seconds of stirring the last turns still give
@@ -148,7 +157,7 @@ func set_suspended(on: bool) -> void:
 	if suspended == on:
 		return
 	suspended = on
-	if on and (state == LIST or state == DONE or state == WHO):
+	if on and (state == LIST or state == DONE or state == WHO or state == PART):
 		state = CLOSED
 		on_feed = false
 		_clear_offer()
@@ -401,6 +410,8 @@ func interact() -> String:
 		return _offer_choose()
 	if state == WHO:
 		return _who_choose()
+	if state == PART:
+		return _part_choose()
 	if state == LIST:
 		if on_feed:
 			return feed()
@@ -442,6 +453,8 @@ func cancel() -> String:
 		_clear_message()
 		changed.emit()
 		return "back"
+	if state == PART:
+		return _part_back()
 	if state == LIST:
 		return "closed" if close() else ""
 	if not is_cooking():
@@ -475,6 +488,11 @@ func _direction(action: String) -> String:
 		_clear_message()
 		changed.emit()
 		return "moved"
+	if state == PART:
+		part_cursor = posmod(part_cursor + dx + dy, part_rows.size() + 1)
+		_clear_message()
+		changed.emit()
+		return "moved"
 	if state == LIST:
 		move(dx, dy)
 		return "moved"
@@ -495,17 +513,28 @@ func _direction(action: String) -> String:
 
 ## True while the panel offers the finished dish or asks who eats it.
 func is_offering() -> bool:
-	return state == DONE or state == WHO
+	return state == DONE or state == WHO or state == PART
 
 
-## The Korean name of the dish on offer.
+## The Korean name of the dish on offer (K5b: a plain dish has the data's mark after it).
 func offer_name() -> String:
-	return String(CampData.recipe(_camp, String(result.get("recipe", ""))).get("name_ko", ""))
+	var shown := String(CampData.recipe(_camp, String(result.get("recipe", ""))).get("name_ko", ""))
+	var item := String(result.get("item", ""))
+	if item != "" and CampData.recipe_of_item(_camp, item) != "" and not CampData.is_full_item(_camp, item) and Content.plain_mark != "":
+		shown += " " + Content.plain_mark
+	return shown
+
+
+## How "Who eats?" names a traveler.
+func who_label(id: String) -> String:
+	if _host.has("who_label"):
+		return String((_host["who_label"] as Callable).call(id))
+	return id.capitalize()
 
 
 ## "Keep": the dish stays in the backpack and the list is back.
 func keep() -> String:
-	if state != DONE and state != WHO:
+	if state != DONE and state != WHO and state != PART:
 		return ""
 	_clear_offer()
 	state = LIST
@@ -517,7 +546,7 @@ func keep() -> String:
 func _offer_choose() -> String:
 	if offer_cursor == 1:
 		return keep()
-	var eaters: Array = (_host["eaters"] as Callable).call(num)
+	var eaters: Array = (_host["eaters"] as Callable).call(num, offer_item)
 	if eaters.is_empty():
 		_say(String(_cfg["eat"]["texts"]["nobody"]), float(_cfg["eat"]["message_s"]))
 		return "refused"
@@ -543,8 +572,17 @@ func _who_choose() -> String:
 
 ## `who` eats the offered dish: the camp's answer is shown; a dish that was eaten ends the offer, one that was refused
 ## stays on offer (it is kept in the backpack either way) unless it is gone from the bag.
-func _eat_by(who: String) -> String:
-	var answer: Dictionary = (_host["eat"] as Callable).call(num, offer_item, who)
+func _eat_by(who: String, part := "", side := "") -> String:
+	var answer: Dictionary = (_host["eat"] as Callable).call(num, offer_item, who) if part == "" and side == "" else (_host["eat"] as Callable).call(num, offer_item, who, part, side)
+	if String(answer.get("ask", "")) == "part":  # K5b: "Which part?" (nothing is eaten yet)
+		part_who = who
+		part_rows = answer["parts"]
+		part_blocked = answer["blocked"]
+		part_cursor = 0
+		state = PART
+		_clear_message()
+		changed.emit()
+		return "part"
 	var gone: bool = int(_host["inventory"].count(offer_item)) < 1
 	if bool(answer.get("ok", false)) or gone:
 		_clear_offer()
@@ -556,11 +594,36 @@ func _eat_by(who: String) -> String:
 	return "ate" if bool(answer.get("ok", false)) else "refused"
 
 
+## K5b: a part row chosen (or Cancel: back to who, or to the offer when nobody was asked).
+func _part_choose() -> String:
+	if part_cursor >= part_rows.size():
+		return _part_back()
+	var row: Dictionary = part_rows[part_cursor]
+	return _eat_by(part_who, String(row["part"]), String(row["side"]))
+
+
+func _part_back() -> String:
+	part_rows = []
+	part_blocked = []
+	part_cursor = 0
+	part_who = ""
+	state = WHO if who_list.size() > 1 else DONE
+	if state == DONE:
+		who_list = []
+	_clear_message()
+	changed.emit()
+	return "back"
+
+
 func _clear_offer() -> void:
 	offer_item = ""
 	offer_cursor = 0
 	who_list = []
 	who_cursor = 0
+	part_rows = []
+	part_blocked = []
+	part_cursor = 0
+	part_who = ""
 
 
 # ---- Feeding the fire ----

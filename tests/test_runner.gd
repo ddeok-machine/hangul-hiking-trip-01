@@ -231,6 +231,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k4a",
 	"test_camp_k4b",
 	"test_camp_k5a",
+	"test_camp_k5b",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -311,6 +312,7 @@ const HEADINGS := {
 	"test_camp_k4a": "Camp: recipe notes found on the ground, the known list, guessing the missing part and completing a recipe (Prompt K4a)",
 	"test_camp_k4b": "Camp: the visitor with her subtitles, scrap and acorns, and 도토리묵 without tongs (Prompt K4b)",
 	"test_camp_k5a": "Camp: sitting on the logs, the fire meter under the hearts, eating dishes and healing the living (Prompt K5a)",
+	"test_camp_k5b": "Camp: the 시로미차 heals a chosen part and brings the dead back; plain dishes are marked (Prompt K5b)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -328,7 +330,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 9276
+const MIN_CHECKS := 9525
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -29907,7 +29909,7 @@ func test_camp_k5a() -> void:
 	for key in ["offer_title", "offer_eat", "offer_keep", "who_title", "who_cancel", "backpack_prompt", "message_s", "grow_s", "spurt", "texts"]:
 		check(eat_cfg.has(key), "the camp data holds eat.%s (texts, timings and colours are data)" % key)
 	var texts: Dictionary = eat_cfg["texts"]
-	for key in ["grew", "blocked", "filled", "not_needed", "choice_todo", "got_up", "dizzy", "nobody"]:
+	for key in ["grew", "blocked", "filled", "not_needed", "got_up", "dizzy", "nobody"]:  # (K5b: "choice_todo" is gone: the part is chosen now)
 		check(String(texts[key]) != "", "eat.texts.%s is written" % key)
 	check(camp["walk"]["debug"]["dishes"]["arg"] == "--debug-dishes" and not CampScript.debug_dishes_override, "--debug-dishes is a dev aid, off by default")
 	var sit_cfg: Dictionary = disaster["scene"]["body"]["sit"]
@@ -30299,8 +30301,8 @@ func test_camp_k5a() -> void:
 	GameState.set_carried("nestor", {}, "neck")
 	var to_dead: Dictionary = dead.eat_dish("dish_gungoguma", "nestor")
 	check(not bool(to_dead["ok"]) and GameState.inventory.count("dish_gungoguma") == 1 and GameState.is_dead("nestor"), "a dead traveler is not fed: refused, the dish is kept")
-	var todo: Dictionary = dead.eat_dish("dish_sirocha", "fernanda")
-	check(not bool(todo["ok"]) and GameState.inventory.count("dish_sirocha") == 1 and GameState.carried_of("fernanda")["lost"].has("arm") and String(todo["text"]).contains("_todo"), "시로미차 with something lost: refused and kept with a _todo line ('%s')" % todo["text"])
+	var todo: Dictionary = dead.eat_dish("dish_sirocha", "fernanda")  # (K5b: it asks "Which part?" now; the tea is kept until a part is chosen)
+	check(not bool(todo["ok"]) and todo["ask"] == "part" and GameState.inventory.count("dish_sirocha") == 1 and GameState.carried_of("fernanda")["lost"].has("arm") and not String(todo["text"]).contains("_todo"), "시로미차 with something lost: asks which part and keeps the tea ('%s')" % todo["text"])
 	dead.free()
 	var sirocha_ok: Node3D = await _k5_map(true, {}, {}, 4, 4, ["dish_sirocha"])
 	var sir: Dictionary = sirocha_ok.eat_dish("dish_sirocha", "fernanda")
@@ -30325,8 +30327,8 @@ func test_camp_k5a() -> void:
 	var dd: Node3D = await _k5_map(true, {}, {}, -1, -1, [], true, true)
 	var all_there := true
 	for rid in camp["recipes"]:
-		all_there = all_there and GameState.inventory.count(String(camp["recipes"][rid]["items"]["full"])) == 1
-	check(all_there and GameState.inventory.count("dish_gungoguma_plain") == 1, "--debug-dishes: one full dish of each recipe and one plain 군고구마")
+		all_there = all_there and GameState.inventory.count(String(camp["recipes"][rid]["items"]["full"])) == (2 if rid == "sirocha" else 1)  # (K5b: two full 시로미차)
+	check(all_there and GameState.inventory.count("dish_gungoguma_plain") == 1, "--debug-dishes: one full dish of each recipe (two 시로미차) and one plain 군고구마")
 	dd.free()
 	var nd: Node3D = await _k5_map(true, {}, {}, -1, -1, [], true, false)
 	check(GameState.inventory.count("dish_gungoguma") == 0 and GameState.inventory.count("dish_gungoguma_plain") == 0, "without it nothing is given")
@@ -30341,3 +30343,690 @@ func test_camp_k5a() -> void:
 	window.size = old_size
 	_bare_hike()
 	_section_done("test_camp_k5a")
+
+
+# ======================================================================================================
+# K5b: 시로미차 heals any part the player chooses, brings a dead traveler back; plain dishes are marked
+# ======================================================================================================
+
+const K5B_TEA := "dish_sirocha"
+const K5B_PLAIN := "dish_sirocha_plain"
+
+
+## What a death by `cause` leaves in the lost list (the eruption keeps the fatal part there), plus `extra`.
+func _k5b_lost(cause: String, extra := {}) -> Dictionary:
+	var lost: Dictionary = extra.duplicate(true)
+	if cause != "bleed_out" and cause != "":
+		lost[cause] = [""]
+	return lost
+
+
+## A camp with Nestor (P2) dead by `cause` (cause "" = alive) and Fernanda (P1) with `lost1`; `bag` extra items. Lit and
+## seated unless `lit` is false. The eat panel is on.
+func _k5b_map(cause := "neck", lit := true, dead_lost := {}, lost1 := {}, bag := [], units1 := -1, dishes := false, coop := true, larder := true, recipes := true, dead_who := "nestor") -> Node3D:
+	CampScript.eat_offer_off = false
+	_k2a_hike(coop)
+	GameState.set_carried("fernanda", lost1, "")
+	GameState.set_carried("nestor", {}, "")
+	GameState.set_carried(dead_who, dead_lost, cause)
+	if units1 >= 0:
+		GameState.heart_units["fernanda"] = units1
+	for item in bag:
+		GameState.inventory.add(String(item))
+	CampScript.debug_dishes_override = dishes
+	CampScript.debug_larder_override = larder
+	CampScript.debug_recipes_override = recipes
+	var map: Node3D = await _kb_map(7, false, false, false, lit, 0.0)
+	CampScript.debug_dishes_override = false
+	CampScript.debug_larder_override = false
+	CampScript.debug_recipes_override = false
+	return map
+
+
+## `seconds` of the scene with a physics frame after each step (travelers really walk).
+func _k5b_run(map: Node3D, seconds: float, dt := 0.1) -> void:
+	var left := seconds
+	while left > 0.0001:
+		var d := minf(dt, left)
+		map.step(Vector2.ZERO, d)
+		await get_tree().physics_frame
+		left -= d
+
+
+## Steps by 0.05 s until `id`'s return is over (at most 12 s); the next step is the first they can act in.
+func _k5b_until_back(map: Node3D, id: String) -> void:
+	var guard := 0
+	while map.is_returning(id) and guard < 240:
+		map.step(Vector2.ZERO, 0.05)
+		await get_tree().physics_frame
+		guard += 1
+
+
+func _k5b_offer(map: Node3D, num: int, item_id: String) -> void:
+	var st = map.stations[num]
+	st.state = "done"
+	st.offer_item = item_id
+	st.result = {"status": "full", "item": item_id, "recipe": K1Data.recipe_of_item(Content.mountain("hallasan")["camp"], item_id)}
+	st.offer_cursor = 0
+	st.who_list = []
+	map.cook_views[num].refresh()
+
+
+func _k5b_row_ko(hud, item_id: String) -> String:
+	for row in hud._rows.get_children():
+		if row.has_meta("item_id") and String(row.get_meta("item_id")) == item_id:
+			var label := row.find_child("NameKo", true, false) as Label
+			return label.text if label != null else ""
+	return "<no row>"
+
+
+func _k5b_hidden_names(map: Node3D, id: String, part: String) -> Array:
+	var out: Array = []
+	for piece in map.views[id].pieces_for(part, ""):
+		if not map.views[id].piece_visible(piece):
+			out.append(piece)
+	return out
+
+
+func test_camp_k5b() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var cook: Dictionary = camp["cook"]
+	var eat_cfg: Dictionary = cook["eat"]
+	var rv: Dictionary = camp["walk"]["revive"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	CampScript.eat_offer_off = false
+	CampScript.visitor_off = true
+	_kc_mode = "key"
+	var total_show := float(rv["twitch_s"]) + float(rv["grow_s"]) + float(rv["rise_s"]) + float(rv["pause_s"])
+
+	# ---- data
+	for key in ["part_title", "part_cancel", "hint_part", "backpack_part_prompt", "part_label", "sides", "blocked_reason", "dead_mark"]:
+		check(eat_cfg.has(key) and String(str(eat_cfg[key])) != "", "the camp data holds eat.%s (a text is data)" % key)
+	check(not eat_cfg["texts"].has("choice_todo") and eat_cfg["texts"]["back"] == "{who} is back.", "the K5a refusal text is gone; the return says '{who} is back.'")
+	for key in ["twitch_s", "twitch_deg", "twitch_hz", "grow_s", "gasp_s", "gasp_scale", "rise_s", "pause_s", "spurt"]:
+		check(rv.has(key), "the camp data holds walk.revive.%s (timings and colours are data)" % key)
+	check(total_show >= 4.5 and total_show <= 5.5, "the return takes about 5 s (%.2f)" % total_show)
+	check(float(rv["spurt"]["amount"]) > float(eat_cfg["spurt"]["amount"]) and float(rv["spurt"]["speed_mps"]) > float(eat_cfg["spurt"]["speed_mps"]), "its spurt is bigger than a grown-back part's")
+	check(Content.plain_mark == "(plain)" and camp["note_gifts"]["camp_recipe_sirocha"]["item"] == "plant_siromi" and int(camp["note_gifts"]["camp_recipe_sirocha"]["count"]) == 1, "the plain mark is one text in the items data; the 시로미 note's gift is data")
+	check(camp["walk"]["debug"]["dead"]["causes"] == ["head", "neck", "belly", "bleed_out"] and camp["walk"]["debug"]["dead"]["cause"] == "neck", "--debug-dead's causes are data, the bare argument stays neck")
+	var clean := true
+	var dirty := ""
+	for path in ["res://scenes/camp/camp.gd", "res://scenes/camp/eating.gd", "res://scenes/camp/cook_station.gd", "res://scenes/camp/cook_view.gd", "res://scenes/disaster/body_view.gd", "res://scenes/foraging/backpack.gd", "res://scenes/foraging/backpack_hud.gd"]:
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			var code := String(line)
+			if code.strip_edges().begins_with("#"):
+				continue
+			if code.contains("#"):
+				code = code.substr(0, code.find("#"))
+			for word in ["hallasan", "한라", "sirocha", "시로미", "camp_recipe_", "plant_siromi"]:
+				if code.to_lower().contains(word):
+					clean = false
+					dirty = "%s: %s" % [path, code.strip_edges()]
+	check(clean, "no mountain, dish or note name in the code (%s)" % dirty)
+
+	# ---- A1: the plain mark, in every place a dish name appears
+	var all_marked := true
+	for rid in camp["recipes"]:
+		var items: Dictionary = camp["recipes"][rid]["items"]
+		var ko := String(Content.item(items["full"])["name_ko"])
+		all_marked = all_marked and Content.item(items["plain"])["name_ko"] == ko and Content.item_name(items["plain"]) == ko + " (plain)" and Content.item_name(items["full"]) == ko and KbGroundItems.name_of(items["plain"]) == ko + " (plain)" and KbGroundItems.name_of(items["full"]) == ko
+	check(all_marked, "every plain dish: name_ko unchanged, the name shown has ' (plain)' after it; a full dish has none")
+	check(Content.item_name("charcoal") == KbGroundItems.name_of("charcoal") and not Content.item_name("charcoal").contains("(plain)"), "other items are named as before")
+	var mk: Node3D = await _k5b_map("", true, {}, {"arm": ["left"]}, ["dish_gungoguma_plain", "dish_gungoguma", K5B_PLAIN], 4, false, true)
+	mk.open_backpack(1)
+	mk.backpack_hud.refresh()
+	check(_k5b_row_ko(mk.backpack_hud, "dish_gungoguma_plain") == "군고구마 (plain)" and _k5b_row_ko(mk.backpack_hud, "dish_gungoguma") == "군고구마", "the backpack: '군고구마 (plain)' for the plain row, '군고구마' for the full one")
+	mk.backpack.select("dish_gungoguma_plain", GameState.inventory.items())
+	check(mk.backpack_hud.press_drop() == "ask" and mk.backpack.message.contains("군고구마 (plain)"), "the drop question names it with the mark (%s)" % mk.backpack.message)
+	mk.backpack.cancel_drop()
+	mk.backpack.select("dish_gungoguma", GameState.inventory.items())
+	mk.backpack_hud.press_drop()
+	check(mk.backpack.message.contains("군고구마") and not mk.backpack.message.contains("(plain)"), "...and without it for the full dish")
+	mk.backpack.cancel_drop()
+	mk.backpack.select("dish_gungoguma_plain", GameState.inventory.items())
+	mk.backpack_hud._on_key_action("place")
+	check(mk.backpack.eating and mk.backpack_hud.eat_prompt_text().contains("군고구마 (plain)"), "the eat question names it with the mark (%s)" % mk.backpack_hud.eat_prompt_text())
+	mk.backpack.cancel_eat()
+	mk.close_backpack()
+	mk._on_dish_finished({"item": "dish_gungoguma_plain", "recipe": "gungoguma", "status": "plain"}, 1)
+	check(_float_texts(mk).has("+1 군고구마 (plain)"), "the +1 float says '+1 군고구마 (plain)' (%s)" % str(_float_texts(mk)))
+	mk._on_dish_finished({"item": "dish_gungoguma", "recipe": "gungoguma", "status": "full"}, 1)
+	check(_float_texts(mk).has("+1 군고구마"), "...and '+1 군고구마' for the full one")
+	_k5b_offer(mk, 1, "dish_gungoguma_plain")
+	check(mk.stations[1].offer_name() == "군고구마 (plain)" and mk.cook_views[1].title_label.text.contains("군고구마 (plain)"), "the cooking panel's offer is titled with the mark (%s)" % mk.cook_views[1].title_label.text)
+	_k5b_offer(mk, 1, "dish_gungoguma")
+	check(mk.stations[1].offer_name() == "군고구마", "...and without it for the full dish")
+	var plain_msg: Dictionary = mk.eat_dish("dish_gungoguma_plain", "fernanda")
+	check(bool(plain_msg["ok"]) and not String(plain_msg["text"]).contains("{") and mk.part_rows("fernanda", "dish_gungoguma")["options"].size() == 1, "messages: a plain dish still eats, its text is whole")
+	mk.free()
+
+	# ---- B: the part question, the data
+	var rows_lost := {"arm": ["left"], "hand": ["left", "right"], "ear": ["left", "right"], "nose": [""], "tongue": [""], "jaw": [""]}
+	var pm: Node3D = await _k5b_map("", true, {}, rows_lost, [K5B_TEA, K5B_TEA, K5B_TEA, K5B_TEA, K5B_TEA, K5B_TEA, K5B_TEA], 4)
+	var rows: Dictionary = pm.part_rows("fernanda", K5B_TEA)
+	var labels: Array = []
+	for r in rows["options"]:
+		labels.append(String(r["label"]))
+	check(labels == ["팔 (left)", "손 (right)", "귀 (left)", "귀 (right)", "코", "턱"], "Which part? lists every part that can grow back, by Korean name and side (%s)" % str(labels))
+	var blocked_labels: Array = []
+	var blocked_reasons: Array = []
+	for r in rows["blocked"]:
+		blocked_labels.append(String(r["label"]))
+		blocked_reasons.append(String(r["reason"]))
+	check(blocked_labels == ["손 (left)", "혀"] and blocked_reasons == ["needs 팔", "needs 턱"], "the blocked ones are listed with the reason (%s %s)" % [str(blocked_labels), str(blocked_reasons)])
+	var asked: Dictionary = pm.eat_dish(K5B_TEA, "fernanda")
+	check(not bool(asked["ok"]) and asked["ask"] == "part" and asked["who"] == "fernanda" and (asked["parts"] as Array).size() == 6 and GameState.inventory.count(K5B_TEA) == 7 and GameState.heart_units["fernanda"] == 4, "eating asks first: nothing is used, the hearts are as they were")
+	check(GameState.carried_of("fernanda")["lost"] == rows_lost, "...and nothing grew back")
+
+	# the station, by key
+	_k5b_offer(pm, 1, K5B_TEA)
+	var st1 = pm.stations[1]
+	_kc_press(pm, "interact")
+	check(st1.state == "who" and st1.who_list == ["fernanda", "nestor"], "Eat now asks who eats: both are listed even with one dead (it is the 시로미차)")
+	pm.cook_views[1].refresh()
+	await get_tree().process_frame
+	pm.cook_views[1].refresh()
+	check(pm.cook_views[1].buttons["who_nestor"].text == "Nestor" and pm.cook_views[1].buttons["who_fernanda"].text == "Fernanda", "the living are named plainly in the question (the dead mark is checked with a dead Nestor below)")
+	_kc_press(pm, "interact")
+	check(st1.state == "part" and st1.part_rows.size() == 6 and st1.part_blocked.size() == 2 and GameState.inventory.count(K5B_TEA) == 7, "choosing Fernanda opens Which part?; the tea is still there")
+	await get_tree().process_frame
+	pm.cook_views[1].refresh()
+	check(pm.cook_views[1].buttons["part_0"].text == "팔 (left)" and pm.cook_views[1].buttons["part_1"].text == "손 (right)", "the rows read '팔 (left)', '손 (right)' on the panel")
+	check(pm.cook_views[1].buttons["blocked_0"].disabled and pm.cook_views[1].buttons["blocked_0"].text.contains("needs 팔") and pm.cook_views[1].buttons["blocked_1"].text.contains("needs 턱"), "the blocked rows are greyed (disabled) with the reason")
+	var cursors: Array = []
+	for i in 8:
+		_kc_press(pm, "down")
+		cursors.append(st1.part_cursor)
+	check(cursors == [1, 2, 3, 4, 5, 6, 0, 1], "the pointer goes over the 6 rows and Cancel only, never a blocked row (%s)" % str(cursors))
+	_kc_press(pm, "cancel")
+	check(st1.state == "who" and GameState.inventory.count(K5B_TEA) == 7, "Cancel (key) goes back to Who eats?, the tea kept")
+	_kc_press(pm, "interact")
+	_kc_press(pm, "up")  # (Cancel)
+	check(st1.part_cursor == 6, "(setup) the pointer is on Cancel")
+	_kc_press(pm, "interact")
+	check(st1.state == "who" and GameState.inventory.count(K5B_TEA) == 7, "Cancel (the row) goes back too, the tea kept")
+	_kc_press(pm, "interact")
+	_kc_press(pm, "down")
+	_kc_press(pm, "down")  # 귀 (left)
+	_kc_press(pm, "interact")
+	check(GameState.inventory.count(K5B_TEA) == 6 and not (GameState.carried_of("fernanda")["lost"]["ear"] as Array).has("left") and (GameState.carried_of("fernanda")["lost"]["ear"] as Array).has("right"), "the third row, the left ear: it grew back, the right one did not, one tea used")
+	check(st1.state == "list" and st1.message.contains("귀") and GameState.heart_units["fernanda"] == 5, "the message names it in Korean; the tea's half heart is added (%s)" % st1.message)
+
+	# by pad
+	_kc_mode = "pad"
+	_k5b_offer(pm, 1, K5B_TEA)
+	_kc_press(pm, "interact")
+	_kc_press(pm, "interact")
+	check(st1.state == "part", "pad: the part question opens")
+	_kc_press(pm, "right")
+	_kc_press(pm, "cancel")
+	check(st1.state == "who" and GameState.inventory.count(K5B_TEA) == 6, "pad: Cancel (Circle) goes back, the tea kept")
+	_kc_press(pm, "interact")
+	_kc_press(pm, "right")  # 손 (right)
+	_kc_press(pm, "interact")
+	check(GameState.inventory.count(K5B_TEA) == 5 and not (GameState.carried_of("fernanda")["lost"]["hand"] as Array).has("right") and (GameState.carried_of("fernanda")["lost"]["hand"] as Array).has("left"), "pad: the right hand grew back by choice, the left one waits")
+	_kc_mode = "key"
+
+	# by mouse
+	_k5b_offer(pm, 1, K5B_TEA)
+	check(await _kc_click(pm, "offer_eat") and st1.state == "who", "mouse: Eat now")
+	check(await _kc_click(pm, "who_fernanda") and st1.state == "part", "mouse: Fernanda")
+	check(await _kc_click(pm, "part_cancel") and st1.state == "who" and GameState.inventory.count(K5B_TEA) == 5, "mouse: Cancel goes back, the tea kept")
+	check(await _kc_click(pm, "who_fernanda") and await _kc_click(pm, "part_0"), "mouse: the first row")
+	check(GameState.inventory.count(K5B_TEA) == 4 and not GameState.carried_of("fernanda")["lost"].has("arm"), "...the left arm grew back")
+	check(not (await _kc_click(pm, "blocked_0")) or st1.state != "list", "(a greyed row is not a choice)")
+	# now the hand on that arm is no longer blocked
+	var rows2: Dictionary = pm.part_rows("fernanda", K5B_TEA)
+	var labels2: Array = rows2["options"].map(func(r): return String(r["label"]))
+	check(labels2.has("손 (left)") and (rows2["blocked"] as Array).size() == 1, "with the arm back the left hand is a choice, the tongue still waits (%s)" % str(labels2))
+
+	# every part and side by choice (direct)
+	var every_lost := {"head": [""], "forehead": [""], "ear": ["left", "right"], "eye": ["left", "right"], "nose": [""], "mouth": [""], "cheek": [""], "tooth": [""], "jaw": [""], "tongue": [""], "arm": ["left", "right"], "hand": ["left", "right"], "leg": ["left", "right"], "foot": ["left", "right"], "waist": [""], "shoulder": ["left", "right"], "neck": [""], "belly": [""]}
+	pm.free()
+	var em: Node3D = await _k5b_map("", false, {}, every_lost, [], 4)
+	GameState.inventory.add(K5B_TEA, 40)
+	var order: Array = [["jaw", ""], ["tongue", ""], ["tooth", ""], ["arm", "right"], ["hand", "right"], ["arm", "left"], ["hand", "left"], ["leg", "left"], ["foot", "left"], ["leg", "right"], ["foot", "right"], ["head", ""], ["forehead", ""], ["ear", "right"], ["ear", "left"], ["eye", "left"], ["eye", "right"], ["nose", ""], ["mouth", ""], ["cheek", ""], ["waist", ""], ["shoulder", "left"], ["shoulder", "right"], ["neck", ""], ["belly", ""]]
+	var chosen_ok := true
+	var used := 0
+	for pick in order:
+		var before_lost: Dictionary = GameState.carried_of("fernanda")["lost"]
+		var had: bool = before_lost.has(pick[0]) and (before_lost[pick[0]] as Array).has(pick[1])
+		var res: Dictionary = em.eat_dish(K5B_TEA, "fernanda", pick[0], pick[1])
+		var after: Dictionary = GameState.carried_of("fernanda")["lost"]
+		var gone: bool = not (after.has(pick[0]) and (after[pick[0]] as Array).has(pick[1]))
+		used += 1
+		chosen_ok = chosen_ok and had and bool(res["ok"]) and gone and res["result"]["restored"] == {"part": pick[0], "side": pick[1]}
+		if not chosen_ok:
+			print("    not as chosen: %s" % str(pick))
+			break
+	check(chosen_ok and GameState.carried_of("fernanda")["lost"].is_empty(), "every part and side, one tea each, grew back as chosen (%d teas)" % used)
+	check(GameState.inventory.count(K5B_TEA) == 40 - used, "...and each used exactly one tea")
+	em.free()
+
+	# nothing lost: hearts only; blocked-only: nothing to choose, reported
+	var nl: Node3D = await _k5b_map("", false, {}, {}, [K5B_TEA, K5B_TEA], 2)
+	var nothing: Dictionary = nl.eat_dish(K5B_TEA, "fernanda")
+	check(bool(nothing["ok"]) and nothing["result"]["restored"] == null and not nothing.has("ask") and GameState.heart_units["fernanda"] == 3, "nothing lost: hearts only, no question")
+	nl.free()
+	var saved_regrowth: Dictionary = (camp["regrowth"] as Dictionary).duplicate(true)
+	camp["regrowth"]["arm"] = {"needs": "hand"}  # (a circle: both wait for the other, so only blocked parts are lost)
+	var bo: Node3D = await _k5b_map("", false, {}, {"arm": ["left"], "hand": ["left"]}, [K5B_TEA], 2)
+	var only_blocked: Dictionary = bo.eat_dish(K5B_TEA, "fernanda")
+	check(bool(only_blocked["ok"]) and not only_blocked.has("ask") and only_blocked["result"]["restored"] == null and (only_blocked["result"]["blocked"] as Array).size() == 2 and String(only_blocked["text"]).contains("can't grow back"), "only blocked parts: nothing to choose, hearts only, and it says so (%s)" % only_blocked["text"])
+	bo.free()
+	camp["regrowth"] = saved_regrowth
+
+	# the backpack, seated and walking: key, pad and mouse
+	for seated_mode in [true, false]:
+		var how := "seated" if seated_mode else "walking"
+		var bm: Node3D = await _k5b_map("neck", seated_mode, _k5b_lost("neck"), {"arm": ["left"], "hand": ["left"], "ear": ["right"]}, [K5B_TEA, K5B_TEA, K5B_TEA], 4)
+		bm.open_backpack(1)
+		bm.backpack_hud.refresh()
+		bm.backpack.select(K5B_TEA, GameState.inventory.items())
+		check(bm.backpack.key("place", GameState.inventory.items()) == "eat", how + ": the place key on the tea eats it")
+		bm.backpack_hud._on_key_action("place")
+		check(bm.backpack.eating and bm.backpack.eat_stage == "who" and bm.backpack.eat_who == ["fernanda", "nestor"], how + ": it asks who eats, the dead one too")
+		await _settle_layout()
+		check(bm.backpack_hud.eat_button("Eat_nestor").text == "Nestor (dead)", how + ": the dead one is marked")
+		bm.backpack_hud._on_key_action("place")
+		check(bm.backpack.eat_stage == "part" and bm.backpack.eat_target == "fernanda" and bm.backpack.eat_parts.size() == 2 and bm.backpack.eat_blocked.size() == 1, how + ": Fernanda: Which part? (the arm and the ear; the hand waits)")
+		check(GameState.inventory.count(K5B_TEA) == 3 and bm.backpack_hud.eat_visible(), how + ": nothing used while it asks")
+		await _settle_layout()
+		check(bm.backpack_hud.eat_button("EatPart_0").text == "팔 (left)" and bm.backpack_hud.eat_button("EatPart_1").text == "귀 (right)", how + ": the rows read by name and side")
+		check(bm.backpack_hud.eat_button("EatBlocked_0").disabled and bm.backpack_hud.eat_button("EatBlocked_0").text.contains("needs 팔"), how + ": the blocked row is greyed with its reason")
+		check(bm.backpack_hud.eat_prompt_text().contains("Fernanda"), how + ": the prompt names who (%s)" % bm.backpack_hud.eat_prompt_text())
+		var seen: Array = []
+		for i in 4:
+			bm.backpack_hud._on_key_action("right")
+			seen.append(bm.backpack.eat_choice)
+		check(seen == [1, 2, 0, 1], how + ": the pointer visits the two rows and Cancel, not the blocked row (%s)" % str(seen))
+		bm.backpack_hud._on_key_action("right")  # Cancel
+		bm.backpack_hud._on_key_action("place")
+		check(bm.backpack.eating and bm.backpack.eat_stage == "who" and GameState.inventory.count(K5B_TEA) == 3, how + ": Cancel goes back to who, the tea kept")
+		bm.backpack_hud._on_key_action("place")
+		bm.backpack.escape()
+		check(bm.backpack.eating and bm.backpack.eat_stage == "who", how + ": Escape in Which part? also goes back one step")
+		bm.backpack.escape()
+		check(not bm.backpack.eating and GameState.inventory.count(K5B_TEA) == 3, how + ": Escape again takes the question away; the tea kept")
+		bm.backpack_hud._on_key_action("place")
+		bm.backpack_hud._on_key_action("place")
+		await _settle_layout()
+		bm.backpack_hud.eat_button("EatCancel").pressed.emit()
+		check(bm.backpack.eat_stage == "who" and bm.backpack.eating, how + ": the mouse's Cancel goes back")
+		bm.backpack_hud.eat_button("Eat_fernanda").pressed.emit()
+		await _settle_layout()
+		bm.backpack_hud.eat_button("EatPart_1").pressed.emit()
+		check(not bm.backpack.eating and GameState.inventory.count(K5B_TEA) == 2 and not (GameState.carried_of("fernanda")["lost"].has("ear")) and GameState.carried_of("fernanda")["lost"].has("arm"), how + ": the mouse picks the ear: it grew back, the arm did not")
+		check(bm.backpack.message.contains("귀"), how + ": the message names it (%s)" % bm.backpack.message)
+		bm.free()
+	# the backpack's own answer for one chosen eater: Which part? at once
+	var one_b: Node3D = await _k5b_map("", false, {}, {"leg": ["right"]}, [K5B_TEA], 4, false, false)
+	one_b.open_backpack(1)
+	var one_ans: Dictionary = one_b.eat_from_backpack(K5B_TEA, "fernanda")
+	check(one_ans["result"] == "ask_part" and one_ans["eater"] == "fernanda" and (one_ans["parts"] as Array).size() == 1 and one_ans["parts"][0]["label"] == "다리 (right)" and GameState.inventory.count(K5B_TEA) == 1, "a chosen eater with something lost: the backpack answers Which part? and keeps the tea")
+	var one_done: Dictionary = one_b.eat_from_backpack(K5B_TEA, "fernanda", "leg", "right")
+	check(one_done["result"] == "ate" and GameState.inventory.count(K5B_TEA) == 0 and not GameState.carried_of("fernanda")["lost"].has("leg"), "...and the part chosen is eaten for")
+	one_b.free()
+
+	# ---- C6: who is offered, for each dish
+	var wm: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [], 4, false)
+	var expectation_ok := true
+	for rid in camp["recipes"]:
+		for kind in ["full", "plain"]:
+			var item := String(camp["recipes"][rid]["items"][kind])
+			var want: Array = ["fernanda", "nestor"] if item == K5B_TEA else ["fernanda"]
+			var got: Array = wm.eaters("fernanda", item)
+			if got != want:
+				expectation_ok = false
+				print("    %s offers %s" % [item, str(got)])
+	check(expectation_ok, "the dead are offered for the FULL 시로미차 only: no other dish, the plain tea included")
+	check(wm.eaters("fernanda") == ["fernanda"] and wm.eaters("nestor", K5B_TEA) == ["nestor", "fernanda"], "without a dish none; each player's own first")
+	check(wm.who_label("nestor") == "Nestor (dead)" and wm.who_label("fernanda") == "Fernanda", "the mark '(dead)' is on the dead one only")
+	GameState.inventory.add("dish_gungoguma")
+	GameState.inventory.add(K5B_PLAIN)
+	var no1: Dictionary = wm.eat_dish("dish_gungoguma", "nestor")
+	var no2: Dictionary = wm.eat_dish(K5B_PLAIN, "nestor")
+	check(not bool(no1["ok"]) and not bool(no2["ok"]) and GameState.is_dead("nestor") and GameState.inventory.count("dish_gungoguma") == 1 and GameState.inventory.count(K5B_PLAIN) == 1, "any other dish, the plain tea too, is refused for the dead and kept")
+	wm.open_backpack(1)
+	wm.backpack.select(K5B_PLAIN, GameState.inventory.items())
+	wm.backpack_hud._on_key_action("place")
+	check(not wm.backpack.eating and GameState.inventory.count(K5B_PLAIN) == 0, "the plain tea: nobody to choose between, Fernanda drinks it")
+	wm.close_backpack()
+	_k5b_offer(wm, 1, "dish_gungoguma")
+	_kc_press(wm, "interact")
+	check(wm.stations[1].state == "list" and GameState.inventory.count("dish_gungoguma") == 0 or wm.stations[1].state != "who", "another dish: the question is not asked when only one may eat")
+	GameState.inventory.add(K5B_TEA)
+	_k5b_offer(wm, 1, K5B_TEA)
+	_kc_press(wm, "interact")
+	wm.cook_views[1].refresh()
+	await get_tree().process_frame
+	wm.cook_views[1].refresh()
+	check(wm.stations[1].state == "who" and wm.cook_views[1].buttons["who_nestor"].text == "Nestor (dead)" and wm.cook_views[1].buttons["who_fernanda"].text == "Fernanda", "the dead one is marked '(dead)' in the cooking panel's question")
+	wm.free()
+
+	# ---- C7, C8: the return, for each cause, seated
+	for cause in ["head", "neck", "belly", "bleed_out"]:
+		var rm: Node3D = await _k5b_map(cause, true, _k5b_lost(cause, {"arm": ["left"], "hand": ["left"], "cheek": [""]}), {}, [K5B_TEA], 4)
+		var v = rm.views["nestor"]
+		var at_start: Vector3 = rm.travelers["nestor"].global_position
+		check(v.is_fallen() and GameState.is_dead("nestor") and rm.pools.size() == 1 and rm.hearts_hud.is_greyed("nestor") and rm.travelers["nestor"].collision_layer == 0, cause + ": (setup) the corpse lies, greyed, with its pool and nobody bumps into it")
+		var cheek_gone: Array = _k5b_hidden_names(rm, "nestor", "cheek")
+		var tea: Dictionary = rm.eat_dish(K5B_TEA, "nestor")
+		check(bool(tea["ok"]) and bool(tea["result"]["revived"]) and tea["text"] == "Nestor is back.", cause + ": the tea works; the message is 'Nestor is back.' (%s)" % tea["text"])
+		check(not GameState.is_dead("nestor") and GameState.heart_units["nestor"] == 1 and GameState.carried_of("nestor")["death_cause"] == "" and GameState.inventory.count(K5B_TEA) == 0, cause + ": GameState changed at once: alive with the tea's 1 unit, the tea used")
+		var lost_after: Dictionary = GameState.carried_of("nestor")["lost"]
+		check(lost_after.has("arm") and lost_after.has("hand") and lost_after.has("cheek") and not lost_after.has(cause), cause + ": the fatal part is back; the arm, hand and cheek are still lost (%s)" % str(lost_after))
+		rm.step(Vector2.ZERO, 0.02)
+		check(not rm.hearts_hud.is_greyed("nestor") and rm.hearts_hud.drawn_states("nestor") == rm.hearts_hud.states_for(1), cause + ": the hearts are ungreyed and show the one unit")
+		check(rm.is_returning("nestor") and not rm.can_act("nestor") and v.is_twitching() and v.is_fallen(), cause + ": it begins with a twitch where they lie, nobody to act yet")
+		check(rm.eaters("fernanda", K5B_TEA) == ["fernanda"], cause + ": while they come back they are not offered the tea")
+		await _k5b_run(rm, float(rv["twitch_s"]) * 0.5)
+		check(v.is_twitching() and not v.is_growing() and rm.is_returning("nestor"), cause + ": twitching, nothing grown yet")
+		await _k5b_run(rm, float(rv["twitch_s"]) * 0.5 + 0.2)
+		if cause == "bleed_out":
+			check(v.is_gasping() and not v.is_growing(), cause + ": it only gasps, nothing grows")
+		elif cause == "belly":
+			check(v.is_growing() and v.growing_pieces().has("belly") and v.root.find_child("Spurt_belly", false, false) != null, cause + ": the belly closes with a big spurt")
+		else:
+			check(v.is_growing() and v.growing_pieces().has("head") and v.root.find_child("Spurt_head", false, false) != null and (v.root.find_child("Spurt_head", false, false) as CPUParticles3D).amount == int(rv["spurt"]["amount"]), cause + ": the head grows back with the big spurt")
+			check(_k5b_hidden_names(rm, "nestor", "cheek") == cheek_gone and not cheek_gone.is_empty(), cause + ": the cheek they lost earlier does not")
+		check(rm.is_returning("nestor") and not rm.can_act("nestor"), cause + ": still not able to act while it grows")
+		await _k5b_run(rm, float(rv["grow_s"]) + 0.1)
+		check(v.is_getting_up() or not v.is_fallen(), cause + ": they stand up")
+		check(rm.travelers["nestor"].collision_layer != 0, cause + ": the ground holds them again")
+		await _k5b_run(rm, total_show - float(rv["twitch_s"]) - float(rv["grow_s"]) - 0.3)
+		await _k5b_run(rm, 0.3 + 0.2)
+		check(not rm.is_returning("nestor") and rm.can_act("nestor"), cause + ": after about 5 s they are back and able to act")
+		check(not v.is_fallen() and not v.is_getting_up(), cause + ": standing, not lying")
+		if cause == "belly":
+			check(v.piece_visible("belly") and not v.is_growing(), cause + ": the belly is whole again")
+		elif cause != "bleed_out":
+			check(v.piece_visible("head") and v.piece_visible("nose") and v.piece_visible("eye_l") and _k5b_hidden_names(rm, "nestor", "cheek") == cheek_gone, cause + ": the head is back with its face, but not the cheek")
+		check(not v.piece_visible("arm_l") and not v.piece_visible("hand_l") and _k5_drips(rm, "nestor") >= 1, cause + ": the arm and hand are still gone and still bleed (%d cuts)" % _k5_drips(rm, "nestor"))
+		check(rm.pools.size() == 1 and is_instance_valid(rm.pools[0]) and rm.pools[0].visible, cause + ": the blood pool stays on the ground")
+		check(not rm.hearts_hud.is_greyed("nestor") and GameState.heart_units["nestor"] == 1, cause + ": hearts still 1 unit, ungreyed")
+		var seat_ok := false
+		for i in 120:
+			await _k5b_run(rm, 0.1)
+			if rm.seated.has("nestor"):
+				seat_ok = true
+				break
+		await _k5b_run(rm, 1.0)
+		check(seat_ok and rm.views["nestor"].is_seated() and rm.travelers["nestor"].global_position.distance_to(Vector3(rm.seats["nestor"].x, 0.0, rm.seats["nestor"].y)) < 0.3, cause + ": the fire is lit: they walk to their own seat and sit in the seated pose")
+		check(rm.stations.has(2) and rm.station_allowed(2) and rm.feed_allowed(2), cause + ": P2 has a cooking station and may feed the fire again, seated")
+		check(rm.open_backpack(2) and rm.backpack_user == "nestor", cause + ": ...and a backpack")
+		rm.close_backpack()
+		check(rm.prompt_text(2) != "" and rm.prompt_text(2).contains("{") == false, cause + ": ...and a prompt (%s)" % rm.prompt_text(2))
+		rm.free()
+
+	# the walk to the seat and the hop without a leg; the debug-dead corpse (no fatal part in the list)
+	var hop: Node3D = await _k5b_map("neck", true, _k5b_lost("neck", {"leg": ["left"], "foot": ["left"]}), {}, [K5B_TEA], 4)
+	hop.eat_dish(K5B_TEA, "nestor")
+	await _k5b_until_back(hop, "nestor")
+	check(hop.can_act("nestor") and hop.views["nestor"].is_hopping() and not hop.seated.has("nestor"), "without a leg they hop (the body hops), and have not sat yet")
+	var start_d: float = hop._flat_of(hop.travelers["nestor"]).distance_to(hop.seats["nestor"])
+	await _k5b_run(hop, 0.15, 0.05)
+	var mid_d: float = hop._flat_of(hop.travelers["nestor"]).distance_to(hop.seats["nestor"])
+	check(mid_d < start_d - 0.2 and not hop.seated.has("nestor"), "they WALK there (not snapped): %.2f m to go, then %.2f" % [start_d, mid_d])
+	for i in 100:
+		await _k5b_run(hop, 0.1)
+	check(hop.seated.has("nestor") and hop.views["nestor"].is_seated(), "...and sit")
+	hop.free()
+	var dbg: Node3D = await _k5b_map("neck", true, {}, {}, [K5B_TEA], 4)  # (a --debug-dead corpse: the lost list holds no fatal part)
+	var dres: Dictionary = dbg.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(dbg, total_show + 0.2)
+	check(bool(dres["ok"]) and dbg.can_act("nestor") and dbg.views["nestor"].piece_visible("head") and GameState.carried_of("nestor")["lost"].is_empty(), "a corpse with an empty lost list (--debug-dead) comes back whole as well")
+	dbg.free()
+
+	# ---- walking (fire not lit): they stand where they lay, ready to walk
+	var wk: Node3D = await _k5b_map("neck", false, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	var lay_at: Vector2 = wk._flat_of(wk.travelers["nestor"])
+	wk.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(wk, total_show + 0.2)
+	check(wk.can_act("nestor") and wk.phase == "walk" and not wk.seated.has("nestor") and wk._flat_of(wk.travelers["nestor"]).distance_to(lay_at) < 0.2, "fire not lit: they stand where they lay")
+	check(wk.stations.has(2) and wk.picks_allowed(2) and wk.open_backpack(2), "P2 has controls, prompts and the backpack again")
+	wk.close_backpack()
+	var p2_before: Vector2 = wk._flat_of(wk.travelers["nestor"])
+	for i in 10:
+		wk.step(Vector2.ZERO, 0.1, Vector2(0.0, 1.0))
+		await get_tree().physics_frame
+	check(wk._flat_of(wk.travelers["nestor"]).distance_to(p2_before) > 0.5, "P2 walks with their own keys")
+	check(wk.views["nestor"].piece_visible("head") and not wk.views["nestor"].is_fallen(), "...upright with the head back")
+	wk.free()
+
+	# ---- the fire out, or dying during the show
+	var fo: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	fo.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(fo, 1.0)
+	fo.put_out("test")
+	check(fo.phase == "walk" and not fo.is_lit and fo.is_returning("nestor"), "(setup) the fire goes out during the show")
+	await _k5b_run(fo, total_show + 0.2)
+	check(fo.can_act("nestor") and not fo.seated.has("nestor") and fo.phase == "walk" and not fo.views["nestor"].is_sitting(), "the fire went out during it: they end up standing")
+	fo.free()
+	var fr: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	fr.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(fr, total_show + 0.2)
+	fr.put_out("test")  # (while they walk to the seat)
+	await _k5b_run(fr, 1.0)
+	check(not fr.seated.has("nestor") and fr.phase == "walk" and fr.can_act("nestor") and not fr.views["nestor"].is_sitting(), "the fire goes out while they walk to the seat: they stand")
+	fr.free()
+
+	# ---- solo: the partner
+	var sol: Node3D = await _k5b_map("belly", true, _k5b_lost("belly"), {}, [K5B_TEA], 4, false, false)
+	check(sol.eaters("fernanda", K5B_TEA) == ["fernanda", "nestor"] and not sol.is_coop(), "solo: the tea asks who even with one traveler alive")
+	sol.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(sol, total_show + 0.2)
+	for i in 100:
+		await _k5b_run(sol, 0.1)
+	check(sol.can_act("nestor") and sol.seated.has("nestor") and sol.seated.has("fernanda"), "solo, lit: the partner walks to their seat and sits as usual")
+	sol.free()
+	var sw: Node3D = await _k5b_map("belly", false, _k5b_lost("belly"), {}, [K5B_TEA], 4, false, false)
+	sw.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(sw, total_show + 0.2)
+	await _k2b_at(sw, "fernanda", sw._flat_of(sw.travelers["nestor"]) + Vector2(5.0, 0.0))
+	var gap0: float = sw._flat_of(sw.travelers["nestor"]).distance_to(sw._flat_of(sw.travelers["fernanda"]))
+	for i in 20:
+		sw.step(Vector2.ZERO, 0.1)
+		await get_tree().physics_frame
+	check(sw.can_act("nestor") and sw._flat_of(sw.travelers["nestor"]).distance_to(sw._flat_of(sw.travelers["fernanda"])) < gap0 - 1.0, "solo, walking: the partner follows as usual (%.1f m -> %.1f)" % [gap0, sw._flat_of(sw.travelers["nestor"]).distance_to(sw._flat_of(sw.travelers["fernanda"]))])
+	sw.free()
+	var sh: Node3D = await _k5b_map("neck", false, _k5b_lost("neck"), {}, [K5B_TEA], 4, false, false)
+	sh.eat_dish(K5B_TEA, "nestor")
+	await _k2b_at(sh, "fernanda", sh._flat_of(sh.travelers["nestor"]) + Vector2(5.0, 0.0))
+	var hold0: Vector2 = sh._flat_of(sh.travelers["nestor"])
+	for i in 20:
+		sh.step(Vector2.ZERO, 0.1)
+		await get_tree().physics_frame
+	check(sh.is_returning("nestor") and sh._flat_of(sh.travelers["nestor"]).distance_to(hold0) < 0.05, "solo: the partner does not follow while the show runs")
+	sh.free()
+
+	# ---- the other player cooks to the end during it
+	var oc: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	oc.eat_dish(K5B_TEA, "nestor")
+	_kc_cook(oc, "gungoguma")
+	var cooked_during: bool = oc.stations[1].state == "done" and oc.stations[1].result["status"] == "full" and GameState.inventory.count("dish_gungoguma") == 1
+	check(cooked_during, "P1 cooked a 군고구마 to the end while Nestor came back (%s)" % oc.stations[1].result.get("status", "?"))
+	check(not oc.is_returning("nestor") and oc.can_act("nestor"), "...and the show ran its course meanwhile")
+	oc.free()
+	var oc2: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	oc2.eat_dish(K5B_TEA, "nestor")
+	_kc_start(oc2, "gungoguma")
+	_kc_add(oc2, "goguma")
+	_kc_secs(oc2, 1.0)
+	check(oc2.is_returning("nestor") and oc2.stations[1].is_cooking() and not oc2.stations[1].suspended, "P1 goes on cooking while the show runs")
+	oc2.free()
+
+	# ---- P2 cooks after coming back
+	var pc: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	check(not pc.stations.has(2), "(setup) a dead P2 has no station")
+	pc.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(pc, total_show + 0.2)
+	for i in 100:
+		if pc.seated.has("nestor"):
+			break
+		await _k5b_run(pc, 0.1)
+	check(pc.stations.has(2) and pc.cook_views.has(2) and pc.station_allowed(2), "P2 has a station once back and seated")
+	check(_kd_start(pc, 2, "gungoguma") and pc.stations[2].is_cooking(), "P2 starts cooking")
+	_kd_add(pc, 2, "goguma")
+	_kd_step(pc, 9.0, [2])
+	check(pc.stations[2].is_cooking() or pc.stations[2].state == "done" or pc.stations[2].state == "list", "...and carries on (state %s)" % pc.stations[2].state)
+	pc.free()
+
+	# ---- each pause stops the show
+	var ps: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	ps.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(ps, 1.0)
+	var t0: float = float(ps._returns["nestor"]["t"])
+	ps.open_pause_menu()
+	for i in 10:
+		ps.step(Vector2.ZERO, 0.2)
+	check(is_equal_approx(float(ps._returns["nestor"]["t"]), t0), "the pause menu stops the show")
+	ps._on_pause_chosen("resume")
+	ps.pause_menu.close()
+	ps.open_backpack(1)
+	for i in 10:
+		ps.step(Vector2.ZERO, 0.2)
+	check(is_equal_approx(float(ps._returns["nestor"]["t"]), t0), "the backpack stops the show")
+	ps.close_backpack()
+	ps.open_notebook("notebook_p1")
+	for i in 10:
+		ps.step(Vector2.ZERO, 0.2)
+	check(is_equal_approx(float(ps._returns["nestor"]["t"]), t0), "the notebook stops the show")
+	ps.close_backpack()
+	ps.step(Vector2.ZERO, 0.5)
+	check(float(ps._returns["nestor"]["t"]) > t0 + 0.4, "...and it goes on when they close")
+	ps.free()
+
+	# ---- the last tea twice in one frame
+	var dt_m: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {"arm": ["left"]}, [K5B_TEA], 4)
+	var first: Dictionary = dt_m.eat_dish(K5B_TEA, "nestor")
+	var second: Dictionary = dt_m.eat_dish(K5B_TEA, "nestor")
+	var third: Dictionary = dt_m.eat_dish(K5B_TEA, "fernanda", "arm", "left")
+	check(bool(first["ok"]) and not bool(second["ok"]) and not bool(third["ok"]) and GameState.heart_units["nestor"] == 1 and dt_m._returns.size() == 1 and GameState.carried_of("fernanda")["lost"].has("arm"), "the last tea used twice in one frame: only the first counts; the others are refused")
+	var ask_twice: Node3D = await _k5b_map("", true, {}, {"arm": ["left"]}, [K5B_TEA], 4)
+	var a1: Dictionary = ask_twice.eat_dish(K5B_TEA, "fernanda", "arm", "left")
+	var a2: Dictionary = ask_twice.eat_dish(K5B_TEA, "fernanda", "arm", "left")
+	check(bool(a1["ok"]) and not bool(a2["ok"]) and GameState.heart_units["fernanda"] == 5, "a living traveler's last tea twice: one drink")
+	ask_twice.free()
+	dt_m.free()
+
+	# ---- restart: before, during and after
+	var rb: Node3D = await _k5b_map("neck", true, _k5b_lost("neck", {"arm": ["left"]}), {}, [K5B_TEA, "plant_siromi"], 4)
+	var bag_arrival: Dictionary = GameState.inventory.snapshot()
+	var hearts_arrival: Dictionary = GameState.heart_units.duplicate()
+	rb._restart()
+	check(GameState.is_dead("nestor") and GameState.inventory.snapshot() == bag_arrival and GameState.heart_units == hearts_arrival, "restart before the tea: nothing changed")
+	_kc_cook(rb, "sirocha")  # (a second tea from the 시로미)
+	rb.eat_dish(K5B_TEA, "nestor")
+	check(not GameState.is_dead("nestor") and rb.is_returning("nestor"), "(setup) the return has begun")
+	await _k5b_run(rb, 1.5)
+	rb._restart()
+	check(GameState.is_dead("nestor") and GameState.heart_units["nestor"] == 0 and GameState.carried_of("nestor")["death_cause"] == "neck" and GameState.carried_of("nestor")["lost"] == _k5b_lost("neck", {"arm": ["left"]}), "restart during the show: dead again with the same wounds")
+	check(GameState.inventory.snapshot() == bag_arrival and GameState.inventory.count("plant_siromi") == int(bag_arrival["plant_siromi"]) and GameState.inventory.count(K5B_TEA) == 1, "...and the tea and its ingredient are back as on arrival (%s)" % str(GameState.inventory.snapshot()))
+	check(rb._returns.is_empty(), "...and the show is over")
+	rb.free()
+	var again: Node3D = await _kb_map(7, false, false, false, true, 0.0)  # (the state as the restart left it: a scene built from it)
+	check(again.views["nestor"].is_fallen() and again.pools.size() == 1 and again.hearts_hud.is_greyed("nestor") and not again.can_act("nestor") and not again.stations.has(2) and _k5b_hidden_names(again, "nestor", "head").size() > 0 and not again.views["nestor"].piece_visible("arm_l"), "the scene built again: the corpse lies as on arrival, wounds and all")
+	again.free()
+	var ra: Node3D = await _k5b_map("belly", true, _k5b_lost("belly", {"leg": ["right"]}), {}, [K5B_TEA], 4)
+	var bag_a: Dictionary = GameState.inventory.snapshot()
+	ra.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(ra, total_show + 0.3)
+	check(ra.can_act("nestor"), "(setup) back")
+	ra._restart()
+	check(GameState.is_dead("nestor") and GameState.carried_of("nestor")["death_cause"] == "belly" and GameState.inventory.snapshot() == bag_a and GameState.heart_units["nestor"] == 0, "restart after the return: dead again, the tea back")
+	ra.free()
+
+	# ---- leaving the scene
+	var lv: Node3D = await _k5b_map("neck", true, _k5b_lost("neck", {"arm": ["left"], "hand": ["left"]}), {}, [K5B_TEA], 4)
+	lv.eat_dish(K5B_TEA, "nestor")
+	await _k5b_run(lv, total_show + 0.2)
+	GameState.store_pending_bank("next_scene")
+	var bank: Dictionary = GameState.pending_bank
+	check(bank["units"]["nestor"] == 1 and bank["carried"]["nestor"]["death_cause"] == "" and bank["carried"]["nestor"]["lost"] == {"arm": ["left"], "hand": ["left"]}, "leaving: the traveler leaves alive, with the arm and hand still missing")
+	GameState.discard_pending_bank()
+	lv.free()
+	var lm: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4)
+	lm.eat_dish(K5B_TEA, "nestor")
+	GameState.store_pending_bank("next_scene")  # (in the middle of the show)
+	check(GameState.pending_bank["units"]["nestor"] == 1 and GameState.pending_bank["carried"]["nestor"]["death_cause"] == "", "leaving during the show: still alive")
+	GameState.discard_pending_bank()
+	lm.free()
+
+	# ---- A3: a fed downed traveler walks to the seat
+	var fd: Node3D = await _k5b_map("", true, {}, {}, ["dish_gungoguma_plain"], 0)
+	check(GameState.is_downed("fernanda") and not GameState.is_dead("fernanda") and not fd.seated.has("fernanda"), "(setup) Fernanda lies downed at a lit fire")
+	var d0: float = fd._flat_of(fd.travelers["fernanda"]).distance_to(fd.seats["fernanda"])
+	fd.eat_dish("dish_gungoguma_plain", "fernanda")
+	await _k5b_run(fd, 0.5)
+	var d1: float = fd._flat_of(fd.travelers["fernanda"]).distance_to(fd.seats["fernanda"])
+	check(not GameState.is_downed("fernanda") and not fd.seated.has("fernanda") and d1 < d0, "fed, she does not snap to the seat: she walks (%.2f m to go, was %.2f)" % [d1, d0])
+	for i in 100:
+		if fd.seated.has("fernanda"):
+			break
+		await _k5b_run(fd, 0.1)
+	await _k5b_run(fd, 1.0)
+	check(fd.seated.has("fernanda") and fd.views["fernanda"].is_seated(), "...and sits")
+	fd.free()
+
+	# ---- the 시로미 for the recipe note
+	var gm: Node3D = await _k5b_map("neck", false, _k5b_lost("neck"), {}, [], -1, false, true, false, false)
+	var sir_note: Dictionary = {}
+	var other_note: Dictionary = {}
+	for entry in gm.recipe_note_pickups:
+		if String(entry["id"]) == "camp_recipe_sirocha":
+			sir_note = entry
+		elif other_note.is_empty():
+			other_note = entry
+	check(not sir_note.is_empty() and not other_note.is_empty() and GameState.inventory.count("plant_siromi") == 0, "(setup) the 시로미 note lies on the ground (a corpse guarantees it); no berry yet")
+	await _k4_stand(gm, "fernanda", other_note["at"])
+	check(gm.pick_nearest(1) and GameState.inventory.count(String(other_note["id"])) == 1 and GameState.inventory.count("plant_siromi") == 0, "any other note gives no berry")
+	await _k4_stand(gm, "fernanda", sir_note["at"])
+	check(gm.pick_nearest(1) and GameState.inventory.count("camp_recipe_sirocha") == 1 and GameState.inventory.count("plant_siromi") == 1, "picking up the 시로미 note also gives 1 시로미")
+	var floats := _float_texts(gm)
+	check(floats.has("+1 시로미") and floats.has(String(camp["walk"]["note"]["pickup_text"])), "...with the usual '+1 시로미' float beside the note's (%s)" % str(floats))
+	check(not gm.pick_nearest(1) or GameState.inventory.count("plant_siromi") == 1, "...once: a second press finds nothing more")
+	gm.free()
+	var gd: Node3D = await _k5b_map("neck", false, _k5b_lost("neck"), {}, [], -1, false, true, false, true)
+	check(gd.recipe_note_pickups.is_empty() and GameState.inventory.count("camp_recipe_sirocha") == 1 and GameState.inventory.count("plant_siromi") == 0, "--debug-recipes puts the note in the notebook and gives no berry")
+	gd.free()
+
+	# ---- the dev aids
+	for cause in ["head", "neck", "belly", "bleed_out"]:
+		_k2a_hike()
+		CampScript.debug_dead_cause_override = cause
+		var dm: Node3D = await _k2a_map(7, false, true)
+		CampScript.debug_dead_cause_override = ""
+		check(GameState.carried["nestor"]["death_cause"] == cause and GameState.is_dead("nestor") and GameState.two_player, "--debug-dead=%s: P2 is dead by it" % cause)
+		check(dm.debug_dead_cause() == "neck", "(the override is off again: the bare argument is neck)")
+		dm.free()
+	_k2a_hike()
+	var plain_dead: Node3D = await _k2a_map(7, false, true)
+	check(GameState.carried["nestor"]["death_cause"] == "neck", "plain --debug-dead stays neck")
+	plain_dead.free()
+	_k2a_hike()
+	CampScript.debug_dead_cause_override = "belly"
+	var wd: Node3D = await _k2a_map(7, true, true)
+	CampScript.debug_dead_cause_override = ""
+	check(GameState.carried["nestor"] == {"lost": {"cheek": [""]}, "death_cause": "belly"} and not wd.views["nestor"].piece_visible("belly") and _k5b_hidden_names(wd, "nestor", "cheek").size() > 0, "with --debug-wounded the corpse also lacks the cheek")
+	wd.free()
+	_k2a_hike()
+	CampScript.debug_dead_cause_override = "bogus"
+	var bad: Node3D = await _k2a_map(7, false, true)
+	CampScript.debug_dead_cause_override = ""
+	check(GameState.carried["nestor"]["death_cause"] == "neck", "a cause that is not in the data falls back to neck")
+	bad.free()
+	var dd: Node3D = await _k5_map(true, {}, {}, -1, -1, [], true, true)
+	check(GameState.inventory.count(K5B_TEA) == 2 and GameState.inventory.count(K5B_PLAIN) == 0 and GameState.inventory.count("dish_gungoguma_plain") == 1 and GameState.inventory.count("dish_gungoguma") == 1, "--debug-dishes: two full 시로미차 and the plain dish, one of every other full dish")
+	dd.free()
+
+	CampScript.eat_offer_off = true
+	_kc_mode = "key"
+	Music.auto_advance = music_auto
+	window.size = old_size
+	_bare_hike()
+	_section_done("test_camp_k5b")

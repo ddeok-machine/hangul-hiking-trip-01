@@ -64,6 +64,14 @@ var eating := false
 var eat_item := ""
 var eat_who: Array[String] = []
 var eat_choice := 0
+## K5b: the question has two stages. "who": the travelers (`eat_who`, named by `eat_labels` when it has a name for
+## them). "part": "Which part?" for `eat_target`: `eat_parts` rows ({part, side, label}) the pointer can be on, then
+## Cancel, and `eat_blocked` rows ({label, reason}) shown greyed that it never reaches.
+var eat_stage := "who"
+var eat_labels: Dictionary = {}
+var eat_target := ""
+var eat_parts: Array = []
+var eat_blocked: Array = []
 
 var _row := 0  # where the selected row was in the item list, to find its neighbour when it goes
 
@@ -106,6 +114,7 @@ func reset() -> void:
 	eat_item = ""
 	eat_who = []
 	eat_choice = 0
+	_clear_eat_part()
 	_row = 0
 
 
@@ -128,8 +137,7 @@ func toggle(allowed: bool) -> String:
 ## own Esc opens the pause menu).
 func escape() -> String:
 	if eating:
-		cancel_eat()
-		return "cancel_eat"
+		return eat_back()
 	if choosing:
 		cancel_choice()
 		return "cancel_choice"
@@ -204,12 +212,31 @@ static func is_dish(item_id: String) -> bool:
 
 ## Opens "who eats?" for the dish row `item_id`, offering `who` (traveler ids, the player's own first); the pointer
 ## starts on the first. False if the list is empty or the panel is closed.
-func open_eat(item_id: String, who: Array) -> bool:
+func open_eat(item_id: String, who: Array, labels := {}) -> bool:
 	if not is_open or who.is_empty():
 		return false
 	eating = true
 	eat_item = item_id
 	eat_who.assign(who)
+	eat_labels = labels.duplicate()
+	eat_stage = "who"
+	eat_choice = 0
+	return true
+
+
+## K5b: "Which part?" for `eater` (the dish `eat_item`, opened if the who question was not up): `parts` are the rows
+## that can grow back, `blocked` the ones that must wait. False if the panel is closed or there is nothing to choose.
+func open_eat_part(item_id: String, eater: String, parts: Array, blocked: Array) -> bool:
+	if not is_open or parts.is_empty():
+		return false
+	if not eating:
+		eating = true
+		eat_item = item_id
+		eat_who = []
+	eat_stage = "part"
+	eat_target = eater
+	eat_parts = parts.duplicate()
+	eat_blocked = blocked.duplicate()
 	eat_choice = 0
 	return true
 
@@ -222,12 +249,44 @@ func cancel_eat() -> bool:
 	eat_item = ""
 	eat_who = []
 	eat_choice = 0
+	_clear_eat_part()
 	return true
+
+
+## K5b: Escape or Cancel in the question: "Which part?" goes back to "Who eats?" when that was asked, else the
+## question is gone (the dish stays in the bag). "eat_back" or "cancel_eat"; "" if no question was up.
+func eat_back() -> String:
+	if not eating:
+		return ""
+	if eat_stage == "part" and eat_who.size() > 1:
+		_clear_eat_part()
+		eat_choice = 0
+		return "eat_back"
+	cancel_eat()
+	return "cancel_eat"
+
+
+func _clear_eat_part() -> void:
+	eat_stage = "who"
+	eat_labels = {}
+	eat_target = ""
+	eat_parts = []
+	eat_blocked = []
+
+
+## K5b: how many rows the pointer can be on before Cancel (the travelers, or the parts).
+func eat_count() -> int:
+	return eat_parts.size() if eat_stage == "part" else eat_who.size()
+
+
+## K5b: the part row the pointer is on ({} on Cancel or outside "Which part?").
+func eat_pointed_part() -> Dictionary:
+	return eat_parts[eat_choice] if eating and eat_stage == "part" and eat_choice < eat_parts.size() else {}
 
 
 ## Who the pointer is on ("" on Cancel).
 func eat_pointed() -> String:
-	return eat_who[eat_choice] if eating and eat_choice < eat_who.size() else ""
+	return eat_who[eat_choice] if eating and eat_stage == "who" and eat_choice < eat_who.size() else ""
 
 
 static func is_fuel(item_id: String) -> bool:
@@ -337,8 +396,10 @@ func key(action: String, items: Array) -> String:
 		return ""  # the notebook's own keys (flip, scroll) are the HUD's business
 	if eating:
 		if action == "place":
+			if eat_stage == "part":
+				return "eat_part" if eat_choice < eat_parts.size() else "eat_cancel"
 			return "eat_pick" if eat_choice < eat_who.size() else "eat_cancel"
-		eat_choice = posmod(eat_choice + (1 if action in ["right", "down"] else -1), eat_who.size() + 1)
+		eat_choice = posmod(eat_choice + (1 if action in ["right", "down"] else -1), eat_count() + 1)
 		return "moved"
 	if choosing:
 		if action == "place":
