@@ -18,6 +18,9 @@ extends RefCounted
 ##                        K5b: {ok: false, ask: "part", parts, blocked} asks "Which part?": the rows, the blocked ones
 ##                        greyed, Cancel back; a row calls it again with part and side
 ##   who_label Callable   (id) -> how "Who eats?" names a traveler (K5b; optional: the capitalised id)
+##   threat_rows Callable (num) -> Array of {id, text, ok, reason}: the hiding choices the list adds above the recipes
+##                        while a helicopter sweep is on (K6a; optional; [] when none)
+##   threat_pick Callable (num, id) -> {ok, text}: such a row was chosen (K6a)
 ##
 ## The input is one verb at a time (handle): "up" "down" "left" "right" "interact" "done" "cancel".
 ## Every station has its own number, its own run and reads nothing of the others' (K3b); they share the
@@ -55,6 +58,7 @@ var giving_up_left := 0.0
 var frozen := false
 var suspended := false  ## the station can't be used now (downed player, fire out): its dish waits
 var on_feed := false  ## the list points at the "Feed the fire" row
+var on_threat := -1  ## K6a: the list points at the hiding row with this index (-1: none), above the "Feed the fire" row
 var choosing := false  ## an either-or step waits for the player's way
 var offer_item := ""  ## the finished dish the panel offers (it is in the backpack)
 var offer_cursor := 0  ## 0 "Eat now", 1 "Keep"
@@ -109,6 +113,7 @@ func reset() -> void:
 	_release()
 	suspended = false
 	on_feed = false
+	on_threat = -1
 	_picked = ""
 	_clear_offer()
 	run = null
@@ -131,6 +136,7 @@ func open() -> bool:
 		return false
 	state = LIST
 	on_feed = known().is_empty() and bool(feed_info().get("show", false))  # no recipes: the pointer starts on the fire's row
+	on_threat = 0 if known().is_empty() and not on_feed and not threat_rows().is_empty() else -1  # (or on the first hiding row)
 	cursor = clampi(cursor, 0, maxi(known().size() - 1, 0))
 	_clear_message()
 	changed.emit()
@@ -160,6 +166,7 @@ func set_suspended(on: bool) -> void:
 	if on and (state == LIST or state == DONE or state == WHO or state == PART):
 		state = CLOSED
 		on_feed = false
+		on_threat = -1
 		_clear_offer()
 		_clear_message()
 	_apply_freeze()
@@ -334,12 +341,31 @@ func move(dx: int, dy: int) -> void:
 	var columns := int(_cfg["columns"])
 	if state == LIST:
 		var n := known().size()
-		if on_feed:
-			if dy != 0 and n > 0:  # (with no recipes the pointer stays on the fire's row)
+		var rows := threat_rows()  # (K6a: the hiding rows are the top ones, above the fire's)
+		var fire_row := bool(feed_info().get("show", false))
+		if on_threat >= 0:
+			if dy < 0:
+				on_threat = maxi(on_threat - 1, 0)
+			elif dy > 0:
+				if on_threat < rows.size() - 1:
+					on_threat += 1
+				elif fire_row:
+					on_threat = -1
+					on_feed = true
+				elif n > 0:
+					on_threat = -1
+					cursor = clampi(cursor % columns, 0, n - 1)
+		elif on_feed:
+			if dy < 0 and not rows.is_empty():
+				on_feed = false
+				on_threat = rows.size() - 1
+			elif dy != 0 and n > 0:  # (with no recipes the pointer stays on the fire's row)
 				on_feed = false
 				cursor = clampi(cursor % columns if dy > 0 else n - 1, 0, maxi(n - 1, 0))
-		elif dy < 0 and cursor < columns and bool(feed_info().get("show", false)):
+		elif dy < 0 and cursor < columns and fire_row:
 			on_feed = true
+		elif dy < 0 and cursor < columns and not rows.is_empty():
+			on_threat = rows.size() - 1
 		elif n > 0:
 			cursor = posmod(cursor + dx + dy * columns, n)
 	elif is_cooking() and choosing:
@@ -413,6 +439,8 @@ func interact() -> String:
 	if state == PART:
 		return _part_choose()
 	if state == LIST:
+		if on_threat >= 0:
+			return threat_pick()
 		if on_feed:
 			return feed()
 		return "start" if bool(select(cursor)["ok"]) else "refused"
@@ -624,6 +652,31 @@ func _clear_offer() -> void:
 	part_blocked = []
 	part_cursor = 0
 	part_who = ""
+
+
+# ---- The helicopter's hiding choices (K6a) ----
+
+## The hiding rows the list shows above the recipes while a sweep is on: {id, text, ok, reason} each ([] when none). A
+## pointer on a row that is gone (the sweep is over, the fire is hidden) is taken back.
+func threat_rows() -> Array:
+	var rows: Array = (_host["threat_rows"] as Callable).call(num) if _host.has("threat_rows") else []
+	if on_threat >= rows.size():
+		on_threat = -1
+	return rows
+
+
+## The row the pointer is on was chosen: the camp does it, or this says why it can't. "threat", "refused" or "".
+func threat_pick() -> String:
+	var rows := threat_rows()
+	if on_threat < 0 or on_threat >= rows.size() or not _host.has("threat_pick"):
+		return ""
+	var row: Dictionary = rows[on_threat]
+	if not bool(row["ok"]):
+		_say(String(row["reason"]), 2.5)
+		return "refused"
+	var answer: Dictionary = (_host["threat_pick"] as Callable).call(num, String(row["id"]))
+	_say(String(answer.get("text", "")), 2.5)
+	return "threat" if bool(answer.get("ok", false)) else "refused"
 
 
 # ---- Feeding the fire ----

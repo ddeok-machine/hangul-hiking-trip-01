@@ -79,9 +79,11 @@ var _choice_prompt: Label
 var _choice_buttons: Array[Button] = []
 var _eat: PanelContainer  ## K5a: "who eats?"
 var _eat_prompt: Label
-var _eat_row: HBoxContainer
+var _eat_row: VBoxContainer  ## K6a: the question's buttons, one under the other
+var _eat_scroll: ScrollContainer  ## K6a: ...in a list that scrolls when the buttons are more than fit
 var _eat_buttons: Dictionary = {}  ## traveler id (or "cancel") -> Button
 var _eat_sig := ""
+var _eat_pointed: Button
 var _message: Label
 var _book: HBoxContainer
 var _book_previous: Label
@@ -695,6 +697,7 @@ func _update_eat() -> void:
 		var cancel := _eat_button("EatCancel", String(eat_texts.get("backpack_cancel", "Cancel")))
 		cancel.pressed.connect(func() -> void: _on_eat_pressed(""))
 		_eat_buttons["cancel"] = cancel
+		_size_eat_list()
 	if parting:
 		for i in _backpack.eat_parts.size():
 			_style_choice_button(_eat_buttons["part_%d" % i], i == _backpack.eat_choice)
@@ -702,6 +705,36 @@ func _update_eat() -> void:
 		for i in _backpack.eat_who.size():
 			_style_choice_button(_eat_buttons[_backpack.eat_who[i]], i == _backpack.eat_choice)
 	_style_choice_button(_eat_buttons["cancel"], _backpack.eat_choice == _backpack.eat_count())
+	var pointed: Button = _eat_buttons["cancel"] if _backpack.eat_choice >= _backpack.eat_count() else (_eat_buttons["part_%d" % _backpack.eat_choice] if parting else _eat_buttons[_backpack.eat_who[_backpack.eat_choice]])
+	if _eat_pointed != pointed:  # the list follows the pointer
+		_eat_pointed = pointed
+		_follow_eat_pointer.call_deferred(pointed)
+
+
+## K6a: scrolls the question's list so `button` shows (it may have gone by the time this runs).
+func _follow_eat_pointer(button: Button) -> void:
+	if is_instance_valid(button) and button.is_inside_tree() and _eat_scroll.is_ancestor_of(button):
+		var top := int(button.position.y) - 4
+		var bottom := int(button.position.y + button.size.y) + 4
+		var page := int(_eat_scroll.size.y)
+		if top < _eat_scroll.scroll_vertical:
+			_eat_scroll.scroll_vertical = maxi(top, 0)
+		elif bottom > _eat_scroll.scroll_vertical + page:
+			_eat_scroll.scroll_vertical = bottom - page
+
+
+## K6a: the list is as tall as its buttons, up to eat_list_max_px of the backpack data (past that it scrolls).
+func _size_eat_list() -> void:
+	var count := _eat_buttons.size()
+	var each := float(_vec(_config["choice_button_size"]).y)
+	var wanted := float(count) * each + float(maxi(count - 1, 0)) * 8.0
+	_eat_scroll.custom_minimum_size = Vector2(_vec(_config["choice_button_size"]).x + 24.0, minf(wanted + 4.0, float(_config.get("eat_list_max_px", 240.0))))
+	_eat_pointed = null
+
+
+## The list that holds the question's buttons (tests ask how tall it is and where it has scrolled to).
+func eat_list() -> ScrollContainer:
+	return _eat_scroll
 
 
 func _eat_button(button_name: String, text: String) -> Button:
@@ -711,6 +744,7 @@ func _eat_button(button_name: String, text: String) -> Button:
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size = _vec(_config["choice_button_size"])
 	button.add_theme_font_size_override("font_size", int(_config["button_font_size"]))
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_eat_row.add_child(button)
 	return button
 
@@ -748,12 +782,18 @@ func _build_eat(column: VBoxContainer) -> void:
 	_eat_prompt = _label("Prompt", int(_config["choice_prompt_font_size"]), _color(_config["text_color"]))
 	_eat_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_eat_prompt)
-	_eat_row = HBoxContainer.new()
+	_eat_scroll = ScrollContainer.new()
+	_eat_scroll.name = "Scroll"
+	_eat_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_eat_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	box.add_child(_eat_scroll)
+	_eat_row = VBoxContainer.new()
 	_eat_row.name = "Buttons"
-	_eat_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_eat_row.add_theme_constant_override("separation", 16)
+	_eat_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_eat_row.add_theme_constant_override("separation", 8)
 	_eat_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(_eat_row)
+	_eat_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_eat_scroll.add_child(_eat_row)
 
 
 func eat_visible() -> bool:
@@ -1167,6 +1207,8 @@ func _make_row(id: String, count: int) -> PanelContainer:
 		top.add_child(ko)
 	var en := _label("NameEn", name_size, text_color)
 	en.text = String(item.get("name_en", id))
+	if bool(item.get("plain", false)) and String(item.get("name_ko", "")) != "" and Content.plain_mark != "" and en.text.ends_with(" " + Content.plain_mark):
+		en.text = en.text.left(en.text.length() - Content.plain_mark.length() - 1)  # (K6a: the Korean name carries the mark; once is enough)
 	en.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(en)
 	var amount := _label("Count", int(_config["count_font_size"]), _color(_config["count_color"]))

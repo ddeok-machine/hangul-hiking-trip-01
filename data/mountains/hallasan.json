@@ -88,7 +88,7 @@
       "_note_select": "Every row but DDEOK, trophies and notes can be selected (mouse click, or the players' movement keys and Space / Enter); elixirs are drunk, the notebook opens, a tool equips. 'row_padding' is the space inside a row in pixels. A selected row uses selected_row_color with a selected_border_width-pixel border. The choice panel asks who drinks: '{item}' is the item's name, '{name}' the traveler, '{hearts}' their hearts as hearts_text ('{hearts}' / '{max}', halves shown as .5). The message line after a drink stays message_seconds; {who}, {item}, {healed} and {wasted} are filled in, amounts are in hearts ('half_glyph' is the half).",
       "row_padding": 10, "selected_row_color": [0.3, 0.34, 0.42], "selected_border_color": [0.95, 0.85, 0.4], "selected_border_width": 3,
       "choice_prompt": "Who drinks {item}?", "choice_prompt_font_size": 20, "choice_color": [0.14, 0.16, 0.2], "choice_padding": 10,
-      "choice_button_text": "{name}  {hearts}", "choice_button_size": [210, 52], "choice_button_color": [0.24, 0.27, 0.33],
+      "choice_button_text": "{name}  {hearts}", "choice_button_size": [210, 52], "eat_list_max_px": 240, "choice_button_color": [0.24, 0.27, 0.33],
       "choice_selected_color": [0.34, 0.4, 0.5], "choice_selected_border_color": [0.95, 0.85, 0.4], "choice_selected_border_width": 3,
       "hearts_text": "{hearts} / {max}",
       "message_font_size": 20, "message_color": [0.55, 0.9, 0.6], "message_wasted_color": [0.95, 0.65, 0.45], "message_seconds": 4.0,
@@ -1230,6 +1230,29 @@
         },
         "pool": {"radius_m": 0.6, "height_m": 0.01, "color": [0.26, 0.01, 0.03]},
         "hearts_greyed": {"outline_color": [0.38, 0.38, 0.4], "name_color": [0.5, 0.5, 0.52]}
+      },
+      "threat": {
+        "_note": "K6a: the searchlight helicopter (scenes/camp/threat.gd the clock and the states, threat_view.gd the picture, threat_hud.gd the alert and the countdown, threat_sound.gd the rotor; camp.gd glues them). From the first lighting a pass starts every interval_s (+- vary_s, seeded) and lasts pass_s; the next one never starts while one runs, and min_gap_s is the least rest after one. A pass is a sweep with chance sweep_chance (seeded; the first never is). In a sweep the rotor grows, and for the last creep_s of the pass the beam creeps down to the camp; then it rests on the fire: a lit uncovered fire is spotted (a countdown_s countdown starts), anything else and the helicopter circles circle_s and leaves. A hiding choice made once spotted makes it leave after leave_s. While a sweep is on and the fire is lit and uncovered, each living player's half shows the alert (it takes the place of that player's panel). 'Keep cooking' closes it; it comes back when that player's step ends and when alert_back_s of the countdown are left. cover.items: the tools that cover the fire (one use each, from either player's belt); cover.dim: the share of its light the fire keeps while covered. --debug-threat=N: a pass every N s, each a sweep, and debug.count of debug.item. seed_salt is mixed into the camp seed. All numbers, texts and colours are placeholders (_todo tune).",
+        "interval_s": 30.0, "vary_s": 3.0, "pass_s": 10.0, "sweep_chance": 0.3333, "creep_s": 6.0, "countdown_s": 30.0,
+        "leave_s": 8.0, "circle_s": 4.0, "min_gap_s": 8.0, "alert_back_s": 10.0, "seed_salt": 6151,
+        "cover": {"items": ["usan"], "uses": 1, "dim": 0.2},
+        "debug": {"item": "usan", "count": 1},
+        "caught": {"_todo": "K6b replaces this placeholder with the railgun, the siren and the bombardment", "text": "Caught.", "show_s": 1.5, "fade_s": 1.0, "font_size": 44, "color": [1.0, 0.9, 0.85], "layer": 12},
+        "texts": {
+          "alert_title": "Helicopter! Hide the fire!", "cover": "Cover the fire", "out": "Put it out", "keep": "Keep cooking",
+          "no_cover": "You have no {item}.", "hint": "[{interact}] choose",
+          "countdown": "SPOTTED! {s} s", "covered_line": "The fire is covered.", "covered_show_s": 3.0, "cover_float": "-1 {item}"
+        },
+        "alert": {"layer": 8, "title_size": 22, "row_size": 21, "hint_size": 17},
+        "countdown": {"layer": 9, "left": 0.3, "right": 0.7, "top": 0.2, "bottom": 0.31, "size": 34, "ref_height": 720.0, "min_scale": 0.6, "max_scale": 1.6, "bg": [0.07, 0.06, 0.09, 0.92], "text": [1.0, 0.95, 0.85], "border": [1.0, 0.95, 0.85], "border_px": 3},
+        "sound": {"mix_rate": 22050, "length_s": 1.0, "blade_hz": 14.0, "quiet_db": -46.0, "loud_db": -6.0, "pass_peak": 0.5},
+        "look": {
+          "path": {"span_m": 55.0, "heli_height_m": 20.0, "heli_behind_m": 45.0, "ground_ahead_m": 9.0, "lane_m": 3.0, "lead_m": 4.0, "approach_x_m": 16.0, "hover_height_m": 9.0, "hover_behind_m": 22.0, "hover_dx_m": 4.0, "orbit_m": 3.5, "orbit_hz": 0.25, "exit_s": 1.5, "bob_m": 0.3},
+          "heli": {"color": [0.03, 0.03, 0.04], "body_m": [3.6, 1.5, 1.6], "tail_m": [3.2, 0.35, 0.35], "rotor_radius_m": 2.6, "rotor_hz": 6.0, "light_color": [1.0, 0.1, 0.1], "light_hz": 1.5},
+          "beam": {"color": [1.0, 0.97, 0.8, 0.2], "top_radius_m": 0.12, "radius_m": 1.9},
+          "circle": {"color": [1.0, 0.97, 0.8, 0.4], "radius_m": 1.9, "height_m": 0.04},
+          "umbrella": {"height_m": 1.7, "radius_m": 1.15, "canopy_m": 0.4, "pole_radius_m": 0.03, "color": [0.75, 0.12, 0.12], "pole_color": [0.3, 0.2, 0.12]}
+        }
       },
       "revive": {"_note": "K5b: a dead traveler drinks a full 시로미차 (camp.gd _begin_return). The body lies and twitches twitch_s (twitch_deg, twitch_hz); the part that killed them grows back over grow_s with a big spurt (the head for neck and head, the belly for belly; bleed_out only gasps for gasp_s, the body swelling gasp_scale); then they stand up over rise_s and wait pause_s. Everything is a placeholder (_todo tune).", "twitch_s": 1.3, "twitch_deg": 9.0, "twitch_hz": 9.0, "grow_s": 1.4, "gasp_s": 1.4, "gasp_scale": 0.08, "rise_s": 1.6, "pause_s": 0.7, "spurt": {"amount": 110, "lifetime_s": 0.9, "speed_mps": 2.8, "radius_m": 0.035, "color": [0.55, 0.02, 0.05]}},
       "debug": {

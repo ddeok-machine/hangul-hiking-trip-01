@@ -10,6 +10,9 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 var station  ## CookStation
 var panel: Panel
 var buttons: Dictionary = {}  ## name -> Button (recipe_0.., item_0.., grate, done, cancel, stone, turn_left, turn_right, choice_0.., offer_eat, offer_keep, who_<id>, who_cancel)
+## K6a: the helicopter's alert takes this player's half of the screen: the panel stays hidden while it is up (the dish
+## behind it goes on).
+var yielded := false
 var gauge_bar: GaugeBar = null
 var stir_pad: StirPad = null
 var title_label: Label
@@ -70,7 +73,7 @@ func is_shown() -> bool:
 func refresh() -> void:
 	if panel == null:
 		return
-	panel.visible = station.is_open() and not station.suspended
+	panel.visible = station.is_open() and not station.suspended and not yielded
 	if not panel.visible:
 		_sig = ""
 		return
@@ -107,6 +110,8 @@ func _signature() -> String:
 	elif station.state == "list":
 		var feed: Dictionary = station.feed_info()
 		parts.append("feed%s" % bool(feed.get("show", false)))
+		for row in station.threat_rows():
+			parts.append("threat_%s%s" % [row["id"], row["ok"]])
 		for entry in station.recipes():
 			parts.append("%s%s%s" % [entry["id"], entry["ok"], entry["unfinished"]])
 	elif station.is_cooking():
@@ -179,6 +184,14 @@ func _rebuild() -> void:
 
 
 func _build_list() -> void:
+	var hiding: Array = station.threat_rows()
+	for i in hiding.size():  # (K6a: the helicopter's hiding choices, above everything else)
+		var row_b := _button(String(hiding[i]["text"]), "threat_%s" % hiding[i]["id"], int(_cfg["panel"]["row_size"]))
+		var row_index: int = i
+		row_b.pressed.connect(func() -> void:
+			station.on_threat = row_index
+			_act("interact"))
+		_body.add_child(row_b)
 	if bool(station.feed_info().get("show", false)):
 		var feed := _button(String(_cfg["feed"]["row"]), "feed", int(_cfg["panel"]["row_size"]))
 		feed.pressed.connect(func() -> void:
@@ -427,10 +440,13 @@ func _update_dynamic() -> void:
 		controls_label.visible = false
 		hint_label.text = _filled(String(texts["hint_list"]))
 		var list: Array = station.recipes()
+		var hiding: Array = station.threat_rows()
+		for i in hiding.size():
+			_style_row(buttons.get("threat_%s" % hiding[i]["id"]), i == station.on_threat, bool(hiding[i]["ok"]))
 		if buttons.has("feed"):
 			_style_row(buttons["feed"], station.on_feed, bool(station.feed_info().get("ok", false)))
 		for i in list.size():
-			_style_row(buttons.get("recipe_%d" % i), i == station.cursor and not station.on_feed, bool(list[i]["ok"]))
+			_style_row(buttons.get("recipe_%d" % i), i == station.cursor and not station.on_feed and station.on_threat < 0, bool(list[i]["ok"]))
 	elif station.is_cooking():
 		var recipe_name: String = station.recipe_name()
 		title_label.text = "%s — %s" % [recipe_name, station.title()] if station.title() != "" else recipe_name

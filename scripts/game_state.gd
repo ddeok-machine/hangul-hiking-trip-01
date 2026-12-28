@@ -77,6 +77,9 @@ var scene_seeds: Dictionary = {}
 ## a scene like the backpack: a restart or a death in the scene loses them, leaving the scene keeps them
 ## (the bank carries them), a new hike clears them.
 var recipes_done: Dictionary = {}
+## K6a: how many times the helicopter has caught the travelers' fire in the scene they are in. It lives through Restart
+## scene (a fresh arrival of the scene is the same scene again), and goes when the scene is left or a new hike starts.
+var threat_caught := 0
 var _scene_start_recipes_done: Dictionary = {}
 
 
@@ -127,6 +130,7 @@ func new_hike() -> void:
 	guide_seen.clear()
 	scene_seeds.clear()
 	recipes_done.clear()
+	threat_caught = 0
 	for entry in Content.starting_kit():  # the 수첩: in every scene-start snapshot, so never lost
 		inventory.add(entry["item"], entry["count"])
 	current_scene = ""
@@ -142,6 +146,8 @@ func new_hike() -> void:
 func begin_scene(scene_id: String) -> void:
 	if not pending_bank.is_empty() and scene_id == String(pending_bank["target"]):
 		_apply_pending_bank()
+	if scene_id != current_scene:  # (a restart begins the same scene again: its count stays)
+		threat_caught = 0
 	current_scene = scene_id
 	_scene_start_units = heart_units.duplicate()
 	_scene_start_controlled = controlled

@@ -70,6 +70,14 @@ extends Node3D
 ## their seat at a lit fire). GameState changes once, at the drink; the show only follows (camp.walk.revive). A plain dish
 ## shows the data's mark after its name. The recipe note for the 시로미차 also gives a 시로미 (camp.note_gifts). A downed
 ## traveler who is fed at a lit fire walks to the seat. --debug-dead=head|neck|belly|bleed_out picks the cause.
+##
+## K6a: the searchlight helicopter (threat.gd the clock, threat_view.gd the picture, threat_hud.gd the alert and the countdown,
+## threat_sound.gd the rotor; data camp.walk.threat). From the first lighting it passes every ~30 s; about 1 pass in 3 is
+## a sweep whose beam creeps down to the fire and spots it if it is lit and uncovered: then each living player's alert
+## (cover / put out / keep cooking) takes the place of their panel and a 30 s countdown runs. Covering needs an umbrella
+## (data), costs a use and freezes both dishes and the burn clock; putting the fire out is put_out(). At 0 the fire is
+## caught: GameState.threat_caught counts it and, for now, a placeholder fades and restarts the scene (K6b).
+## --debug-threat=N: a pass every N s, each a sweep, and one umbrella.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -104,6 +112,10 @@ const Dizzy := preload("res://scenes/animals/dizzy.gd")
 const Visitor := preload("res://scenes/camp/visitor.gd")
 const VisitorView := preload("res://scenes/camp/visitor_view.gd")
 const VisitorHud := preload("res://scenes/camp/visitor_hud.gd")
+const Threat := preload("res://scenes/camp/threat.gd")
+const ThreatView := preload("res://scenes/camp/threat_view.gd")
+const ThreatHud := preload("res://scenes/camp/threat_hud.gd")
+const ThreatSound := preload("res://scenes/camp/threat_sound.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const SEED_KEY := "camp"
@@ -118,6 +130,7 @@ const LARDER_ARG := "--debug-larder"
 const BURN_ARG := "--debug-burn"
 const RECIPES_ARG := "--debug-recipes"
 const DISHES_ARG := "--debug-dishes"
+const THREAT_ARG := "--debug-threat"
 ## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
 ## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
 const WALK := "walk"
@@ -146,6 +159,10 @@ static var visitor_off := false
 ## Set by tests (and nothing else): a finished dish goes straight to the backpack with no "Eat now / Keep" panel
 ## (the sections that are not about eating; test_camp_k5a turns the panel on).
 static var eat_offer_off := false
+## Set by tests (and nothing else): the camp has no helicopter (the sections that are not about it; test_camp_k6a turns it on).
+static var threat_off := false
+## Set by tests: > 0 acts as --debug-threat=N.
+static var debug_threat_override := 0.0
 ## Set by tests: act as --debug-dishes.
 static var debug_dishes_override := false
 ## Set by tests: act as --debug-dead=<this cause> (head, neck, belly or bleed_out).
@@ -203,11 +220,25 @@ var fire_meter  ## FireMeter
 var visitor  ## Visitor (K4b), or null (the data has none)
 var visitor_view  ## VisitorView
 var visitor_hud  ## VisitorHud
+var threat_cfg: Dictionary = {}  ## camp.walk.threat
+var threat  ## Threat (K6a), or null (the data has none, or the tests turned it off)
+var threat_view  ## ThreatView
+var threat_hud  ## ThreatHud
+var rotor_player: AudioStreamPlayer  ## the helicopter's rotor (SFX bus)
+var rotor_on := false  ## the rotor is meant to sound now (not while a menu is open)
+var covered := false  ## an umbrella stands over the fire: the dishes and the burn clock wait
 var voice_player: AudioStreamPlayer  ## her voice lines (SFX bus)
 var voice_started: Array[String] = []  ## ids of the voice files that were started
 var voice_held := false  ## the voice waits (the fire is out)
 var dizzy  ## Dizzy (the animal scene's): who the 머루 막걸리 made dizzy
 var cut_drips: Dictionary = {}  ## id -> Array of {piece, node}: the bleeding at each cut of a wounded traveler
+var _alert_closed: Dictionary = {}  ## K6a: player number -> true while they closed their alert with "Keep cooking"
+var _alert_watch: Dictionary = {}  ## player number -> the step they were on when they closed it ({} = none)
+var _alert_cursor: Dictionary = {}  ## player number -> the row their pointer is on
+var _alert_back := false  ## the alert came back for the last of the countdown
+var _alert_swallow: Dictionary = {}  ## player number -> the frame in which their alert went because of the other's choice (their press that frame is lost)
+var _caught_left := 0.0  ## the placeholder after a caught fire: seconds until the scene restarts
+var _threat_dt := 0.0  ## seconds the picture has not seen (the step adds its delta)
 var _cuts_due: Dictionary = {}  ## id -> seconds until the cuts are worked out again (a part is still growing back)
 var lit_once := false  ## the fire has been lit at least once (it may be out now)
 var fuel_holder: Node3D
@@ -246,6 +277,8 @@ signal fire_lit
 signal fire_out(reason: String)
 ## The fire was lit again after it went out (the travelers are walking to their seats).
 signal fire_relit
+## K6a: the helicopter's countdown ran out on a fire that could be seen (GameState.threat_caught is counted already).
+signal caught
 ## The sky clock reached full night (it stays night; nothing else happens yet).
 signal night_full
 
@@ -311,6 +344,7 @@ func _ready() -> void:
 	_give_debug_larder()
 	_give_debug_recipes()
 	_give_debug_dishes()
+	_give_debug_threat()
 	GameState.begin_scene(String(config["begin_id"]))  # a pending bank for this scene is applied here
 	_choose_seed()
 	layout = Layout.build(config, camp_seed, GameState.is_dead(GameState.TRAVELERS[0]) or GameState.is_dead(GameState.TRAVELERS[1]))
@@ -338,6 +372,7 @@ func _ready() -> void:
 	_build_fire_view()
 	_build_cook()
 	_build_visitor()
+	_build_threat()
 	hearts_hud = HeartsHud.new()
 	add_child(hearts_hud)
 	hearts_hud.setup(_ui["hearts_hud"])
@@ -462,8 +497,9 @@ func player_of(id: String) -> int:
 func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_downed()  # first: control goes to a standing traveler before anybody is driven
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
-	for num in stations:  # (a menu freezes the gauge, the cues and the stones' heat)
-		stations[num].set_frozen(not menus_closed or restarting)
+	_threat_dt += delta
+	_tick_caught(delta)
+	_sync_freeze()
 	if not restarting and menus_closed:
 		dizzy.tick(delta, true)
 		_apply_dizzy()
@@ -482,6 +518,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 			_tick_lit(delta)
 		_tick_revive(delta)
 		_tick_visitor(delta)
+		_tick_threat(delta)
 		_tick_returns(delta)
 		for id in views:
 			views[id].advance(delta)
@@ -494,7 +531,8 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 		_tick_glint(delta)
 		if is_lit:
 			fire_view.advance(delta)
-			burn.advance(delta)  # (at 0 this calls put_out)
+			if not covered:  # (an umbrella over the fire holds the burn clock)
+				burn.advance(delta)  # (at 0 this calls put_out)
 		if sky_clock.running:
 			sky_clock.advance(delta)
 			_apply_sky()
@@ -510,6 +548,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_fire()
 	_sync_cook()
 	_sync_visitor()
+	_sync_threat()
 	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
 
@@ -891,6 +930,8 @@ func _build_cook() -> void:
 		"pool": pool,
 		"feed_info": feed_info,
 		"feed": feed_fire,
+		"threat_rows": Callable(self, "threat_rows"),
+		"threat_pick": Callable(self, "_host_threat_pick"),
 	}
 	if not eat_offer_off:  # (K5a: a finished dish offers "Eat now / Keep")
 		host["eaters"] = func(num: int, item_id: String) -> Array: return eaters(actor_of(num), item_id)
@@ -950,6 +991,10 @@ func _cook_input(event: InputEvent) -> bool:
 			if InputPrompts.pressed(event, String(actions[verb])):
 				if not station_allowed(num):
 					return false
+				if _alert_swallow.get(num, -1) == Engine.get_process_frames():
+					return true
+				if alert_open(num):  # (K6a: the helicopter's alert takes the keys of this player)
+					return _alert_input(num, verb)
 				if verb == "interact" and visitor_scrap_ready(num):  # (before the list opens)
 					return visitor_take_scrap(num)
 				var did: String = stations[num].handle(verb)
@@ -961,7 +1006,7 @@ func _cook_input(event: InputEvent) -> bool:
 ## The prompt that opens the cooking list ("" when the station is open or none may be used).
 func _cook_prompt(num: int) -> String:
 	var n := _num(num)
-	if not station_allowed(n) or stations[n].is_open():
+	if not station_allowed(n) or stations[n].is_open() or alert_open(n):
 		return ""
 	if visitor_scrap_ready(n):
 		return String(config["visitor"]["scrap"]["prompt"]).replace("{interact}", "{%s}" % String(cook_cfg["actions"][str(n)]["interact"]))
@@ -981,6 +1026,7 @@ func _sync_cook() -> void:
 		st.sync_items()
 		if st.is_cooking() and not st.suspended:
 			cooking[actor_of(num)] = true
+		cook_views[num].yielded = alert_open(num)  # (K6a: the alert has this half of the screen)
 		cook_views[num].refresh()
 		var prop_id: String = "" if st.suspended else st.active_prop()
 		cook_props_of[num].set_active(prop_id)
@@ -1183,7 +1229,7 @@ func _track_skip(event: InputEvent) -> void:
 	for num in stations:
 		var action := String(cook_cfg["actions"][str(num)]["cancel"])
 		if event.is_action_pressed(action):
-			if closed and visitor.can_skip() and station_allowed(num) and not stations[num].is_open() and not _skip_hold.has(num):
+			if closed and visitor.can_skip() and station_allowed(num) and not stations[num].is_open() and not alert_open(num) and not _skip_hold.has(num):
 				_skip_hold[num] = 0.0
 		elif event.is_action_released(action):
 			_skip_hold.erase(num)
@@ -1215,6 +1261,357 @@ func _visitor_clear() -> void:
 			node.queue_free()
 	visitor_view.acorn_nodes.clear()
 	visitor_hud.show_texts("", "", get_viewport().get_visible_rect().size)
+
+
+# ---- The helicopter (K6a) ----
+
+## --debug-threat=N: a pass every N seconds, each one a sweep (0: not asked, or a real arrival).
+func threat_debug_every() -> float:
+	if _debug_blocked:
+		return 0.0
+	if debug_threat_override > 0.0:
+		return debug_threat_override
+	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if arg.begins_with(THREAT_ARG + "="):
+			var text: String = arg.substr(THREAT_ARG.length() + 1)
+			if text.is_valid_float() and float(text) > 0.0:
+				return float(text)
+			push_error("%s needs a number above 0 (got '%s'): ignored" % [THREAT_ARG, text])
+	return 0.0
+
+
+## --debug-threat also gives the tool that covers the fire, once per hike (before the scene-start snapshot).
+func _give_debug_threat() -> void:
+	var cfg: Dictionary = config.get("threat", {})
+	if cfg.is_empty() or threat_off or threat_debug_every() <= 0.0 or GameState.kits_given.has("camp_debug_threat"):
+		return
+	GameState.kits_given["camp_debug_threat"] = true
+	for i in int(cfg["debug"]["count"]):
+		GameState.tools.add(String(cfg["debug"]["item"]))
+
+
+func _build_threat() -> void:
+	var cfg: Dictionary = config.get("threat", {})
+	if cfg.is_empty() or threat_off:
+		return
+	threat_cfg = cfg
+	threat = Threat.new(cfg, camp_seed, threat_debug_every())
+	threat.creep_started.connect(_on_threat_creep)
+	threat.spotted.connect(_on_threat_spotted)
+	threat.caught.connect(_on_threat_caught)
+	threat.left.connect(_on_threat_left)
+	fire_out.connect(func(_reason: String) -> void: threat.hide())  # (a fire that goes out, however it does, is hidden)
+	threat_view = ThreatView.new()
+	add_child(threat_view)
+	threat_view.setup(cfg["look"], fire_at)
+	threat_hud = ThreatHud.new()
+	add_child(threat_hud)
+	threat_hud.setup(cfg, cook_cfg, func(num: int) -> Rect2: return cook_views[num].area())
+	threat_hud.chosen.connect(_on_alert_pressed)
+	rotor_player = AudioStreamPlayer.new()
+	rotor_player.name = "Rotor"
+	rotor_player.bus = Settings.BUS_SFX
+	rotor_player.stream = ThreatSound.make(cfg["sound"])
+	rotor_player.volume_db = float(cfg["sound"]["quiet_db"])
+	add_child(rotor_player)
+
+
+## True while a lit fire has nothing over it (the one thing the beam can find).
+func threat_exposed() -> bool:
+	return is_lit and not covered
+
+
+## True while a sweep's beam creeps or rests and the fire is there to be hidden: the hiding choices are open.
+func threat_hiding_open() -> bool:
+	return threat != null and threat.is_sweep_live() and threat_exposed() and not restarting
+
+
+## The two hiding choices as rows: {id, text, ok, reason} ([] when they are not open).
+func threat_rows(_num := 0) -> Array:
+	if not threat_hiding_open():
+		return []
+	var texts: Dictionary = threat_cfg["texts"]
+	var has := cover_tool_uid() > 0
+	return [
+		{"id": "cover", "text": String(texts["cover"]), "ok": has, "reason": "" if has else String(texts["no_cover"]).replace("{item}", cover_name())},
+		{"id": "out", "text": String(texts["out"]), "ok": true, "reason": ""},
+	]
+
+
+func _host_threat_pick(num: int, id: String) -> Dictionary:
+	return threat_choose(id, num)
+
+
+## The name of the tool that covers the fire, as the game shows it.
+func cover_name() -> String:
+	return GroundItems.name_of(String((threat_cfg["cover"]["items"] as Array)[0]))
+
+
+## The uid of the tool that would cover the fire now (the equipped one if it does, else the first that does), 0 if
+## there is none. Both players share the belt.
+func cover_tool_uid() -> int:
+	if threat == null:
+		return 0
+	var items: Array = threat_cfg["cover"]["items"]
+	var need := int(threat_cfg["cover"]["uses"])
+	var equipped: Dictionary = GameState.tools.equipped()
+	if not equipped.is_empty() and items.has(equipped["id"]) and int(equipped["uses"]) >= need:
+		return int(equipped["uid"])
+	for entry in GameState.tools.tools():
+		if items.has(entry["id"]) and int(entry["uses"]) >= need:
+			return int(entry["uid"])
+	return 0
+
+
+## Player `num` hides the fire: "cover" (the umbrella goes over it: it costs a use; with none this says so) or "out"
+## (put_out). The first choice of either player counts for both; a later one finds the choice gone. {ok, text}.
+func threat_choose(id: String, num := 1) -> Dictionary:
+	if not threat_hiding_open():
+		return {"ok": false, "text": ""}
+	var texts: Dictionary = threat_cfg["texts"]
+	for n in stations:  # (a press of the other player in this same frame meant the alert that has just gone: it is not a new press)
+		if alert_open(n):
+			_alert_swallow[n] = Engine.get_process_frames()
+	match id:
+		"cover":
+			var uid := cover_tool_uid()
+			if uid == 0:
+				return {"ok": false, "text": String(texts["no_cover"]).replace("{item}", cover_name())}
+			var tool_id := String(GameState.tools.get_tool(uid)["id"])
+			GameState.tools.spend(uid, int(threat_cfg["cover"]["uses"]))
+			backpack_hud.set_tools(GameState.tools)
+			covered = true
+			fire_view.set_dim(float(threat_cfg["cover"]["dim"]))
+			_sync_freeze()
+			var who := actor_of(num)
+			if travelers.has(who):
+				FloatLabel.make(self, String(texts["cover_float"]).replace("{item}", GroundItems.name_of(tool_id)), travelers[who].global_position + Vector3(0.0, float(config["float_lift_m"]), 0.0), _float_config)
+			_show_line(String(texts["covered_line"]), float(texts["covered_show_s"]))
+			threat.hide()
+			_sync_threat()
+			return {"ok": true, "text": ""}
+		"out":
+			var done := put_out("threat")  # (its fire_out hides the fire from the helicopter)
+			_sync_threat()
+			return {"ok": done, "text": ""}
+	return {"ok": false, "text": ""}
+
+
+## The cover comes off and the dishes go on.
+func _uncover() -> void:
+	if not covered:
+		return
+	covered = false
+	if fire_view != null:
+		fire_view.set_dim(1.0)
+	_sync_freeze()
+
+
+func _sync_freeze() -> void:
+	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
+	for num in stations:  # (a menu, a restart or an umbrella over the fire freezes the gauge, the cues and the stones' heat)
+		stations[num].set_frozen(not menus_closed or restarting or covered)
+
+
+func _tick_threat(delta: float) -> void:
+	if threat == null:
+		return
+	threat.advance(delta, threat_exposed())
+	for num in _alert_watch.keys():  # a closed alert comes back when its player's step has ended
+		var seen: Dictionary = _alert_watch[num]
+		if bool(_alert_closed.get(num, false)) and not seen.is_empty() and _step_sig(int(num)) != seen:
+			_alert_closed[num] = false
+	if threat.phase == Threat.SPOTTED and not _alert_back and threat.count_left <= float(threat_cfg["alert_back_s"]):
+		_alert_back = true  # ...and when the last alert_back_s of the countdown begin
+		_alert_closed.clear()
+		_alert_watch.clear()
+
+
+## Which step of which dish player `num` is on ({} if none is cooking): the alert watches it change.
+func _step_sig(num: int) -> Dictionary:
+	if not stations.has(num) or not stations[num].is_cooking():
+		return {}
+	return {"recipe": stations[num].recipe_id, "step": stations[num].run.step_index}
+
+
+func _on_threat_creep() -> void:
+	_alert_closed.clear()
+	_alert_watch.clear()
+	_alert_cursor.clear()
+	_alert_back = false
+
+
+func _on_threat_spotted() -> void:
+	_alert_back = false  # (an alert closed in the creep stays closed until its step ends or the countdown's last seconds)
+
+
+func _on_threat_left() -> void:
+	_uncover()
+	_alert_closed.clear()
+	_alert_watch.clear()
+	_alert_cursor.clear()
+	_alert_back = false
+
+
+func _on_threat_caught() -> void:
+	GameState.threat_caught += 1
+	var k: Dictionary = threat_cfg["caught"]
+	restarting = true  # (nothing goes on; the placeholder shows, the screen fades, the scene restarts)
+	_caught_left = float(k["show_s"]) + float(k["fade_s"])
+	_sync_freeze()
+	threat_hud.show_caught(String(k["text"]), true)
+	_sync_threat()
+	caught.emit()
+
+
+## K6a placeholder: "Caught." for show_s, then the fade to black over fade_s, then Restart scene (K6b replaces it).
+func _tick_caught(delta: float) -> void:
+	if _caught_left <= 0.0:
+		return
+	var k: Dictionary = threat_cfg["caught"]
+	_caught_left -= delta
+	var fade_s := maxf(float(k["fade_s"]), 0.001)
+	if _caught_left <= fade_s:
+		threat_hud.show_caught("", false)
+		fade_rect.color.a = 1.0 - clampf(_caught_left / fade_s, 0.0, 1.0)
+	if _caught_left <= 0.0:
+		_caught_left = 0.0
+		fade_rect.color.a = 1.0
+		_restart()
+		restarting = get_tree().current_scene == self  # (a reload is on its way; else the scene goes on)
+
+
+## Restart scene: the helicopter and all it did are gone.
+func _threat_clear() -> void:
+	if threat == null:
+		return
+	threat.reset()
+	covered = false
+	_caught_left = 0.0
+	if fire_view != null:
+		fire_view.set_dim(1.0)
+	threat_view.hide_all()
+	rotor_player.stop()
+	rotor_on = false
+	_alert_closed.clear()
+	_alert_watch.clear()
+	_alert_cursor.clear()
+	_alert_swallow.clear()
+	_alert_back = false
+	for num in cook_views:
+		cook_views[num].yielded = false
+	threat_hud.show_caught("", false)
+	threat_hud.refresh({})
+
+
+# ---- The alert ----
+
+## The rows of player `num`'s alert: the hiding choices, then "Keep cooking".
+func alert_rows(num: int) -> Array:
+	var rows: Array = threat_rows(num).duplicate(true)
+	rows.append({"id": "keep", "text": String(threat_cfg["texts"]["keep"]), "ok": true, "reason": ""})
+	return rows
+
+
+## True while player `num`'s alert is up: a sweep is on, the fire can be hidden, they can cook and have not closed it.
+func alert_open(num: int) -> bool:
+	return threat != null and threat_hiding_open() and stations.has(num) and station_allowed(num) and not bool(_alert_closed.get(num, false))
+
+
+## The row the pointer of player `num`'s alert is on (a greyed row is never pointed at).
+func alert_cursor(num: int) -> int:
+	var rows := alert_rows(num)
+	var at := int(_alert_cursor.get(num, -1))
+	if at < 0 or at >= rows.size() or not bool(rows[at]["ok"]):
+		for i in rows.size():
+			if bool(rows[i]["ok"]):
+				return i
+	return at
+
+
+## One verb of player `num`'s keys or pad while the alert is up: up/left and down/right move the pointer over the rows
+## that can be chosen, interact chooses; the rest does nothing. True (the alert took it).
+func _alert_input(num: int, verb: String) -> bool:
+	var rows := alert_rows(num)
+	var picks: Array = []
+	for i in rows.size():
+		if bool(rows[i]["ok"]):
+			picks.append(i)
+	var at := alert_cursor(num)
+	match verb:
+		"up", "left":
+			at = int(picks[posmod(picks.find(at) - 1, picks.size())])
+		"down", "right":
+			at = int(picks[posmod(picks.find(at) + 1, picks.size())])
+		"interact":
+			_alert_cursor[num] = at
+			_alert_pick(num, String(rows[at]["id"]))
+			return true
+	_alert_cursor[num] = at
+	_sync_threat()
+	return true
+
+
+func _on_alert_pressed(num: int, id: String) -> void:
+	if alert_open(num):
+		_alert_pick(num, id)
+
+
+func _alert_pick(num: int, id: String) -> void:
+	if id == "keep":
+		alert_keep(num)
+	else:
+		threat_choose(id, num)
+
+
+## "Keep cooking": player `num`'s alert closes. It comes back when the step they are on ends and when the countdown's
+## last alert_back_s begin.
+func alert_keep(num: int) -> void:
+	if not alert_open(num):
+		return
+	_alert_closed[num] = true
+	_alert_watch[num] = _step_sig(num)
+	_sync_threat()
+
+
+func _alert_hint(num: int) -> String:
+	var actions: Dictionary = cook_cfg["actions"][str(num)]
+	var text := String(threat_cfg["texts"]["hint"]).replace("{interact}", "{%s}" % String(actions["interact"]))
+	return InputPrompts.fill(text, InputPrompts.DEVICE_PAD if _pad_of[num] else InputPrompts.DEVICE_KEYBOARD)
+
+
+## The countdown's words ("" when none shows): spotted, and the whole seconds left.
+func countdown_text() -> String:
+	if threat == null or threat.phase != Threat.SPOTTED:
+		return ""
+	return String(threat_cfg["texts"]["countdown"]).replace("{s}", str(ceili(threat.count_left)))
+
+
+## What the helicopter's screens, the picture and the rotor show now.
+func _sync_threat() -> void:
+	if threat == null:
+		return
+	var alerts := {}
+	for num in stations:
+		if alert_open(num):
+			alerts[num] = {"rows": alert_rows(num), "cursor": alert_cursor(num), "title": String(threat_cfg["texts"]["alert_title"]), "hint": _alert_hint(num)}
+	var text := countdown_text()
+	threat_hud.refresh({"alerts": alerts, "countdown": {"shown": text != "" and not restarting, "text": text}})
+	for num in cook_views:
+		if cook_views[num].yielded != alerts.has(num):
+			cook_views[num].yielded = alerts.has(num)
+			cook_views[num].refresh()
+	threat_view.apply(threat, _sit_camera_on, covered, _threat_dt)
+	_threat_dt = 0.0
+	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
+	rotor_on = threat.is_busy() and menus_closed and not restarting
+	var sound: Dictionary = threat_cfg["sound"]
+	rotor_player.volume_db = lerpf(float(sound["quiet_db"]), float(sound["loud_db"]), threat.loudness())
+	rotor_player.stream_paused = not rotor_on
+	if rotor_on and not rotor_player.playing and not Music.skips_playback():
+		rotor_player.play()
+	elif not threat.is_busy() and rotor_player.playing:
+		rotor_player.stop()
 
 
 # ---- Eating (K5a) ----
@@ -1741,6 +2138,8 @@ func _ignite(instant: bool) -> void:
 	var relit := lit_once
 	is_lit = true
 	lit_once = true
+	if not relit and threat != null:
+		threat.start()  # (the first pass comes an interval after the first lighting)
 	if sky_view == null:
 		_build_sky_view()
 	fire_view.ignite()
@@ -2271,6 +2670,7 @@ func _on_pause_chosen(result: String) -> void:
 ## with and the scene is reloaded (the pot lies under the same rock: the seed is kept for the hike).
 func _restart() -> void:
 	_visitor_clear()  # (she and everything she gave go: the backpack is the scene start's again)
+	_threat_clear()  # (K6a: the helicopter, the cover and the alerts go)
 	_returns.clear()  # (K5b: a return on show ends; the dead are dead again, as on arrival)
 	GameState.restart_scene()
 	for num in stations:

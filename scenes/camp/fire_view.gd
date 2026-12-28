@@ -18,6 +18,8 @@ var burning := false
 ## K3b: 0..1, how much of its size the fire has (1 = full; it shrinks as it runs down), set by the camp.
 var strength := 1.0
 var burn_cfg: Dictionary = {}  ## camp.walk.burn (shrink limits, embers, smoke)
+## K6a: the share of its light the fire shows (1 = all; the camp sets less while an umbrella covers it).
+var dim := 1.0
 var embers: Node3D  ## the glowing ash of a fire that went out (null while it burns)
 var smoke: CPUParticles3D
 
@@ -51,6 +53,13 @@ func setup(fire: Dictionary, fuel: Dictionary) -> void:
 ## the seconds left). Flames and light follow it.
 func set_strength(value: float) -> void:
 	strength = clampf(value, 0.0, 1.0)
+	if burning:
+		advance(0.0)
+
+
+## K6a: the light's share (1 = full, less = dimmed). The light follows at once.
+func set_dim(value: float) -> void:
+	dim = clampf(value, 0.0, 1.0)
 	if burning:
 		advance(0.0)
 
@@ -169,7 +178,7 @@ func advance(delta: float) -> void:
 func light_energy() -> float:
 	var cfg: Dictionary = fire_cfg["light"]
 	var phase := _t * float(cfg["flicker_hz"]) * TAU
-	return float(cfg["energy"]) * light_scale() * (1.0 + float(cfg["flicker"]) * (0.55 * sin(phase) + 0.3 * sin(phase * 2.7 + 0.8) + 0.15 * sin(phase * 5.1 + 2.0)))
+	return float(cfg["energy"]) * light_scale() * dim * (1.0 + float(cfg["flicker"]) * (0.55 * sin(phase) + 0.3 * sin(phase * 2.7 + 0.8) + 0.15 * sin(phase * 5.1 + 2.0)))
 
 
 ## The fire goes out: flames, light and sparks go, the logs are gone, the counter shows again and the

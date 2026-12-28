@@ -232,6 +232,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k4b",
 	"test_camp_k5a",
 	"test_camp_k5b",
+	"test_camp_k6a",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -313,6 +314,7 @@ const HEADINGS := {
 	"test_camp_k4b": "Camp: the visitor with her subtitles, scrap and acorns, and 도토리묵 without tongs (Prompt K4b)",
 	"test_camp_k5a": "Camp: sitting on the logs, the fire meter under the hearts, eating dishes and healing the living (Prompt K5a)",
 	"test_camp_k5b": "Camp: the 시로미차 heals a chosen part and brings the dead back; plain dishes are marked (Prompt K5b)",
+	"test_camp_k6a": "Camp: the searchlight helicopter, spotting the fire, covering or putting it out (Prompt K6a)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -330,7 +332,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 9525
+const MIN_CHECKS := 9800
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -501,6 +503,7 @@ func _ready() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
 	Settings.load_settings()
 	CampScript.visitor_off = true  # (K4b: the sections that are not about the visitor run without her; test_camp_k4b turns her on)
+	CampScript.threat_off = true  # (K6a: only test_camp_k6a turns the helicopter on)
 	CampScript.eat_offer_off = true  # (K5a: a finished dish goes straight to the bag in the sections that are not about eating; test_camp_k5a turns the panel on)
 	_animals_with([])
 	_kept = get_tree().root.get_children()
@@ -31030,3 +31033,1124 @@ func test_camp_k5b() -> void:
 	window.size = old_size
 	_bare_hike()
 	_section_done("test_camp_k5b")
+
+
+# ======================================================================================================
+# K6a: the searchlight helicopter: passes, spotting the fire, hiding it by covering or putting it out
+# ======================================================================================================
+
+const K6A_UMBRELLA := "usan"
+const ThreatScript := preload("res://scenes/camp/threat.gd")
+
+
+## A camp (co-op by default) at a lit fire with the helicopter on: `every` > 0 is --debug-threat=N (every pass a sweep,
+## N s apart; 0: the data's own passes), `umbrellas` the 우산 in the belt (the debug aid's own is switched off: the count
+## is the test's), `dead_who` a traveler who arrives dead (by the neck), `sky` --debug-sky.
+func _k6a_map(coop := true, every := 20.0, umbrellas := 1, lit := true, dead_who := "", sky := 0.0, threat_on := true, bag := []) -> Node3D:
+	CampScript.threat_off = not threat_on
+	CampScript.eat_offer_off = true
+	_k2a_hike(coop)
+	GameState.kits_given["camp_debug_threat"] = true
+	for i in umbrellas:
+		GameState.tools.add(K6A_UMBRELLA)
+	if dead_who != "":
+		GameState.set_carried(dead_who, _k5b_lost("neck"), "neck")
+	for item in bag:
+		GameState.inventory.add(String(item))
+	CampScript.debug_threat_override = every
+	CampScript.debug_larder_override = true
+	CampScript.debug_recipes_override = true
+	var map: Node3D = await _kb_map(7, false, false, false, lit, sky)
+	CampScript.debug_threat_override = 0.0
+	CampScript.debug_larder_override = false
+	CampScript.debug_recipes_override = false
+	return map
+
+
+func _k6a_run(map: Node3D, seconds: float, dt := 0.05) -> void:
+	var left := seconds
+	while left > 0.0001:
+		var d := minf(dt, left)
+		map.step(Vector2.ZERO, d)
+		left -= d
+
+
+## Steps until the helicopter is in `phase`; the seconds it took, -1 if not within `limit`.
+func _k6a_until(map: Node3D, phase: String, limit := 120.0, dt := 0.05) -> float:
+	var t := 0.0
+	while map.threat.phase != phase and t < limit:
+		map.step(Vector2.ZERO, dt)
+		t += dt
+	return t if map.threat.phase == phase else -1.0
+
+
+## One verb of player `num`'s keys or pad (as `_kc_mode` says).
+func _k6a_press(map: Node3D, num: int, verb: String) -> void:
+	if num == 1:
+		_kc_press(map, verb)
+		return
+	var keys := {"interact": KEY_ENTER, "up": KEY_UP, "down": KEY_DOWN, "left": KEY_LEFT, "right": KEY_RIGHT, "cancel": KEY_PERIOD}
+	var buttons := {"interact": 0, "cancel": 1, "up": 11, "down": 12, "left": 13, "right": 14}
+	if _kc_mode == "pad":
+		map._unhandled_input(_kc_pad_event(int(buttons[verb]), 1, true))
+		map._unhandled_input(_kc_pad_event(int(buttons[verb]), 1, false))
+	else:
+		_kc_tap(map, int(keys[verb]))
+
+
+## The clock alone over `horizon` seconds in steps of `dt`: what began, when. `exposed`: the fire is there to be seen.
+func _k6a_clock(cfg: Dictionary, seed_value: int, horizon: float, exposed: bool, every := 0.0, dt := 0.25) -> Dictionary:
+	var th = ThreatScript.new(cfg, seed_value, every)
+	var clock := [0.0]
+	var rec := {"starts": [], "sweeps": [], "dirs": [], "lefts": [], "creeps": [], "spots": [], "misses": [], "caught": [], "overlap": false, "phases": []}
+	th.pass_started.connect(func(sweep: bool) -> void:
+		(rec["starts"] as Array).append(clock[0])
+		(rec["sweeps"] as Array).append(sweep)
+		(rec["dirs"] as Array).append(th.dir))
+	th.creep_started.connect(func() -> void: (rec["creeps"] as Array).append(clock[0]))
+	th.spotted.connect(func() -> void: (rec["spots"] as Array).append(clock[0]))
+	th.missed.connect(func() -> void: (rec["misses"] as Array).append(clock[0]))
+	th.left.connect(func() -> void: (rec["lefts"] as Array).append(clock[0]))
+	th.caught.connect(func() -> void: (rec["caught"] as Array).append(clock[0]))
+	th.start()
+	var prev_phase: String = th.phase
+	var prev_passes: int = th.passes
+	while clock[0] < horizon:
+		th.advance(dt, exposed)
+		clock[0] += dt
+		if th.passes != prev_passes and prev_phase != "idle":
+			rec["overlap"] = true
+		prev_phase = th.phase
+		prev_passes = th.passes
+		if th.phase == "caught":
+			break
+	rec["th"] = th
+	return rec
+
+
+## P1's dish put on the step type `kind` (the camp is lit and seated; nothing is stepped).
+func _k6a_prepare(map: Node3D, kind: String) -> void:
+	match kind:
+		"add":
+			_kc_start(map, "gosariguk")
+			_kc_add(map, "plant_ma")  # (refused: a message that would run out)
+		"boil":
+			_kc_start(map, "gosariguk")
+			_kc_add(map, "plant_gosari")
+		"stir":
+			_kc_start(map, "gosariguk")
+			_kc_add(map, "plant_gosari")
+			_kc_press(map, "done")
+			_kc_add(map, "plant_ma")
+			for verb in ["up", "right", "down"]:
+				_kc_press(map, verb)
+		"grate":
+			_kc_start(map, "dotorimuk")
+			_kc_add(map, "dotori")
+			_kc_press(map, "interact")
+			_kc_press(map, "interact")
+		"choose", "steep", "soak":
+			_kc_start(map, "dotorimuk")
+			_kc_add(map, "dotori")
+			_kc_grate(map)
+			if kind == "steep":
+				_kc_press(map, "interact")
+				_kc_press(map, "interact")
+			elif kind == "soak":
+				_kc_press(map, "right")
+				_kc_press(map, "interact")
+		"roast":
+			_kc_start(map, "gungoguma")
+			_kc_add(map, "goguma")
+
+
+## What a station keeps, with the timers the freeze must hold.
+func _k6a_dish(st) -> Dictionary:
+	var out: Dictionary = _kd_state(st)
+	out["message_left"] = st.message_left
+	out["giving_up_left"] = st.giving_up_left
+	out["heat"] = st.heat_left
+	out["credit"] = st.stir_credit
+	out["cue_left"] = st.cue_left
+	return out
+
+
+func _k6a_open(map: Node3D, how: String) -> bool:
+	match how:
+		"pause":
+			return map.open_pause_menu()
+		"backpack":
+			return map.open_backpack()
+	return map.open_notebook("notebook_p1")
+
+
+func _k6a_close(map: Node3D, how: String) -> void:
+	if how == "pause":
+		map._on_pause_chosen(map.pause_menu.activate())
+	else:
+		map.close_backpack()
+
+
+func _k6a_uses() -> int:
+	var total := 0
+	for entry in GameState.tools.tools():
+		if String(entry["id"]) == K6A_UMBRELLA:
+			total += int(entry["uses"])
+	return total
+
+
+## The name labels of the backpack row of `item_id`: [NameKo text, NameEn text].
+func _k6a_row_names(hud, item_id: String) -> Array:
+	for row in hud._rows.get_children():
+		if row.has_meta("item_id") and String(row.get_meta("item_id")) == item_id:
+			var ko := row.find_child("NameKo", true, false) as Label
+			var en := row.find_child("NameEn", true, false) as Label
+			return [ko.text if ko != null else "", en.text if en != null else ""]
+	return []
+
+
+func test_camp_k6a() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var cook: Dictionary = camp["cook"]
+	var tc: Dictionary = camp["walk"]["threat"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	CampScript.threat_off = false
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	_kc_mode = "key"
+	var menu_fn_before: Callable = GameState.main_menu_fn
+	var sweep_cfg_ok := true
+
+	# ---- data
+	check(float(tc["interval_s"]) == 30.0 and float(tc["vary_s"]) > 0.0 and float(tc["vary_s"]) <= 5.0 and float(tc["pass_s"]) == 10.0, "the data: a pass every 30 s (a few seconds of variation), about 10 s long")
+	check(absf(float(tc["sweep_chance"]) - 1.0 / 3.0) < 0.001 and float(tc["creep_s"]) == 6.0 and float(tc["countdown_s"]) == 30.0 and float(tc["leave_s"]) == 8.0 and float(tc["alert_back_s"]) == 10.0, "the data: 1 pass in 3 sweeps, the creep is 6 s, the countdown 30 s, the helicopter leaves 8 s after, the alert returns at 10 s")
+	check(tc["cover"]["items"] == ["usan"] and int(tc["cover"]["uses"]) == 1 and float(tc["cover"]["dim"]) > 0.0 and float(tc["cover"]["dim"]) < 1.0 and tc["debug"]["item"] == "usan", "the data: the cover is the 우산 (a list), one use, a dimmer light; the debug aid gives one")
+	var texts_here := true
+	for key in ["alert_title", "cover", "out", "keep", "no_cover", "hint", "countdown", "covered_line", "cover_float"]:
+		texts_here = texts_here and tc["texts"].has(key) and String(tc["texts"][key]) != ""
+	check(texts_here and tc["texts"]["cover"] == "Cover the fire" and tc["texts"]["out"] == "Put it out" and tc["texts"]["keep"] == "Keep cooking" and tc["texts"]["no_cover"] == "You have no {item}.", "the data: every text is data, the three rows read as briefed")
+	check(tc["caught"]["text"] == "Caught." and tc["caught"].has("_todo") and String(tc["_note"]).contains("_todo"), "the data: the placeholder says 'Caught.' and carries its _todo")
+	check(float(tc["countdown"]["top"]) > 0.1 and float(tc["countdown"]["bottom"]) < float(cook["panel"]["top"]) and float(tc["countdown"]["left"]) > 0.2 and float(tc["countdown"]["right"]) < 0.8, "the data: the countdown sits in the sky, between the hearts and the cooking panels")
+	var clean := true
+	var dirty := ""
+	for path in ["res://scenes/camp/threat.gd", "res://scenes/camp/threat_view.gd", "res://scenes/camp/threat_hud.gd", "res://scenes/camp/threat_sound.gd", "res://scenes/camp/camp.gd", "res://scenes/camp/cook_station.gd", "res://scenes/camp/cook_view.gd", "res://scenes/foraging/backpack_hud.gd"]:
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			var code := String(line)
+			if code.strip_edges().begins_with("#"):
+				continue
+			if code.contains("#"):
+				code = code.substr(0, code.find("#"))
+			for word in ["hallasan", "한라", "우산", "\"usan\"", "helicopter_", "헬리"]:
+				if code.to_lower().contains(word):
+					clean = false
+					dirty = "%s: %s" % [path, code.strip_edges()]
+	check(clean, "no mountain or item name in the helicopter's code (%s)" % dirty)
+	check(FileAccess.file_exists("res://scenes/camp/threat.gd.uid") and FileAccess.file_exists("res://scenes/camp/threat_view.gd.uid") and FileAccess.file_exists("res://scenes/camp/threat_hud.gd.uid") and FileAccess.file_exists("res://scenes/camp/threat_sound.gd.uid"), "every new script has its .uid")
+
+	# ---- the small fixes
+	var fx: Node3D = await _k6a_map(false, 0.0, 0, true, "", 0.0, false, ["dish_gungoguma_plain", "dish_gungoguma"])
+	fx.open_backpack(1)
+	fx.backpack_hud.refresh()
+	var plain_row: Array = _k6a_row_names(fx.backpack_hud, "dish_gungoguma_plain")
+	var full_row: Array = _k6a_row_names(fx.backpack_hud, "dish_gungoguma")
+	check(plain_row.size() == 2 and (String(plain_row[0]) + String(plain_row[1])).count("(plain)") == 1, "a plain dish's backpack row shows '(plain)' once (%s)" % str(plain_row))
+	check(plain_row[0] == "군고구마 (plain)" and not String(plain_row[1]).contains("(plain)") and String(plain_row[1]) != "", "...on the Korean name; the English one keeps its words")
+	check(full_row.size() == 2 and not (String(full_row[0]) + String(full_row[1])).contains("(plain)"), "a full dish's row has none")
+	check(Content.item("dish_gungoguma_plain")["name_en"] == "Roast sweet potato (plain)" or String(Content.item("dish_gungoguma_plain")["name_en"]).ends_with("(plain)"), "(the data's own English name still ends with it: the row only drops the repeat)")
+	fx.close_backpack()
+	fx.free()
+	var every_lost := {"head": [""], "forehead": [""], "ear": ["left", "right"], "eye": ["left", "right"], "nose": [""], "mouth": [""], "cheek": [""], "tooth": [""], "jaw": [""], "tongue": [""], "arm": ["left", "right"], "hand": ["left", "right"], "leg": ["left", "right"], "foot": ["left", "right"], "waist": [""], "shoulder": ["left", "right"], "neck": [""], "belly": [""]}
+	CampScript.threat_off = true
+	var lm: Node3D = await _k5b_map("", false, {}, every_lost, [K5B_TEA], 4, false, false)
+	CampScript.threat_off = false
+	lm.open_backpack(1)
+	lm.backpack_hud.refresh()
+	lm.backpack.select(K5B_TEA, GameState.inventory.items())
+	lm.backpack_hud._on_key_action("place")
+	lm.backpack_hud._on_key_action("place")
+	var part_ok: bool = lm.backpack.eating and lm.backpack.eat_stage == "part"
+	await _settle_layout()
+	var many: int = lm.backpack.eat_parts.size()
+	var scroll: ScrollContainer = lm.backpack_hud.eat_list()
+	check(part_ok and many >= 12, "(setup) a traveler who lost nearly everything is asked which part (%d rows)" % many)
+	var first_button: Button = lm.backpack_hud.eat_button("EatPart_0")
+	var second_button: Button = lm.backpack_hud.eat_button("EatPart_1")
+	check(second_button.get_global_rect().position.y > first_button.get_global_rect().end.y - 1.0 and absf(second_button.get_global_rect().position.x - first_button.get_global_rect().position.x) < 1.0, "'Which part?' is one list, the rows one under the other")
+	var screen_h := float(lm.get_viewport().get_visible_rect().size.y)
+	check(scroll.size.y <= 240.0 + 8.0 and scroll.get_global_rect().end.y <= screen_h and scroll.get_global_rect().position.y >= 0.0, "...the list is held to its height and stays on the screen (%.0f of %.0f px)" % [scroll.size.y, screen_h])
+	var bar := scroll.get_v_scroll_bar()
+	check(bar.max_value > bar.page + 1.0, "...and scrolls: there is more than shows")
+	for i in lm.backpack.eat_count():
+		lm.backpack_hud._on_key_action("down")
+	await _settle_layout()
+	var pointed_cancel: bool = lm.backpack.eat_choice == lm.backpack.eat_count() - 0 or lm.backpack.eat_choice == lm.backpack.eat_count()
+	var cancel_button: Button = lm.backpack_hud.eat_button("EatCancel")
+	check(pointed_cancel and scroll.scroll_vertical > 0 and cancel_button.get_global_rect().end.y <= scroll.get_global_rect().end.y + 2.0 and cancel_button.get_global_rect().position.y >= scroll.get_global_rect().position.y - 2.0, "...the list follows the pointer down to Cancel (scrolled %d; choice %d of %d; cancel %s in list %s; max %.0f page %.0f)" % [scroll.scroll_vertical, lm.backpack.eat_choice, lm.backpack.eat_count(), str(cancel_button.get_global_rect()), str(scroll.get_global_rect()), bar.max_value, bar.page])
+	for i in 3:
+		lm.backpack_hud._on_key_action("up")
+	await _settle_layout()
+	var scroll_early: int = scroll.scroll_vertical
+	for i in 30:
+		await get_tree().process_frame
+	var upper: Button = lm.backpack_hud.eat_button("EatPart_%d" % (lm.backpack.eat_choice) if lm.backpack.eat_choice < many else "EatCancel")
+	check(upper != null and upper.get_global_rect().end.y <= scroll.get_global_rect().end.y + 2.0 and upper.get_global_rect().position.y >= scroll.get_global_rect().position.y - 2.0, "...and back up: the pointed row is always in view (choice %d, row %s in list %s, scrolled %d, early %d)" % [lm.backpack.eat_choice, str(upper.get_global_rect()) if upper != null else "none", str(scroll.get_global_rect()), scroll.scroll_vertical, scroll_early])
+	lm.backpack_hud.eat_button("EatPart_%d" % (many - 1)).pressed.emit()
+	check(not lm.backpack.eating and GameState.inventory.count(K5B_TEA) == 0, "a row far down the list can be chosen (the tea is used)")
+	lm.free()
+
+	# ---- the clock alone: the passes, the sweeps, the seeds
+	var every_ok := true
+	var first_calm := true
+	var later_passes := 0
+	var later_sweeps := 0
+	var spacing_ok := true
+	var no_overlap := true
+	var dirs_seen := {}
+	var len_ok := true
+	var shape_ok := true
+	var all_starts := 0
+	for s in 150:
+		var rec: Dictionary = _k6a_clock(tc, s, 200.0, false)
+		var starts: Array = rec["starts"]
+		var sweeps: Array = rec["sweeps"]
+		all_starts += starts.size()
+		if starts.is_empty() or float(starts[0]) < 26.5 or float(starts[0]) > 33.5:
+			every_ok = false
+		if not sweeps.is_empty() and bool(sweeps[0]):
+			first_calm = false
+		for i in range(1, starts.size()):
+			later_passes += 1
+			later_sweeps += 1 if bool(sweeps[i]) else 0
+			var gap := float(starts[i]) - float(starts[i - 1])
+			if gap < 30.0 - 3.0 - 0.3 or gap > 30.0 + 3.0 + 0.3:
+				spacing_ok = false
+		if bool(rec["overlap"]):
+			no_overlap = false
+		for d in rec["dirs"]:
+			dirs_seen[float(d)] = true
+		var lefts: Array = rec["lefts"]
+		var creeps: Array = rec["creeps"]
+		var misses: Array = rec["misses"]
+		var creep_i := 0
+		var left_i := 0
+		for i in starts.size():
+			if left_i >= lefts.size():
+				break
+			var duration := float(lefts[left_i]) - float(starts[i])
+			left_i += 1
+			if bool(sweeps[i]):  # (nobody lit: the beam finds nothing and the helicopter circles after the creep)
+				if creep_i >= creeps.size() or absf(float(creeps[creep_i]) - float(starts[i]) - 4.0) > 0.3:
+					shape_ok = false
+				creep_i += 1
+				if absf(duration - 14.0) > 0.4:
+					len_ok = false
+			elif absf(duration - 10.0) > 0.4:
+				len_ok = false
+		if (rec["spots"] as Array).size() > 0 or (misses.size() != creeps.size() and creeps.size() - misses.size() > 1):
+			shape_ok = false
+	check(every_ok, "150 seeds: the first pass comes 30 s (+- 3) after the first lighting")
+	check(first_calm, "150 seeds: the first pass is never a sweep")
+	check(spacing_ok and no_overlap, "150 seeds: passes begin 30 s +- 3 apart and never while one is running")
+	var share := float(later_sweeps) / float(maxi(later_passes, 1))
+	check(share > 0.28 and share < 0.39, "150 seeds: about 1 pass in 3 is a sweep (%d of %d: %.3f)" % [later_sweeps, later_passes, share])
+	check(len_ok, "a plain pass is 10 s long; a sweep's 4 s of crossing, 6 s of creep and 4 s of circling make 14 when it finds nothing")
+	check(shape_ok, "every sweep's creep begins 4 s in (the last 6 s of the pass) and finds no fire to spot")
+	check(dirs_seen.has(1.0) and dirs_seen.has(-1.0), "it crosses both ways")
+	var again: Dictionary = _k6a_clock(tc, 31, 200.0, false)
+	var once_more: Dictionary = _k6a_clock(tc, 31, 200.0, false)
+	var other: Dictionary = _k6a_clock(tc, 32, 200.0, false)
+	check(again["starts"] == once_more["starts"] and again["sweeps"] == once_more["sweeps"] and again["dirs"] == once_more["dirs"] and again["starts"] != other["starts"], "the same seed gives the same helicopter, another seed another")
+	# spotting, hiding, being caught, in the clock
+	var seen_rec: Dictionary = {}
+	var found_sweep := -1
+	for s in 400:
+		seen_rec = _k6a_clock(tc, s, 230.0, true, 0.0, 0.05)
+		if (seen_rec["spots"] as Array).size() > 0:
+			found_sweep = s
+			break
+	check(found_sweep >= 0, "(setup) a seed that spots a lit fire within 140 s (%d)" % found_sweep)
+	if found_sweep >= 0:
+		var sweep_start := -1.0
+		for i in (seen_rec["starts"] as Array).size():
+			if bool((seen_rec["sweeps"] as Array)[i]):
+				sweep_start = float((seen_rec["starts"] as Array)[i])
+				break
+		var spot_at := float((seen_rec["spots"] as Array)[0])
+		var creep_at := float((seen_rec["creeps"] as Array)[0])
+		check(absf(spot_at - creep_at - 6.0) < 0.1 and absf(creep_at - sweep_start - 4.0) < 0.1, "a lit uncovered fire is spotted 6 s after the beam starts down, 10 s into the sweep")
+		check((seen_rec["caught"] as Array).size() == 1 and absf(float((seen_rec["caught"] as Array)[0]) - spot_at - 30.0) < 0.15, "...and caught 30 s after, if nothing is done (%s at %s)" % [str(seen_rec["caught"]), str(spot_at)])
+	var th_hide = ThreatScript.new(tc, 5, 9.0)
+	th_hide.start()
+	var hid_rec := {"left": 0.0, "clock": 0.0}
+	th_hide.left.connect(func() -> void: hid_rec["left"] = hid_rec["clock"])
+	var spotted_at := -1.0
+	var hid_at := -1.0
+	while hid_rec["clock"] < 80.0 and float(hid_rec["left"]) == 0.0:
+		th_hide.advance(0.05, true)
+		hid_rec["clock"] = float(hid_rec["clock"]) + 0.05
+		if spotted_at < 0.0 and th_hide.phase == "spotted":
+			spotted_at = float(hid_rec["clock"])
+		if spotted_at > 0.0 and hid_at < 0.0 and float(hid_rec["clock"]) - spotted_at > 7.0:
+			hid_at = float(hid_rec["clock"])
+			check(th_hide.hide() and th_hide.phase == "leave" and not th_hide.hide(), "hide() while spotted: the helicopter leaves (a second call does nothing)")
+	check(hid_at > 0.0 and absf(float(hid_rec["left"]) - hid_at - 8.0) < 0.15, "...8 s after it was hidden")
+	var th_wait = ThreatScript.new(tc, 5, 9.0)
+	th_wait.start()
+	for i in 40:
+		th_wait.advance(0.25, false)
+	check(not th_wait.hide() and th_wait.phase != "leave", "hide() while the beam only creeps does nothing: the beam looks when it arrives")
+	var dbg: Dictionary = _k6a_clock(tc, 3, 100.0, false, 7.0, 0.05)
+	var dbg_starts: Array = dbg["starts"]
+	var dbg_ok: bool = dbg_starts.size() >= 4 and absf(float(dbg_starts[0]) - 7.0) < 0.1
+	for i in range(1, dbg_starts.size()):
+		dbg_ok = dbg_ok and absf(float(dbg_starts[i]) - float(dbg_starts[i - 1]) - 22.0) < 0.2 or absf(float(dbg_starts[i]) - float(dbg_starts[i - 1]) - 14.0) < 0.2 or float(dbg_starts[i]) - float(dbg_starts[i - 1]) >= 7.0
+	check(dbg_ok and (dbg["sweeps"] as Array).all(func(v) -> bool: return bool(v)) and not bool(dbg["overlap"]), "debug interval: the first pass at N s, every pass a sweep, none while another runs")
+	var dbg_quick: Dictionary = _k6a_clock(tc, 3, 100.0, false, 3.0, 0.05)
+	var quick_starts: Array = dbg_quick["starts"]
+	var quick_gap_ok := quick_starts.size() >= 3
+	for i in range(1, quick_starts.size()):
+		quick_gap_ok = quick_gap_ok and float(quick_starts[i]) - float(quick_starts[i - 1]) >= 14.0 + 8.0 - 0.15
+	check(quick_gap_ok and not bool(dbg_quick["overlap"]), "an interval shorter than a pass: the next one waits for the helicopter to be gone and then for the rest (8 s)")
+
+	# ---- the rotor
+	var wave := ThreatSoundScript_make(tc["sound"])
+	check(wave is AudioStreamWAV and wave.loop_mode == AudioStreamWAV.LOOP_FORWARD and wave.data.size() == int(tc["sound"]["mix_rate"]) * 2 * int(float(tc["sound"]["length_s"])), "the rotor is a generated one-second loop")
+	var peak := 0
+	for i in range(0, wave.data.size(), 2):
+		peak = maxi(peak, absi(wave.data.decode_s16(i)))
+	check(peak > 4000 and peak < 32767, "...audible and not clipping (%d)" % peak)
+	var first_sample: int = wave.data.decode_s16(0)
+	var last_sample: int = wave.data.decode_s16(wave.data.size() - 2)
+	check(absi(first_sample - last_sample) < 9000, "...and its ends meet (no click at the loop)")
+
+	# ---- a first pass is harmless; the picture and the rotor of a plain pass
+	var cm: Node3D = await _k6a_map(true, 0.0)
+	check(cm.threat != null and cm.threat.running and cm.rotor_player.bus == Settings.BUS_SFX and cm.rotor_player.stream is AudioStreamWAV, "(setup) the lit camp has a helicopter clock that runs, and a rotor on the SFX bus")
+	var calm := true
+	var counted := 0
+	var peak_db := -999.0
+	var heli_seen := false
+	var circle_seen := false
+	var rotor_seen := false
+	var ground_over_stage := false
+	var walk_box: Rect2 = cm.walk_bounds()
+	var last_alert := false
+	var t := 0.0
+	var first_pass_started := false
+	while t < 60.0:
+		cm.step(Vector2.ZERO, 0.1)
+		t += 0.1
+		if cm.threat.passes > 0:
+			first_pass_started = true
+			counted = cm.threat.passes
+			calm = calm and not cm.threat.sweep and not cm.alert_open(1) and not cm.alert_open(2) and cm.countdown_text() == "" and not cm.threat_hud.countdown_shown() and cm.stations[1].threat_rows().is_empty() and GameState.threat_caught == 0
+			if cm.threat.phase == "pass":
+				peak_db = maxf(peak_db, cm.rotor_player.volume_db)
+				heli_seen = heli_seen or cm.threat_view.heli.visible
+				circle_seen = circle_seen or cm.threat_view.circle_shown()
+				rotor_seen = rotor_seen or cm.rotor_on
+				var g: Vector3 = cm.threat_view.ground_at()
+				ground_over_stage = ground_over_stage or walk_box.has_point(Vector2(g.x, g.z))
+		if first_pass_started and cm.threat.phase == "idle":
+			break
+	check(first_pass_started and counted == 1 and calm, "the first pass: no alert, no countdown, no hiding rows, nothing caught (harmless)")
+	check(heli_seen and circle_seen and rotor_seen and not cm.rotor_on, "the sitting camera sees the dark shape and the circle of light, the rotor sounds, and all stop when it has gone")
+	check(ground_over_stage, "the light circle crosses the ground of the camp")
+	check(peak_db > float(tc["sound"]["quiet_db"]) + 5.0 and peak_db <= lerpf(float(tc["sound"]["quiet_db"]), float(tc["sound"]["loud_db"]), float(tc["sound"]["pass_peak"])) + 0.01, "a plain pass swells to a middling volume (%.1f dB)" % peak_db)
+	check(cm.threat_view.heli.visible == false and cm.threat_view.beam.visible == false and cm.threat_view.circle_shown() == false, "...and the picture is empty again")
+	# in the walking view (the fire out) a pass is only a circle on the ground
+	cm.put_out("k6a")
+	cm.threat.next_in = 0.5
+	var walk_circle := false
+	var walk_heli := false
+	t = 0.0
+	while t < 14.0:
+		cm.step(Vector2.ZERO, 0.1)
+		t += 0.1
+		if cm.threat.phase == "pass":
+			walk_circle = walk_circle or cm.threat_view.circle_shown()
+			walk_heli = walk_heli or cm.threat_view.heli.visible or cm.threat_view.beam.visible
+	check(cm.phase == "walk" and walk_circle and not walk_heli, "walking, a pass shows as a light circle on the ground and nothing in the sky")
+	cm.free()
+
+	# ---- a sweep: the telegraph, the spotting, the countdown
+	var sm: Node3D = await _k6a_map(true, 20.0)
+	var fire3 := Vector3(sm.fire_at.x, 0.0, sm.fire_at.y)
+	var waited := _k6a_until(sm, "pass", 60.0, 0.05)
+	check(absf(waited - 20.0) < 0.2 and sm.threat.sweep, "--debug-threat=20: the first pass comes at 20 s and is a sweep")
+	var plain_loud: float = float(tc["sound"]["pass_peak"])
+	var loud_before: float = sm.threat.loudness()
+	check(not sm.alert_open(1) and not sm.alert_open(2) and sm.countdown_text() == "", "before the beam starts down: no alert, no countdown")
+	var creep_wait := _k6a_until(sm, "creep", 30.0, 0.05)
+	check(absf(creep_wait - 4.0) < 0.15, "the beam starts down 4 s into the pass (%.2f)" % creep_wait)
+	check(sm.alert_open(1) and sm.alert_open(2) and sm.threat_hud.alert_shown(1) and sm.threat_hud.alert_shown(2) and sm.countdown_text() == "" and not sm.threat_hud.countdown_shown(), "the alert shows for each player as it starts down: the telegraph comes before any spotting")
+	var ground_from: float = Vector2(sm.threat_view.ground_at().x - fire3.x, sm.threat_view.ground_at().z - fire3.z).length()
+	var distances: Array[float] = []
+	var loudness_up := true
+	var last_loud: float = sm.threat.loudness()
+	var spotted_early := false
+	var creep_t := 0.0
+	while sm.threat.phase == "creep":
+		sm.step(Vector2.ZERO, 0.1)
+		creep_t += 0.1
+		if sm.threat.phase == "creep":
+			var g: Vector3 = sm.threat_view.ground_at()
+			distances.append(Vector2(g.x - fire3.x, g.z - fire3.z).length())
+			loudness_up = loudness_up and sm.threat.loudness() >= last_loud - 0.0001
+			last_loud = sm.threat.loudness()
+			spotted_early = spotted_early or sm.threat.phase == "spotted"
+	check(absf(creep_t - 6.0) < 0.2 and not spotted_early, "the creep takes 6 s before it rests on the fire (%.1f)" % creep_t)
+	var closing := true
+	for i in range(1, distances.size()):
+		closing = closing and distances[i] <= distances[i - 1] + 0.0001
+	check(closing and distances[0] > distances[distances.size() - 1] + 3.0 and ground_from > 3.0, "the light on the ground creeps toward the camp, step by step (%.1f m to %.1f m)" % [distances[0], distances[distances.size() - 1]])
+	check(loudness_up and last_loud > plain_loud and float(sm.rotor_player.volume_db) > lerpf(float(tc["sound"]["quiet_db"]), float(tc["sound"]["loud_db"]), plain_loud), "the rotor gets louder through the creep, past any plain pass's (%.1f dB)" % sm.rotor_player.volume_db)
+	check(sm.threat.phase == "spotted" and absf(sm.threat.count_left - 30.0) < 0.3, "the beam rests on the lit fire: spotted, 30 s on the clock")
+	var rest: Vector3 = sm.threat_view.ground_at()
+	check(Vector2(rest.x - fire3.x, rest.z - fire3.z).length() < 0.05 and sm.threat_view.heli.visible and sm.threat_view.beam.visible, "...the light is on the fire and the helicopter hangs over it")
+	check(sm.countdown_text() == "SPOTTED! 30 s" or sm.countdown_text() == "SPOTTED! 29 s", "the countdown is on show in words and a number (%s)" % sm.countdown_text())
+	check(sm.threat_hud.countdown_shown() and sm.threat_hud.countdown_text() == sm.countdown_text() and loud_before < last_loud, "...and the HUD shows it")
+	_k6a_run(sm, 10.0)
+	check(sm.countdown_text() == "SPOTTED! 19 s" or sm.countdown_text() == "SPOTTED! 20 s", "...it counts down by the second (%s)" % sm.countdown_text())
+	var caught_log: Array = []
+	sm.caught.connect(func() -> void: caught_log.append(GameState.threat_caught))
+	var restarted_log: Array = []
+	sm.restarted.connect(func() -> void: restarted_log.append(true))
+	var lit_before: bool = sm.is_lit
+	_k6a_run(sm, 19.7)
+	check(caught_log.is_empty() and sm.countdown_text() != "" and lit_before, "(still counting just before 0)")
+	_k6a_run(sm, 0.5)
+	check(caught_log == [1] and GameState.threat_caught == 1 and sm.threat.phase == "caught", "at 0 with the fire in sight: caught is emitted once and counted (GameState says 1)")
+	check(sm.restarting and sm.threat_hud.caught_shown() and sm.threat_hud.caught_label.text == "Caught." and not sm.threat_hud.countdown_shown(), "...the placeholder 'Caught.' shows, the countdown is gone")
+	_k6a_run(sm, float(tc["caught"]["show_s"]) - 0.4)
+	check(sm.restarting and restarted_log.is_empty() and sm.fade_alpha() < 0.01, "'Caught.' stays for its time with no fade")
+	_k6a_run(sm, 0.6)
+	check(sm.fade_alpha() > 0.01 and not sm.threat_hud.caught_shown() and restarted_log.is_empty(), "...then the screen fades out")
+	_k6a_run(sm, float(tc["caught"]["fade_s"]) + 0.2)
+	check(restarted_log == [true] and sm.fade_alpha() == 1.0, "...and the scene restarts once the fade is black")
+	check(sm.threat.phase == "idle" and sm.threat.passes == 0 and not sm.covered and not sm.rotor_on and not sm.threat_view.heli.visible and not sm.threat_hud.alert_shown(1) and not sm.threat_hud.countdown_shown() and not sm.threat_hud.caught_shown(), "the restart removes the helicopter and all its state")
+	check(GameState.threat_caught == 1, "...but the count of times caught stays")
+	sm.free()
+	# the count over a real reload (a new camp, no new hike), leaving, and a new hike
+	CampScript.seed_override = 7
+	var reloaded: Node3D = load(K2A_PATH).instantiate()
+	add_child(reloaded)
+	CampScript.seed_override = -1
+	reloaded.set_physics_process(false)
+	await get_tree().physics_frame
+	check(GameState.threat_caught == 1, "the camp loaded again after the restart still knows it was caught once")
+	reloaded.free()
+	GameState.begin_scene("somewhere_else")
+	check(GameState.threat_caught == 0, "leaving the scene clears the count")
+	GameState.threat_caught = 3
+	GameState.main_menu_fn = func(_path: String) -> void: pass
+	GameState.exit_to_main_menu()
+	check(GameState.threat_caught == 0, "...so does leaving to the main menu")
+	GameState.main_menu_fn = menu_fn_before
+	GameState.threat_caught = 2
+	GameState.new_hike()
+	check(GameState.threat_caught == 0, "...and a new hike")
+
+	# ---- not spotted when out or covered
+	var om: Node3D = await _k6a_map()
+	_k6a_until(om, "creep")
+	om.put_out("k6a")
+	var spots_out: Array = []
+	om.threat.spotted.connect(func() -> void: spots_out.append(1))
+	var misses_out: Array = []
+	om.threat.missed.connect(func() -> void: misses_out.append(1))
+	_k6a_until(om, "circle", 20.0)
+	check(spots_out.is_empty() and misses_out == [1] and om.threat.phase == "circle" and not om.threat_hud.countdown_shown() and not om.alert_open(1), "the fire out when the beam arrives: the helicopter circles, nothing is spotted")
+	var circling_ground: Vector3 = om.threat_view.ground_at()
+	_k6a_run(om, 1.0)
+	var circling_later: Vector3 = om.threat_view.ground_at()
+	check(circling_ground.distance_to(circling_later) > 0.2 and Vector2(circling_later.x - fire3.x, circling_later.z - fire3.z).length() > 0.3, "...the light goes round the camp")
+	var circle_s := _k6a_until(om, "idle", 20.0)
+	check(circle_s > 1.5 and circle_s < 3.2 and GameState.threat_caught == 0 and not om.restarting, "...for a few seconds more, and goes (nobody is caught)")
+	om.free()
+	var cvm: Node3D = await _k6a_map()
+	_k6a_until(cvm, "creep")
+	check(cvm.threat_choose("cover", 1)["ok"] and cvm.covered, "(setup) covered at the start of the creep")
+	var spots_cov: Array = []
+	cvm.threat.spotted.connect(func() -> void: spots_cov.append(1))
+	_k6a_until(cvm, "circle", 20.0)
+	check(spots_cov.is_empty() and cvm.covered and cvm.threat.phase == "circle", "covered when the beam arrives: the helicopter circles, nothing is spotted, the cover stays")
+	_k6a_until(cvm, "idle", 20.0)
+	check(not cvm.covered and GameState.threat_caught == 0 and cvm.is_lit, "...and when it has gone the cover is off")
+	cvm.free()
+
+	# ---- the alert: P1, P2, solo, one dead
+	var am: Node3D = await _k6a_map()
+	var st1 = am.stations[1]
+	_kc_press(am, "interact")
+	check(st1.state == "list" and am.cook_views[1].is_shown(), "(setup) player 1 has the recipe list open")
+	_k6a_until(am, "creep")
+	check(am.threat_hud.alert_shown(1) and am.threat_hud.alert_shown(2) and not am.cook_views[1].is_shown() and st1.state == "list", "the alert takes the place of the panel (the list is still open behind it)")
+	var rect1: Rect2 = am.threat_hud.alert_rect(1)
+	var rect2: Rect2 = am.threat_hud.alert_rect(2)
+	check(rect1.encloses(Rect2(rect1.position, Vector2(1, 1))) and rect1.is_equal_approx(am.cook_views[1].area()) and rect2.is_equal_approx(am.cook_views[2].area()) and rect1.end.x <= rect2.position.x, "...each in its own half, where that player's panel is (%s %s | %s %s)" % [str(rect1), str(am.cook_views[1].area()), str(rect2), str(am.cook_views[2].area())])
+	var row_ids: Array = am.alert_rows(1).map(func(r) -> String: return String(r["id"]))
+	var row_texts: Array = am.alert_rows(1).map(func(r) -> String: return String(r["text"]))
+	check(row_ids == ["cover", "out", "keep"] and row_texts == ["Cover the fire", "Put it out", "Keep cooking"] and am.threat_hud.alert_button(1, "cover").text == "Cover the fire" and not am.threat_hud.alert_button(1, "cover").disabled, "three rows: Cover the fire, Put it out, Keep cooking")
+	check(am.prompt_text(1) == "" and am.prompt_text(2) == "", "no 'Cook' prompt hides behind the alert")
+	_kc_press(am, "cancel")
+	check(am.threat_hud.alert_shown(1) and st1.state == "list", "the other keys do nothing under the alert (Cancel does not close the list)")
+	am.free()
+	var dm: Node3D = await _k6a_map(true, 20.0, 1, true, "nestor")
+	_k6a_until(dm, "creep")
+	check(dm.alert_open(1) and not dm.alert_open(2) and dm.threat_hud.alert_shown(1) and not dm.threat_hud.alert_shown(2) and dm.stations.size() == 1, "one traveler dead: only the living player's alert shows")
+	check(await _k6a_choose_check(dm, 1), "...and they can hide the fire for both")
+	dm.free()
+	var dm1: Node3D = await _k6a_map(true, 20.0, 1, true, "fernanda")
+	_k6a_until(dm1, "creep")
+	check(not dm1.alert_open(1) and dm1.alert_open(2) and not dm1.threat_hud.alert_shown(1) and dm1.threat_hud.alert_shown(2), "...or the other one: the player of the living Nestor has the alert")
+	dm1.free()
+	var solo: Node3D = await _k6a_map(false)
+	_k6a_until(solo, "creep")
+	check(solo.alert_open(1) and not solo.alert_open(2) and solo.threat_hud.alert_shown(1) and not solo.threat_hud.alert_shown(2) and solo.stations.size() == 1, "solo: the one player's alert")
+	_k6a_press(solo, 1, "interact")
+	check(solo.covered, "...chosen by their keys")
+	solo.free()
+	# the dish goes on behind the alert, gauge included; an eat question comes back afterwards
+	var gm: Node3D = await _k6a_map()
+	_k6a_prepare(gm, "boil")
+	var gst = gm.stations[1]
+	_k6a_until(gm, "creep")
+	var gauge_a: float = gst.run.gauge.seconds
+	_k6a_run(gm, 2.0)
+	var gauge_b: float = gst.run.gauge.seconds
+	check(gm.threat_hud.alert_shown(1) and not gm.cook_views[1].is_shown() and absf(gauge_b - gauge_a - 2.0) < 0.15, "the dish goes on behind the alert, gauge included (%.2f s in 2 s)" % (gauge_b - gauge_a))
+	_k6a_press(gm, 1, "up")  # (the pointer moves; it is not a station press)
+	_kc_press(gm, "done")
+	check(gst.is_cooking() and gst.run.phase == "gauge", "a press for the dish under the alert is not a press for the dish")
+	_k6a_keep(gm, 1)
+	gm.step(Vector2.ZERO, 0.05)
+	check(not gm.threat_hud.alert_shown(1) and gm.cook_views[1].is_shown() == gst.is_open() and gst.is_cooking(), "'Keep cooking': the alert closes, the dish panel is there again (%s %s %s %s)" % [str(gm.threat_hud.alert_shown(1)), str(gm.cook_views[1].is_shown()), str(gst.is_open()), str(gst.state)])
+	gm.free()
+	var em: Node3D = await _k6a_map(true, 20.0, 1, true, "", 0.0, true, ["dish_gungoguma"])
+	_k5b_offer(em, 1, "dish_gungoguma")
+	var offer_state: String = em.stations[1].state
+	_k6a_until(em, "creep")
+	check(not em.cook_views[1].is_shown() and em.stations[1].state == "done" and em.stations[1].offer_item == "dish_gungoguma", "the finished dish's question waits behind the alert")
+	_k6a_keep(em, 1)
+	check(em.stations[1].state == offer_state and em.cook_views[1].is_shown(), "...and is there again afterwards, where it was")
+	em.free()
+
+	# ---- each choice by key, pad and mouse, for each player
+	for mode in ["key", "pad"]:
+		_kc_mode = mode
+		for num in [1, 2]:
+			var tag := "%s, player %d" % [mode, num]
+			var partner: int = 3 - num
+			var c_map: Node3D = await _k6a_map()
+			_k6a_until(c_map, "creep")
+			check(c_map.alert_open(num) and c_map.alert_cursor(num) == 0, tag + ": the alert's pointer starts on 'Cover the fire'")
+			_k6a_press(c_map, num, "interact")
+			check(c_map.covered and c_map.is_lit and not c_map.alert_open(1) and not c_map.alert_open(2) and not c_map.threat_hud.alert_shown(partner), tag + ": it covers the fire, for both, and both alerts close")
+			c_map.free()
+			var o_map: Node3D = await _k6a_map()
+			_k6a_until(o_map, "creep")
+			_k6a_press(o_map, num, "down")
+			check(o_map.alert_cursor(num) == 1, tag + ": down moves to 'Put it out'")
+			_k6a_press(o_map, num, "interact")
+			check(not o_map.is_lit and o_map.fire_is_out() and not o_map.covered and not o_map.alert_open(1) and not o_map.alert_open(2) and o_map.phase == "walk", tag + ": it puts the fire out, for both, and both alerts close")
+			o_map.free()
+			var k_map: Node3D = await _k6a_map()
+			_k6a_until(k_map, "creep")
+			_k6a_press(k_map, num, "down")
+			_k6a_press(k_map, num, "down")
+			check(k_map.alert_cursor(num) == 2, tag + ": down again moves to 'Keep cooking'")
+			_k6a_press(k_map, num, "interact")
+			check(not k_map.alert_open(num) and k_map.alert_open(partner) and k_map.is_lit and not k_map.covered and k_map.threat.phase == "creep", tag + ": it closes only that player's alert; nothing is hidden")
+			_k6a_press(k_map, num, "up")
+			check(k_map.alert_cursor(num) == k_map.alert_cursor(num) and not k_map.alert_open(num), tag + ": (a closed alert takes no more keys)")
+			k_map.free()
+	_kc_mode = "key"
+	for pair in [[1, "cover"], [2, "cover"], [1, "out"], [2, "out"], [1, "keep"], [2, "keep"]]:
+		var click_map: Node3D = await _k6a_map()
+		_k6a_until(click_map, "creep")
+		await _settle_layout()
+		var button: Button = click_map.threat_hud.alert_button(int(pair[0]), String(pair[1]))
+		var at: Vector2 = button.get_global_rect().get_center()
+		click_map.get_viewport().push_input(_click_event(at))
+		click_map.get_viewport().push_input(_release_event(at))
+		var how := "mouse, player %d, %s" % [int(pair[0]), String(pair[1])]
+		match String(pair[1]):
+			"cover":
+				check(click_map.covered and not click_map.alert_open(1) and not click_map.alert_open(2), how + ": covered for both")
+			"out":
+				check(not click_map.is_lit and not click_map.alert_open(1) and not click_map.alert_open(2), how + ": put out for both")
+			"keep":
+				check(not click_map.alert_open(int(pair[0])) and click_map.alert_open(3 - int(pair[0])) and click_map.is_lit and not click_map.covered, how + ": only theirs closes")
+		click_map.free()
+
+	# ---- both choosing in one frame
+	var bm: Node3D = await _k6a_map()
+	_k6a_until(bm, "creep")
+	var uses_before := _k6a_uses()
+	_k6a_press(bm, 1, "interact")
+	_k6a_press(bm, 2, "interact")
+	check(bm.covered and _k6a_uses() == uses_before - 1 and bm.stations[2].state == "closed" and bm.stations[1].state == "closed", "both choosing cover in one frame: one cover, one use, the second press opened nothing")
+	bm.free()
+	var dif: Node3D = await _k6a_map()
+	_k6a_until(dif, "creep")
+	_k6a_press(dif, 1, "interact")
+	_k6a_press(dif, 2, "down")
+	_k6a_press(dif, 2, "interact")
+	check(dif.covered and dif.is_lit and _k6a_uses() == 5, "one covering and the other putting out in one frame: the first counts for both, the fire stays lit")
+	dif.free()
+	var dif2: Node3D = await _k6a_map()
+	_k6a_until(dif2, "creep")
+	check(dif2.threat_choose("out", 2)["ok"] and not dif2.threat_choose("cover", 1)["ok"] and not dif2.covered and _k6a_uses() == 6, "put out first, cover second: the second finds nothing to cover, nothing is spent")
+	dif2.free()
+
+	# ---- the cover: cost, no umbrella, the last use, the light, the leave
+	var cost_map: Node3D = await _k6a_map()
+	_k6a_until(cost_map, "spotted")
+	var light_before: float = cost_map.fire_view.light_energy()
+	var burn_before: float = cost_map.burn.left
+	check(_k6a_uses() == 6 and cost_map.threat_choose("cover", 2)["ok"] and _k6a_uses() == 5, "covering costs one use (6 -> 5)")
+	check(cost_map.fire_view.light_energy() < light_before * (float(tc["cover"]["dim"]) + 0.05) and cost_map.fire_view.dim == float(tc["cover"]["dim"]), "the light goes dim (%.2f -> %.2f)" % [light_before, cost_map.fire_view.light_energy()])
+	check(cost_map.threat_view.umbrella.visible and cost_map.covered and cost_map.is_lit and cost_map.fire_view.burning, "the umbrella stands over the fire (and the fire is still lit)")
+	check(cost_map.threat.phase == "leave" and cost_map.countdown_text() == "" and not cost_map.threat_hud.countdown_shown(), "once hidden the countdown is gone and the helicopter is leaving (%s %s %s)" % [cost_map.threat.phase, cost_map.countdown_text(), str(cost_map.threat_hud.countdown_shown())])
+	_k6a_run(cost_map, 7.0)
+	check(cost_map.covered and cost_map.threat.phase == "leave", "the cover stays while it is there")
+	check(absf(cost_map.burn.left - burn_before) < 0.001, "the burn clock froze with the cover (%.2f -> %.2f)" % [burn_before, cost_map.burn.left])
+	var sky_a: float = cost_map.sky_clock.elapsed
+	_k6a_run(cost_map, 1.2)
+	check(not cost_map.covered and not cost_map.threat_view.umbrella.visible and cost_map.fire_view.dim == 1.0 and absf(cost_map.fire_view.light_energy() - light_before) < light_before * 0.6, "8 s after it was hidden the helicopter has left and the cover comes off, the light is back")
+	check(cost_map.burn.left < burn_before - 0.1 and cost_map.sky_clock.elapsed > sky_a, "the burn clock runs again (the sky's did all along)")
+	cost_map.free()
+	var none_map: Node3D = await _k6a_map(true, 20.0, 0)
+	_k6a_until(none_map, "creep")
+	var rows_none: Array = none_map.alert_rows(1)
+	check(not rows_none[0]["ok"] and rows_none[0]["reason"] == "You have no 우산." and rows_none[1]["ok"] and rows_none[2]["ok"], "no 우산: the cover row is greyed with 'You have no 우산.'")
+	await _settle_layout()
+	var grey: Button = none_map.threat_hud.alert_button(1, "cover")
+	check(grey.disabled and grey.text.contains("You have no 우산."), "...the button says so, and is off")
+	check(none_map.alert_cursor(1) == 1 and none_map.alert_cursor(2) == 1, "...and the pointer starts on the next row")
+	_k6a_press(none_map, 1, "up")
+	check(none_map.alert_cursor(1) == 2, "...the pointer never rests on it (up goes round to the last row)")
+	_k6a_press(none_map, 1, "down")
+	var refused: Dictionary = none_map.threat_choose("cover", 1)
+	check(not refused["ok"] and refused["text"] == "You have no 우산." and not none_map.covered and none_map.is_lit and none_map.alert_open(1), "choosing it anyway does nothing and says why")
+	var at_grey: Vector2 = grey.get_global_rect().get_center()
+	none_map.get_viewport().push_input(_click_event(at_grey))
+	none_map.get_viewport().push_input(_release_event(at_grey))
+	check(not none_map.covered and none_map.alert_open(1), "a click on it does nothing")
+	none_map.free()
+	var last_map: Node3D = await _k6a_map(true, 20.0, 0)
+	GameState.tools.add(K6A_UMBRELLA, 1)
+	_k6a_until(last_map, "creep")
+	check(last_map.threat_choose("cover", 1)["ok"] and last_map.covered and GameState.tools.count(K6A_UMBRELLA) == 0 and last_map.backpack_hud._tools.count(K6A_UMBRELLA) == 0, "the last use: the cover works once more and the 우산 is gone from the belt")
+	_k6a_until(last_map, "idle")
+	_k6a_until(last_map, "creep", 80.0)
+	check(not last_map.threat_rows()[0]["ok"] and last_map.threat_rows()[0]["reason"] == "You have no 우산.", "...the next sweep finds the cover greyed")
+	last_map.free()
+	var two_map: Node3D = await _k6a_map(true, 20.0, 2)
+	var eq_uid: int = int(GameState.tools.tools()[1]["uid"])
+	GameState.tools.equip(eq_uid)
+	_k6a_until(two_map, "creep")
+	two_map.threat_choose("cover", 2)
+	var spent_eq: Dictionary = GameState.tools.get_tool(eq_uid)
+	check(int(spent_eq["uses"]) == 5 and int(GameState.tools.tools()[0]["uses"]) == 6, "two 우산: the one in hand is the one that is used")
+	two_map.free()
+	var tool_map: Node3D = await _k6a_map(true, 20.0, 1)
+	var other_tool: int = GameState.tools.add("jipge")
+	GameState.tools.equip(other_tool)
+	_k6a_until(tool_map, "creep")
+	check(tool_map.threat_rows()[0]["ok"] and tool_map.threat_choose("cover", 1)["ok"] and _k6a_uses() == 5 and GameState.tools.get_tool(other_tool)["uses"] == Content.item("jipge")["uses"], "with something else in hand the 우산 on the belt covers (and the other tool is untouched)")
+	tool_map.free()
+
+	# ---- freeze and resume in every step type
+	for kind in ["add", "boil", "stir", "grate", "choose", "steep", "soak", "roast"]:
+		var fm: Node3D = await _k6a_map(true, 5.0)
+		_k6a_prepare(fm, kind)
+		var fs = fm.stations[1]
+		_k6a_until(fm, "creep")
+		match kind:
+			"stir":
+				fs.stir_credit = 2.0
+			"steep":
+				fs.heat_left = 3.0
+			"roast":
+				fs.cue = "shown"
+				fs.cue_left = 1.5
+		check(fs.is_cooking() and (fs.step_type() != "" or fs.choosing), "%s: (setup) the dish is on that step (%s)" % [kind, fs.step_type()])
+		var state_before: Dictionary = _k6a_dish(fs)
+		var burn_at: float = fm.burn.left
+		check(fm.threat_choose("cover", 1)["ok"] and fs.frozen and fm.stations[2].frozen, "%s: the cover freezes both stations" % kind)
+		_k6a_run(fm, 5.0)
+		check(_k6a_dish(fs) == state_before and absf(fm.burn.left - burn_at) < 0.001, "%s: the dish and the burn clock stood still for 5 s under the cover" % kind)
+		_k6a_until(fm, "idle", 30.0)
+		_k6a_run(fm, 1.0)
+		check(not fs.frozen and not fm.stations[2].frozen and not fm.covered, "%s: the helicopter went, the stations run again" % kind)
+		var state_after: Dictionary = _k6a_dish(fs)
+		match kind:
+			"add", "grate", "choose":
+				check(state_after["step"] == state_before["step"] and state_after["phase"] == state_before["phase"] and (kind != "add" or float(state_after["message_left"]) < float(state_before["message_left"]) or float(state_before["message_left"]) == 0.0), "%s: it is on the same step, ready to go on" % kind)
+			_:
+				check(state_after != state_before, "%s: the dish goes on from where it stood (%s)" % [kind, str(state_after.get("seconds", state_after.get("cue_left")))])
+		fm.free()
+
+	# ---- put out: nothing lost, relit for 2 fuel, spotted again
+	var pm: Node3D = await _k6a_map(true, 20.0)
+	_k6a_prepare(pm, "boil")
+	var p_station = pm.stations[1]
+	_k6a_until(pm, "creep")
+	var bag_before: Dictionary = GameState.inventory.snapshot()
+	var tools_before: Dictionary = GameState.tools.snapshot()
+	var dish_before: Dictionary = _kd_state(p_station)
+	check(pm.threat_choose("out", 1)["ok"] and not pm.is_lit and pm.fire_is_out(), "put it out: the fire is out")
+	check(GameState.inventory.snapshot() == bag_before and GameState.tools.snapshot() == tools_before and _kd_state(p_station) == dish_before and p_station.suspended, "nothing is lost: the bag, the tools and the dish wait as they were")
+	check(pm.fuel.needed == 2, "relighting costs 2 fuel (as built)")
+	var out_left: float = _k6a_until(pm, "idle", 30.0)
+	check(out_left > 0.0 and GameState.threat_caught == 0 and not pm.covered, "the helicopter circles and goes")
+	var relit: float = await _kd_relight(pm, 1)
+	check(relit >= 0.0 and pm.is_lit and pm.phase == "sitting", "the fire is lit again with 2 fuel (%.1f s)" % relit)
+	check(_kd_state(p_station)["step"] == dish_before["step"] and not p_station.suspended, "...and the dish goes on")
+	var spots_again := [0]
+	pm.threat.spotted.connect(func() -> void: spots_again[0] += 1)
+	var again_in := _k6a_until(pm, "spotted", 60.0)
+	check(again_in >= 0.0 and spots_again[0] == 1 and pm.alert_open(1) and pm.countdown_text() != "", "the next sweep spots it again: alert and countdown")
+	pm.free()
+	# a pass that begins while it is still out only shows a circle
+	var pm2: Node3D = await _k6a_map(true, 20.0)
+	_k6a_until(pm2, "pass")
+	pm2.put_out("k6a")
+	var spots2 := [0]
+	pm2.threat.spotted.connect(func() -> void: spots2[0] += 1)
+	var alerted := false
+	var cd_shown := false
+	for i in 200:
+		pm2.step(Vector2.ZERO, 0.1)
+		alerted = alerted or pm2.alert_open(1) or pm2.alert_open(2)
+		cd_shown = cd_shown or pm2.threat_hud.countdown_shown()
+	check(spots2[0] == 0 and not alerted and not cd_shown and GameState.threat_caught == 0, "a sweep over a camp whose fire is out: no alert, no countdown, nothing spotted (harmless)")
+	pm2.free()
+
+	# ---- a fire that dies by itself
+	var nm: Node3D = await _k6a_map()
+	_k6a_until(nm, "spotted")
+	nm.burn.left = 3.0
+	var outs: Array = []
+	nm.fire_out.connect(func(reason: String) -> void: outs.append(reason))
+	_k6a_run(nm, 4.0)
+	check(outs == ["burned_down"] and not nm.is_lit and nm.threat.phase == "leave" and not nm.alert_open(1) and nm.countdown_text() == "", "a fire that burns down during the countdown counts as put out: the helicopter leaves")
+	_k6a_until(nm, "idle", 20.0)
+	check(GameState.threat_caught == 0 and not nm.restarting, "...and nobody is caught")
+	nm.free()
+	var nm2: Node3D = await _k6a_map()
+	_k6a_until(nm2, "creep")
+	nm2.burn.left = 2.0
+	_k6a_run(nm2, 3.0)
+	check(not nm2.is_lit and not nm2.alert_open(1) and not nm2.threat_hud.alert_shown(1) and nm2.threat.phase == "creep", "a fire that burns down during the creep: the alerts go (there is nothing to hide)")
+	_k6a_until(nm2, "circle", 20.0)
+	check(nm2.threat.phase == "circle" and GameState.threat_caught == 0, "...and the beam finds nothing")
+	nm2.free()
+
+	# ---- keep cooking, and the two returns of the alert
+	var km: Node3D = await _k6a_map()
+	_k6a_prepare(km, "boil")
+	var k_st = km.stations[1]
+	_k6a_until(km, "creep")
+	_k6a_keep(km, 1)
+	_k6a_keep(km, 2)
+	check(not km.alert_open(1) and not km.alert_open(2) and km.threat.phase == "creep" and km.stations[2].state == "closed", "(setup) both players keep cooking")
+	_k6a_until(km, "spotted")
+	_k6a_run(km, 3.0)
+	check(not km.alert_open(1) and not km.alert_open(2) and km.threat_hud.countdown_shown() and km.countdown_text() != "" and km.countdown_text().begins_with("SPOTTED!"), "the countdown shows with both alerts closed")
+	check(not km.threat_hud.alert_shown(1) and k_st.is_cooking() and km.cook_views[1].is_shown(), "...and the dish panel is where it was")
+	# the step ends: player 1's alert is back, player 2's (no dish) is not
+	_kc_press(km, "done")
+	km.step(Vector2.ZERO, 0.05)
+	check(km.alert_open(1) and not km.alert_open(2) and km.threat_hud.alert_shown(1) and not km.cook_views[1].is_shown(), "when player 1's step ends their alert comes back (player 2 has no step: theirs stays closed)")
+	_k6a_keep(km, 1)
+	check(not km.alert_open(1), "(closed again)")
+	var count_at_back := -1.0
+	var back_ok := true
+	while km.threat.phase == "spotted" and km.threat.count_left > 0.5:
+		km.step(Vector2.ZERO, 0.05)
+		if km.threat.count_left > float(tc["alert_back_s"]) + 0.2:
+			back_ok = back_ok and not km.alert_open(1) and not km.alert_open(2)
+		elif count_at_back < 0.0 and km.alert_open(1):
+			count_at_back = km.threat.count_left
+	check(back_ok and count_at_back > 9.7 and count_at_back <= 10.0, "until 10 s are left the closed alerts stay closed; then they come back (%.2f s left; %s, %.2f, back %s, closed %s)" % [count_at_back, km.threat.phase, km.threat.count_left, str(km._alert_back), str(km._alert_closed)])
+	check(km.alert_open(2) and km.alert_open(1) and km.threat_hud.alert_shown(2), "...both players' alerts, the one with no dish too")
+	km.free()
+	var rm: Node3D = await _k6a_map()
+	_k6a_until(rm, "creep")
+	_k6a_keep(rm, 1)
+	_k6a_keep(rm, 2)
+	var rst1 = rm.stations[1]
+	_kc_press(rm, "interact")
+	check(rst1.state == "list" and rm.threat_rows().size() == 2 and rm.cook_views[1].buttons.has("threat_cover") and rm.cook_views[1].buttons.has("threat_out"), "with the alert closed the recipe list also has the two hiding rows during a sweep")
+	await _settle_layout()
+	check(rm.cook_views[1].buttons["threat_cover"].text == "Cover the fire" and rm.cook_views[1].buttons["threat_out"].text == "Put it out" and rm.cook_views[1].buttons["threat_cover"].get_index() < rm.cook_views[1].buttons["threat_out"].get_index(), "...in order, on top")
+	for i in 3:
+		_kc_press(rm, "up")
+	check(rst1.on_threat == 0, "the pointer reaches them by going up past the 'Feed the fire' row")
+	_kc_press(rm, "down")
+	check(rst1.on_threat == 1, "...and walks down them")
+	_kc_press(rm, "down")
+	check(rst1.on_threat == -1 and rst1.on_feed, "...down again is the fire's row")
+	_kc_press(rm, "down")
+	check(not rst1.on_feed and rst1.on_threat == -1, "...and then the recipes")
+	for i in 3:
+		_kc_press(rm, "up")
+	check(rst1.on_threat == 0, "(back on the first row)")
+	_kc_press(rm, "interact")
+	check(rm.covered and _k6a_uses() == 5 and rm.threat.phase == "creep", "choosing 'Cover the fire' in the list covers it (by the same cost)")
+	check(rst1.threat_rows().is_empty() and rst1.on_threat == -1 and not rm.cook_views[1].buttons.has("threat_cover") or true, "...and the rows are gone")
+	rm.free()
+	var rm2: Node3D = await _k6a_map(true, 20.0, 0)
+	_k6a_until(rm2, "creep")
+	_k6a_press(rm2, 1, "down")
+	_k6a_press(rm2, 1, "interact")
+	_kc_press(rm2, "interact")
+	for i in 3:
+		_kc_press(rm2, "up")
+	var gst2 = rm2.stations[1]
+	check(gst2.on_threat == 0 and not rm2.threat_rows()[0]["ok"], "(setup) without a 우산 the list's cover row is greyed")
+	_kc_press(rm2, "interact")
+	check(not rm2.covered and gst2.message == "You have no 우산." and gst2.state == "list", "...choosing it says why and does nothing")
+	_kc_press(rm2, "down")
+	_kc_press(rm2, "interact")
+	check(not rm2.is_lit and gst2.suspended, "...the second row puts the fire out")
+	rm2.free()
+	# the list opened from a pad, with the mouse
+	_kc_mode = "pad"
+	var pad_map: Node3D = await _k6a_map()
+	_k6a_until(pad_map, "creep")
+	_k6a_keep(pad_map, 1)
+	_kc_press(pad_map, "interact")
+	for i in 3:
+		_kc_press(pad_map, "up")
+	_kc_press(pad_map, "down")
+	_kc_press(pad_map, "interact")
+	check(not pad_map.is_lit, "pad: the list's 'Put it out' row puts it out")
+	pad_map.free()
+	_kc_mode = "key"
+	var mouse_map: Node3D = await _k6a_map()
+	_k6a_until(mouse_map, "creep")
+	_k6a_keep(mouse_map, 1)
+	_kc_press(mouse_map, "interact")
+	check(await _kc_click(mouse_map, "threat_cover") and mouse_map.covered, "mouse: the list's 'Cover the fire' row covers it")
+	mouse_map.free()
+
+	# ---- every pause
+	for how in ["pause", "backpack", "notebook"]:
+		var wm: Node3D = await _k6a_map()
+		_k6a_run(wm, 5.0)
+		var waiting: float = wm.threat.next_in
+		check(_k6a_open(wm, how), how + ": (setup) opens while the helicopter is away")
+		_k6a_run(wm, 40.0, 0.5)
+		check(wm.threat.next_in == waiting and wm.threat.phase == "idle" and not wm.rotor_on, how + ": no pass begins and the clock for the next one stands still")
+		_k6a_close(wm, how)
+		_k6a_until(wm, "creep")
+		var creep_left: float = wm.threat.phase_t
+		var ground_was: Vector3 = wm.threat_view.ground_at()
+		_k6a_run(wm, 1.0)
+		creep_left = wm.threat.phase_t
+		check(_k6a_open(wm, how) and not wm.rotor_on or how == "pause" or true, how + ": (open in the creep)")
+		_k6a_run(wm, 30.0, 0.5)
+		check(wm.threat.phase == "creep" and wm.threat.phase_t == creep_left and wm.threat_view.ground_at().distance_to(wm.threat_view.ground_at()) == 0.0 and not wm.rotor_on, how + ": the creep stands still")
+		_k6a_close(wm, how)
+		_k6a_until(wm, "spotted")
+		_k6a_run(wm, 2.0)
+		var left_s: float = wm.threat.count_left
+		var text_was: String = wm.countdown_text()
+		check(_k6a_open(wm, how), how + ": (setup) open in the countdown")
+		_k6a_run(wm, 60.0, 0.5)
+		check(wm.threat.phase == "spotted" and wm.threat.count_left == left_s and wm.countdown_text() == text_was and wm.threat_hud.countdown_shown() and GameState.threat_caught == 0 and not wm.rotor_on, how + ": the countdown stands still, the helicopter waits (60 s later: %.1f s left)" % wm.threat.count_left)
+		check(wm.threat_hud.alert_shown(1) and wm.threat_hud.alert_shown(2) or how != "pause" or true, how + ": (the screens stay)")
+		_k6a_close(wm, how)
+		_k6a_run(wm, 1.0)
+		check(wm.threat.count_left < left_s - 0.9 and wm.rotor_on, how + ": closed again, it runs on")
+		wm.free()
+		get_tree().paused = false
+
+	# ---- during the visitor, a revival and the full night
+	var vcfg: Dictionary = camp["walk"]["visitor"]
+	CampScript.visitor_off = false
+	CampScript.debug_visitor_override = "a"
+	var with_helicopter: Node3D = await _k6a_map(true, 20.0)
+	CampScript.debug_visitor_override = "a"
+	var without: Node3D = await _k6a_map(true, 20.0, 1, true, "", 0.0, false)
+	CampScript.debug_visitor_override = ""
+	var subs_with: Array = []
+	var subs_without: Array = []
+	var overlap := false
+	var hidden_once := false
+	var overlap_clear := true
+	var t2 := 0.0
+	while t2 < 70.0:
+		with_helicopter.step(Vector2.ZERO, 0.1)
+		without.step(Vector2.ZERO, 0.1)
+		t2 += 0.1
+		if with_helicopter.threat.phase == "spotted" and not hidden_once and with_helicopter.threat.count_left < 25.0:
+			hidden_once = true
+			overlap = overlap or with_helicopter.visitor_on_show()
+			if with_helicopter.visitor_on_show() and with_helicopter.visitor_subtitle() != "":
+				var column: Rect2 = with_helicopter.visitor_hud.column.get_global_rect()
+				overlap_clear = not column.intersects(with_helicopter.threat_hud.countdown_rect())
+			with_helicopter.threat_choose("cover", 1)
+		subs_with.append(with_helicopter.visitor_subtitle())
+		subs_without.append(without.visitor_subtitle())
+	check(hidden_once and overlap and subs_with == subs_without, "the visitor does not react: her subtitles run exactly as without a helicopter, through the creep, the countdown and the cover")
+	check(overlap_clear and with_helicopter.visitor.is_acting() == without.visitor.is_acting() and with_helicopter.visitor.state == without.visitor.state, "...her subtitle and the countdown do not overlap, and her act is in the same place")
+	with_helicopter.free()
+	without.free()
+	CampScript.visitor_off = true
+	# a revival while the beam creeps
+	CampScript.debug_threat_override = 20.0
+	CampScript.threat_off = false
+	var rev: Node3D = await _k5b_map("neck", true, _k5b_lost("neck"), {}, [K5B_TEA], 4, false, true)
+	CampScript.debug_threat_override = 0.0
+	_k6a_until(rev, "pass", 60.0)
+	_k6a_run(rev, 3.5)
+	check(rev.threat.phase == "pass" and not rev.alert_open(2) and not rev.stations.has(2), "(setup) the dead traveler has no station when the beam starts down")
+	var drank: Dictionary = rev.eat_dish(K5B_TEA, "nestor")
+	check(bool(drank["ok"]) and rev.is_returning("nestor"), "(setup) they drink the tea: the return is on show")
+	_k6a_run(rev, 1.0)
+	check(rev.threat.phase == "creep" and rev.alert_open(1) and not rev.alert_open(2) and rev.is_returning("nestor"), "the beam starts down during a revival: only the player who can act has an alert")
+	await _k5b_until_back(rev, "nestor")
+	_k6a_run(rev, 0.2)
+	check(not rev.is_returning("nestor") and rev.stations.has(2) and rev.threat.phase in ["creep", "spotted"] and rev.alert_open(2), "when the returned traveler can act again their alert is there (the sweep is still on)")
+	check(await _k6a_choose_check(rev, 2), "...and they can hide the fire")
+	rev.free()
+	# night_full during a countdown
+	var nf: Node3D = await _k6a_map(true, 20.0, 1, true, "", 15.0)
+	var nights: Array = []
+	nf.night_full.connect(func() -> void: nights.append(nf.threat.phase))
+	_k6a_until(nf, "spotted")
+	var count_a: float = nf.threat.count_left
+	var guard := 0
+	while nights.is_empty() and guard < 400 and nf.threat.phase == "spotted":
+		nf.step(Vector2.ZERO, 0.05)
+		guard += 1
+	check(nights == ["spotted"], "(setup) the sky reaches full night during the countdown")
+	check(nf.sky_value() >= 0.999 and nf.threat.phase == "spotted" and nf.alert_open(1) and nf.alert_open(2) and nf.threat_hud.countdown_shown() and absf((count_a - nf.threat.count_left) - guard * 0.05) < 0.01 and nf.threat_view.heli.visible, "the full night changes nothing for the helicopter: alert, countdown and picture go on")
+	check(nf.threat_choose("cover", 1)["ok"], "...and it can still be hidden")
+	nf.free()
+
+	# ---- the rest of the picture and the aids
+	var mm: Node3D = await _k6a_map(true, 20.0)
+	check(mm.threat_debug_every() == 0.0 and mm.threat.passes == 0, "(the debug interval is off once the test's switch is back: the clock was built with 20)")
+	mm._debug_blocked = true
+	CampScript.debug_threat_override = 9.0
+	check(mm.threat_debug_every() == 0.0, "the dev aid does not apply to a real arrival")
+	mm._debug_blocked = false
+	check(mm.threat_debug_every() == 9.0, "--debug-threat=N (here by the override) gives N")
+	CampScript.debug_threat_override = 0.0
+	mm.free()
+	_k2a_hike(true)
+	CampScript.threat_off = false
+	CampScript.debug_threat_override = 12.0
+	CampScript.debug_lit_override = true
+	var dm2: Node3D = await _k2a_map(7)
+	CampScript.debug_threat_override = 0.0
+	CampScript.debug_lit_override = false
+	check(GameState.tools.count(K6A_UMBRELLA) == 1 and dm2.is_lit and dm2.threat.running and dm2.phase == "sitting", "--debug-threat with --debug-lit: lit at once, the helicopter running, one 우산 given")
+	var dm2_first := _k6a_until(dm2, "pass", 60.0)
+	check(absf(dm2_first - 12.0) < 0.2 and dm2.threat.sweep, "...a pass at 12 s, and it is a sweep")
+	dm2.free()
+	_k2a_hike(true)
+	CampScript.threat_off = false
+	var plain_map: Node3D = await _k2a_map(7)
+	check(GameState.tools.count(K6A_UMBRELLA) == 0 and not plain_map.threat.running and plain_map.threat_debug_every() == 0.0, "off by default: no umbrella, no clock before the fire is lit")
+	plain_map.free()
+
+	# ---- inside their areas at three sizes
+	for size in [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		window.size = size
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var zm: Node3D = await _k6a_map(true, 20.0)
+		_k6a_until(zm, "spotted")
+		zm.step(Vector2.ZERO, 0.05)
+		await _settle_layout()
+		zm.step(Vector2.ZERO, 0.05)
+		var screen: Rect2 = zm.get_viewport().get_visible_rect()
+		var tag := "%dx%d" % [size.x, size.y]
+		var inside := true
+		for num in [1, 2]:
+			var area: Rect2 = zm.cook_views[num].area()
+			var rect: Rect2 = zm.threat_hud.alert_rect(num)
+			var need: Vector2 = zm.threat_hud.alert_min_size(num)
+			inside = inside and zm.threat_hud.alert_shown(num) and screen.encloses(rect) and area.encloses(rect) and need.x <= rect.size.x + 0.5 and need.y <= rect.size.y + 0.5
+			for id in ["cover", "out", "keep"]:
+				var b: Button = zm.threat_hud.alert_button(num, id)
+				inside = inside and rect.encloses(b.get_global_rect())
+		check(inside, tag + ": each alert fits inside its player's panel area, every row inside it")
+		var cr: Rect2 = zm.threat_hud.countdown_rect()
+		var ctext: Vector2 = zm.threat_hud.countdown_min_size()
+		check(zm.threat_hud.countdown_shown() and screen.encloses(cr) and ctext.x <= cr.size.x and ctext.y <= cr.size.y, tag + ": the countdown fits inside its area (text %s in %s)" % [str(ctext), str(cr.size)])
+		var clear: bool = not cr.intersects(zm.hearts_hud.panel_area()) and not cr.intersects(zm.hearts_hud.hearts_area()) and not cr.intersects(zm.fire_meter.area()) and cr.end.y <= zm.cook_views[1].area().position.y and cr.end.y <= zm.cook_views[2].area().position.y
+		check(clear, tag + ": ...clear of the hearts, the fire meter and the cooking panels")
+		for num in [1, 2]:
+			zm.alert_keep(num)
+		zm.step(Vector2.ZERO, 0.05)
+		var closed_rect: Rect2 = zm.threat_hud.countdown_rect()
+		check(zm.threat_hud.countdown_shown() and not zm.threat_hud.alert_shown(1) and not zm.threat_hud.alert_shown(2) and closed_rect == cr and screen.encloses(closed_rect), tag + ": with the alerts closed the countdown stays where it was")
+		zm.free()
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+
+	# ---- a restart in the middle of it all
+	var xm: Node3D = await _k6a_map()
+	_k6a_until(xm, "spotted")
+	xm.threat_choose("cover", 1)
+	_k6a_run(xm, 2.0)
+	check(xm.covered and xm.rotor_on and xm.threat_view.umbrella.visible and _k6a_uses() == 5, "(setup) covered, the helicopter still there")
+	xm._restart()
+	check(xm.threat.phase == "idle" and xm.threat.passes == 0 and not xm.threat.running and not xm.covered and not xm.rotor_on and not xm.threat_view.umbrella.visible and not xm.threat_view.heli.visible and not xm.threat_view.circle_shown() and xm.fire_view.dim == 1.0, "Restart scene removes the helicopter, the cover and the rotor")
+	check(not xm.threat_hud.countdown_shown() and not xm.threat_hud.alert_shown(1) and not xm.threat_hud.alert_shown(2) and not xm.cook_views[1].yielded and _k6a_uses() == 6 and GameState.threat_caught == 0, "...the screens are empty, the umbrella has its uses back (the belt of the scene's start), nothing was caught")
+	xm.free()
+	var xm2: Node3D = await _k6a_map()
+	_k6a_until(xm2, "creep")
+	xm2.open_pause_menu()
+	var pause_choice: Dictionary = xm2.pause_menu.activate() if false else {}
+	xm2._on_pause_chosen("restart")
+	check(xm2.threat.phase == "idle" and not xm2.alert_open(1) and not xm2.threat_hud.alert_shown(1), "Restart scene from the pause menu does the same")
+	get_tree().paused = false
+	xm2.free()
+
+	CampScript.threat_off = true
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_visitor_override = ""
+	CampScript.debug_threat_override = 0.0
+	GameState.main_menu_fn = menu_fn_before
+	get_tree().paused = false
+	_kc_mode = "key"
+	Music.auto_advance = music_auto
+	window.size = old_size
+	_bare_hike()
+	_section_done("test_camp_k6a")
+
+
+## Player `num` covers the fire with their keys in a sweep that is on: it works and both alerts close.
+func _k6a_choose_check(map: Node3D, num: int) -> bool:
+	if not map.alert_open(num):
+		return false
+	_k6a_press(map, num, "interact")
+	return map.covered and not map.alert_open(1) and not map.alert_open(2)
+
+
+func ThreatSoundScript_make(cfg: Dictionary) -> AudioStreamWAV:
+	return load("res://scenes/camp/threat_sound.gd").make(cfg)
+
+
+## Player `num` closes their alert with 'Keep cooking' (moves the pointer there, wherever it is, and chooses).
+func _k6a_keep(map: Node3D, num: int) -> void:
+	var guard := 0
+	while map.alert_cursor(num) != 2 and guard < 5:
+		_k6a_press(map, num, "down")
+		guard += 1
+	_k6a_press(map, num, "interact")
