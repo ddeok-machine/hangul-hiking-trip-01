@@ -82,6 +82,13 @@ func is_busy() -> bool:
 	return phase != IDLE
 
 
+## Dev aid (K6b-1, --debug-punish): the helicopter hangs over the camp as if it had caught the fire. No signal, nothing
+## counted; the clock stands still from here until reset().
+func force_caught() -> void:
+	if phase != CAUGHT:
+		_enter(CAUGHT)
+
+
 ## True while the beam creeps or rests on the fire waiting to be hidden or to catch: the alert is on.
 func is_sweep_live() -> bool:
 	return phase == CREEP or phase == SPOTTED

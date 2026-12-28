@@ -78,6 +78,15 @@ extends Node3D
 ## (data), costs a use and freezes both dishes and the burn clock; putting the fire out is put_out(). At 0 the fire is
 ## caught: GameState.threat_caught counts it and, for now, a placeholder fades and restarts the scene (K6b).
 ## --debug-threat=N: a pass every N s, each a sweep, and one umbrella.
+##
+## K6b-1: being caught. GameState.threat_caught picks the punishment (data camp.walk.threat.punishments: the 1st catch the
+## first, the 2nd the second, the 3rd and every later one the last) and the shared cutscene player (cutscene.gd the beats,
+## cutscene_hud.gd the spoken line) plays it: controls locked, the panels, the alert and the countdown gone, the dishes
+## dropped, the sky clock, the burn clock and the helicopter's clock stopped; the pause menu still works and freezes it.
+## Holding interact or cancel (either player) skips to the fade. Every show ends in a fade and the normal scene restart.
+## The arrest (arrest_view.gd) is the first; the gun and the nuke only speak their line while the helicopter stays
+## overhead (K6b-2, K6b-3). The visitor takes no part. --debug-punish=arrest|gun|nuke: that punishment starts 3 s after the
+## lit fire is reached, without counting.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -116,6 +125,9 @@ const Threat := preload("res://scenes/camp/threat.gd")
 const ThreatView := preload("res://scenes/camp/threat_view.gd")
 const ThreatHud := preload("res://scenes/camp/threat_hud.gd")
 const ThreatSound := preload("res://scenes/camp/threat_sound.gd")
+const Cutscene := preload("res://scenes/camp/cutscene.gd")
+const CutsceneHud := preload("res://scenes/camp/cutscene_hud.gd")
+const ArrestView := preload("res://scenes/camp/arrest_view.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const SEED_KEY := "camp"
@@ -131,6 +143,7 @@ const BURN_ARG := "--debug-burn"
 const RECIPES_ARG := "--debug-recipes"
 const DISHES_ARG := "--debug-dishes"
 const THREAT_ARG := "--debug-threat"
+const PUNISH_ARG := "--debug-punish"
 ## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
 ## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
 const WALK := "walk"
@@ -163,6 +176,8 @@ static var eat_offer_off := false
 static var threat_off := false
 ## Set by tests: > 0 acts as --debug-threat=N.
 static var debug_threat_override := 0.0
+## Set by tests: "arrest", "gun" or "nuke" acts as --debug-punish=<that>.
+static var debug_punish_override := ""
 ## Set by tests: act as --debug-dishes.
 static var debug_dishes_override := false
 ## Set by tests: act as --debug-dead=<this cause> (head, neck, belly or bleed_out).
@@ -237,7 +252,17 @@ var _alert_watch: Dictionary = {}  ## player number -> the step they were on whe
 var _alert_cursor: Dictionary = {}  ## player number -> the row their pointer is on
 var _alert_back := false  ## the alert came back for the last of the countdown
 var _alert_swallow: Dictionary = {}  ## player number -> the frame in which their alert went because of the other's choice (their press that frame is lost)
-var _caught_left := 0.0  ## the placeholder after a caught fire: seconds until the scene restarts
+var punishing := false  ## K6b-1: a punishment is on show (controls locked, the clocks stopped)
+var punish_id := ""  ## which one ("arrest", "gun", "nuke")
+var cutscene  ## Cutscene: the shared player (null until a punishment began)
+var cut_hud  ## CutsceneHud
+var arrest_view  ## ArrestView
+var punish_player: AudioStreamPlayer  ## the spoken line (SFX bus)
+var punish_voice_started: Array[String] = []  ## ids of the voice files that were started
+var _cut_held: Dictionary = {}  ## action -> true while a skip key (interact or cancel, either player) is held
+var _punish_left := -1.0  ## --debug-punish: seconds until it starts (-1: not asked, or done)
+var _punish_waiting := false  ## --debug-punish: the 3 s have not begun (the lit fire is not reached yet)
+var _punish_want := ""  ## ...and which one (read once, when the scene is built)
 var _threat_dt := 0.0  ## seconds the picture has not seen (the step adds its delta)
 var _cuts_due: Dictionary = {}  ## id -> seconds until the cuts are worked out again (a part is still growing back)
 var lit_once := false  ## the fire has been lit at least once (it may be out now)
@@ -410,6 +435,8 @@ func _ready() -> void:
 	GameState.traveler_downed.connect(_on_traveler_downed)
 	_sync_downed()
 	update_camera(0.0, true)
+	_punish_want = debug_punish()
+	_punish_waiting = _punish_want != ""
 	if debug_lit_on() and not _debug_blocked:
 		_start_debug_lit()
 	_refresh_texts()
@@ -432,6 +459,7 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	_track_skip(event)
+	_track_cut_hold(event)
 	if event.is_action_pressed("pause"):
 		open_pause_menu()
 		get_viewport().set_input_as_handled()
@@ -498,44 +526,12 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_downed()  # first: control goes to a standing traveler before anybody is driven
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
 	_threat_dt += delta
-	_tick_caught(delta)
 	_sync_freeze()
 	if not restarting and menus_closed:
-		dizzy.tick(delta, true)
-		_apply_dizzy()
-		if phase == WALK:
-			if is_coop():  # two players: each drives their own traveler, if it stands (a dead one's player does nothing)
-				if can_act(p_ids[0]):
-					travelers[p_ids[0]].drive(input, delta)
-				if can_act(p_ids[1]):
-					travelers[p_ids[1]].drive(input2, delta)
-			else:
-				if not GameState.is_downed(GameState.controlled):
-					player.drive(input, delta)
-				if can_act(GameState.partner_of(GameState.controlled)):
-					partner.follow(player.global_position, float(config["partner_stop_distance"]), delta)
+		if punishing:
+			_tick_punishment(delta)  # (K6b-1: only the show runs: no clock of the camp does)
 		else:
-			_tick_lit(delta)
-		_tick_revive(delta)
-		_tick_visitor(delta)
-		_tick_threat(delta)
-		_tick_returns(delta)
-		for id in views:
-			views[id].advance(delta)
-		_tick_cuts(delta)
-		line_left = maxf(line_left - delta, 0.0)
-		fuel.tick(delta, GameState.tools)
-		_sync_suspension()
-		for num in stations:
-			stations[num].tick(delta)
-		_tick_glint(delta)
-		if is_lit:
-			fire_view.advance(delta)
-			if not covered:  # (an umbrella over the fire holds the burn clock)
-				burn.advance(delta)  # (at 0 this calls put_out)
-		if sky_clock.running:
-			sky_clock.advance(delta)
-			_apply_sky()
+			_tick_world(input, delta, input2)
 	_sync_downed()
 	_tick_trail()
 	_apply_sway()
@@ -549,8 +545,49 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_cook()
 	_sync_visitor()
 	_sync_threat()
+	_sync_cutscene()
 	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
+
+
+## The camp's own clocks and people for `delta` seconds (everything but a punishment's show).
+func _tick_world(input: Vector2, delta: float, input2: Vector2) -> void:
+	dizzy.tick(delta, true)
+	_apply_dizzy()
+	if phase == WALK:
+		if is_coop():  # two players: each drives their own traveler, if it stands (a dead one's player does nothing)
+			if can_act(p_ids[0]):
+				travelers[p_ids[0]].drive(input, delta)
+			if can_act(p_ids[1]):
+				travelers[p_ids[1]].drive(input2, delta)
+		else:
+			if not GameState.is_downed(GameState.controlled):
+				player.drive(input, delta)
+			if can_act(GameState.partner_of(GameState.controlled)):
+				partner.follow(player.global_position, float(config["partner_stop_distance"]), delta)
+	else:
+		_tick_lit(delta)
+	_tick_revive(delta)
+	_tick_visitor(delta)
+	_tick_threat(delta)
+	_tick_returns(delta)
+	for id in views:
+		views[id].advance(delta)
+	_tick_cuts(delta)
+	line_left = maxf(line_left - delta, 0.0)
+	fuel.tick(delta, GameState.tools)
+	_sync_suspension()
+	for num in stations:
+		stations[num].tick(delta)
+	_tick_glint(delta)
+	if is_lit:
+		fire_view.advance(delta)
+		if not covered:  # (an umbrella over the fire holds the burn clock)
+			burn.advance(delta)  # (at 0 this calls put_out)
+	if sky_clock.running:
+		sky_clock.advance(delta)
+		_apply_sky()
+	_tick_debug_punish(delta)
 
 
 # ---- Dev aids ----
@@ -807,7 +844,7 @@ func prompt_text(num := 0) -> String:
 
 ## The line on show: after placing the pot, or after a note went to the notebook ("" once its seconds are over).
 func line_text() -> String:
-	return _line_text if line_left > 0.0 else ""
+	return _line_text if line_left > 0.0 and not punishing else ""
 
 
 func _show_line(text: String, seconds: float) -> void:
@@ -969,7 +1006,7 @@ func _make_station(num: int) -> void:
 
 ## True while player `num`'s station may be used: seated at the burning fire, a traveler who can act.
 func station_allowed(num: int) -> bool:
-	return stations.has(num) and phase == SITTING and is_lit and not restarting and can_act(actor_of(num))
+	return stations.has(num) and phase == SITTING and is_lit and not restarting and not punishing and can_act(actor_of(num))
 
 
 ## Suspends the stations that may not be used now (a downed player's, or all of them while the fire is out
@@ -982,7 +1019,7 @@ func _sync_suspension() -> void:
 ## Input for the stations: one verb per press of that player's own keys. Every station listens to its own
 ## player's actions and to no one else's, so two players cook side by side without crossing.
 func _cook_input(event: InputEvent) -> bool:
-	if restarting or pause_menu.is_open or backpack.is_open:
+	if restarting or punishing or pause_menu.is_open or backpack.is_open:
 		return false
 	_sync_suspension()
 	for num in stations:
@@ -1103,10 +1140,7 @@ func _build_visitor() -> void:
 
 ## The subtitle language the seller uses ("en": the English one, "ko": the Korean one), from the data's path.
 func visitor_lang() -> String:
-	var node: Variant = Content.mountain(GameState.game_id)
-	for key in config["visitor"]["lang_from"]:
-		node = (node as Dictionary).get(key, {}) if node is Dictionary else {}
-	return "ko" if node is String and node == "ko" else "en"
+	return _lang_at(config["visitor"]["lang_from"])
 
 
 ## The line on show as the subtitle ("" when none): the stage direction in the language of the setting.
@@ -1135,7 +1169,7 @@ func _tick_visitor(delta: float) -> void:
 func _sync_visitor() -> void:
 	if visitor == null:
 		return
-	var acting: bool = is_lit and visitor.is_acting() and not restarting
+	var acting: bool = is_lit and visitor.is_acting() and not restarting and not punishing
 	var hint := ""
 	if acting and visitor.can_skip() and phase == SITTING:
 		var skip: Dictionary = config["visitor"]["skip"]
@@ -1323,7 +1357,7 @@ func threat_exposed() -> bool:
 
 ## True while a sweep's beam creeps or rests and the fire is there to be hidden: the hiding choices are open.
 func threat_hiding_open() -> bool:
-	return threat != null and threat.is_sweep_live() and threat_exposed() and not restarting
+	return threat != null and threat.is_sweep_live() and threat_exposed() and not restarting and not punishing
 
 
 ## The two hiding choices as rows: {id, text, ok, reason} ([] when they are not open).
@@ -1410,7 +1444,7 @@ func _uncover() -> void:
 func _sync_freeze() -> void:
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
 	for num in stations:  # (a menu, a restart or an umbrella over the fire freezes the gauge, the cues and the stones' heat)
-		stations[num].set_frozen(not menus_closed or restarting or covered)
+		stations[num].set_frozen(not menus_closed or restarting or punishing or covered)
 
 
 func _tick_threat(delta: float) -> void:
@@ -1455,30 +1489,8 @@ func _on_threat_left() -> void:
 
 func _on_threat_caught() -> void:
 	GameState.threat_caught += 1
-	var k: Dictionary = threat_cfg["caught"]
-	restarting = true  # (nothing goes on; the placeholder shows, the screen fades, the scene restarts)
-	_caught_left = float(k["show_s"]) + float(k["fade_s"])
-	_sync_freeze()
-	threat_hud.show_caught(String(k["text"]), true)
-	_sync_threat()
+	begin_punishment(punishment_for(GameState.threat_caught))
 	caught.emit()
-
-
-## K6a placeholder: "Caught." for show_s, then the fade to black over fade_s, then Restart scene (K6b replaces it).
-func _tick_caught(delta: float) -> void:
-	if _caught_left <= 0.0:
-		return
-	var k: Dictionary = threat_cfg["caught"]
-	_caught_left -= delta
-	var fade_s := maxf(float(k["fade_s"]), 0.001)
-	if _caught_left <= fade_s:
-		threat_hud.show_caught("", false)
-		fade_rect.color.a = 1.0 - clampf(_caught_left / fade_s, 0.0, 1.0)
-	if _caught_left <= 0.0:
-		_caught_left = 0.0
-		fade_rect.color.a = 1.0
-		_restart()
-		restarting = get_tree().current_scene == self  # (a reload is on its way; else the scene goes on)
 
 
 ## Restart scene: the helicopter and all it did are gone.
@@ -1487,7 +1499,6 @@ func _threat_clear() -> void:
 		return
 	threat.reset()
 	covered = false
-	_caught_left = 0.0
 	if fire_view != null:
 		fire_view.set_dim(1.0)
 	threat_view.hide_all()
@@ -1500,8 +1511,295 @@ func _threat_clear() -> void:
 	_alert_back = false
 	for num in cook_views:
 		cook_views[num].yielded = false
-	threat_hud.show_caught("", false)
 	threat_hud.refresh({})
+
+
+# ---- The punishments (K6b-1) ----
+
+## The cutscene data (camp.walk.threat.cutscene); {} when the mountain has none.
+func cutscene_cfg() -> Dictionary:
+	return (config.get("threat", {}) as Dictionary).get("cutscene", {})
+
+
+## The punishment of the `count`th time the fire was caught: the data's list in order, the last one for every later catch.
+func punishment_for(count: int) -> String:
+	var list: Array = config["threat"]["punishments"]
+	return String(list[clampi(count, 1, list.size()) - 1])
+
+
+## --debug-punish=arrest|gun|nuke: that punishment ("" when not asked, a real arrival, or the word is none of the data's).
+func debug_punish() -> String:
+	if _debug_blocked or config.get("threat", {}).is_empty():
+		return ""
+	var list: Array = config["threat"]["punishments"]
+	if debug_punish_override != "":
+		return debug_punish_override if list.has(debug_punish_override) else ""
+	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if arg.begins_with(PUNISH_ARG + "="):
+			var text: String = arg.substr(PUNISH_ARG.length() + 1)
+			if list.has(text):
+				return text
+			push_error("%s needs one of %s (got '%s'): ignored" % [PUNISH_ARG, ", ".join(PackedStringArray(list)), text])
+	return ""
+
+
+## --debug-punish: debug_wait_s after the lit fire is reached (seated at it) the punishment starts, uncounted.
+func _tick_debug_punish(delta: float) -> void:
+	if not _punish_waiting or restarting or punishing or not is_lit or phase != SITTING:
+		return
+	if _punish_left < 0.0:
+		_punish_left = float(cutscene_cfg()["debug_wait_s"])
+	_punish_left -= delta
+	if _punish_left <= 0.0:
+		_punish_waiting = false
+		_punish_left = -1.0
+		begin_punishment(_punish_want)
+
+
+## Starts punishment `id` ("arrest", "gun" or "nuke"): the controls lock, the panels and the alert go, the dishes are dropped,
+## the clocks stop and the show plays; it ends in the fade and Restart scene. False if one is on already, the fire is not
+## lit, or the data has no such show. It does not count (GameState.threat_caught is the caller's).
+func begin_punishment(id: String) -> bool:
+	var cfg := cutscene_cfg()
+	if cfg.is_empty() or punishing or restarting or not is_lit or not (config["threat"]["punishments"] as Array).has(id):
+		return false
+	_ensure_cutscene()
+	punishing = true
+	punish_id = id
+	_stop_voice()  # (the visitor's voice: she takes no part)
+	_skip_hold.clear()
+	_cut_held.clear()
+	_complete_returns()
+	_force_sitting()
+	if threat != null:
+		threat.force_caught()  # (a real catch is there already: the helicopter stays overhead for the dev aid too)
+	for num in stations:  # (the dishes are dropped: the scene start's backpack comes back with the restart)
+		stations[num].reset()
+	pool.clear()
+	line_left = 0.0
+	if id == "arrest":
+		arrest_view.begin(arrest_plan())
+	cutscene = Cutscene.new(cfg, cfg["lines"], Callable(self, "_cut_length"))
+	cutscene.beat_started.connect(_on_cut_beat)
+	cutscene.line_started.connect(_on_cut_line)
+	cutscene.line_ended.connect(_on_cut_line_end)
+	cutscene.start(cfg["shows"][id]["beats"])
+	_sync_freeze()
+	_sync_cook()
+	_sync_threat()
+	_refresh_texts()
+	return true
+
+
+## The nodes a show needs, made the first time one begins.
+func _ensure_cutscene() -> void:
+	if cut_hud != null:
+		return
+	var cfg := cutscene_cfg()
+	cut_hud = CutsceneHud.new()
+	add_child(cut_hud)
+	cut_hud.setup(cfg["subtitle"])
+	punish_player = AudioStreamPlayer.new()
+	punish_player.name = "Punish"
+	punish_player.bus = Settings.BUS_SFX
+	add_child(punish_player)
+	arrest_view = ArrestView.new()
+	add_child(arrest_view)
+	arrest_view.setup(cfg["shows"]["arrest"], fire_at, {"travelers": travelers, "views": views, "stand": Callable(self, "_stand"), "trail": Callable(self, "_drag_spot")})
+
+
+## A traveler whose return from the dead is on show is brought to its end at once (they stand, whole again but for what
+## they lost before): the officers take them as anyone who stands.
+func _complete_returns() -> void:
+	for id in _returns.keys():
+		var rec: Dictionary = _returns[id]
+		if String(rec["stage"]) == "twitch":
+			rec["stage"] = "grow"
+			_return_grow(String(id), rec)
+		if String(rec["stage"]) == "grow":
+			rec["stage"] = "rise"
+			_return_rise(String(id))
+		travelers[id].rotation.y = PI
+		views[id].advance(float(config["revive"]["grow_s"]) + float(config["revive"]["rise_s"]) + 1.0)
+		_finish_return(String(id))
+
+
+## A show needs the sitting camera and the living on their seats: a catch that comes in the middle of a seating gets it at once.
+func _force_sitting() -> void:
+	if phase == SITTING:
+		return
+	for id in GameState.TRAVELERS:
+		if can_act(id) and not seated.has(id):
+			_snap_to_seat(id)
+			views[id].advance(float(config["sit"]["sit_s"]) + 0.1)
+			if not sitters.has(id):
+				sitters.append(id)
+	if not _sit_camera_on:
+		_enter_sit_camera()
+	fade_rect.color.a = 0.0
+	_drop_stage = ""
+	phase = SITTING
+
+
+## Who each officer pair takes and how: id -> {id, mode "stand" | "lie", side -1 | 1, at, start, cuff {part, sides}, drag {part,
+## side}}. A traveler who is dead or downed lies where they are (their cuffs go on there and they are dragged off); anyone
+## else stands. Cuffs go on the first part of the data's cuff_order they still have (the hands, else the arms, the legs, the
+## neck); a body is dragged by the first of drag_order it still has.
+func arrest_plan() -> Dictionary:
+	var spec: Dictionary = cutscene_cfg()["shows"]["arrest"]
+	var plan := {}
+	var used := {}  # (each officer pair takes one traveler: the side they are on, or the other if the first traveler has it)
+	for id in GameState.TRAVELERS:
+		var lying := GameState.is_dead(id) or GameState.is_downed(id)
+		var start := _flat_of(travelers[id])
+		var at: Vector2 = corpse_middles[id] if GameState.is_dead(id) and corpse_middles.has(id) else start
+		var ref_x := at.x if absf(at.x - fire_at.x) > 0.01 else (seats[id] as Vector2).x
+		var side := 1 if ref_x >= fire_at.x else -1
+		if used.has(side):
+			side = -side
+		used[side] = true
+		plan[id] = {"id": id, "mode": "lie" if lying else "stand", "side": side,
+			"at": at, "start": start, "cuff": _part_by_order(id, spec["cuff_order"], true), "drag": _part_by_order(id, spec["drag_order"], false)}
+	return plan
+
+
+## The first part of `order` that `id` still has: {part, sides: [...]} (all the sides still there); with `all` false {part, side}
+## (the first side there). {part: "", ...} when nothing is left.
+func _part_by_order(id: String, order: Array, all: bool) -> Dictionary:
+	var view = views[id]
+	var pieces: Dictionary = _body_cfg["part_pieces"]
+	for part in order:
+		var sides: Array = []
+		for side in (["left", "right"] if pieces.get(part) is Dictionary else [""]):
+			for piece in view.pieces_for(String(part), String(side)):
+				if view.piece_visible(piece):
+					sides.append(side)
+					break
+		if not sides.is_empty():
+			return {"part": String(part), "sides": sides} if all else {"part": String(part), "side": String(sides[0])}
+	return {"part": "", "sides": []} if all else {"part": "", "side": ""}
+
+
+## A spot of blood where a body is dragged.
+func _drag_spot(at: Vector2) -> void:
+	_add_trail_spot(at, config["wounds"]["trail"])
+
+
+## One tick of the show: only the bodies, the fire's flames and the show's own clock go on.
+func _tick_punishment(delta: float) -> void:
+	for id in views:
+		views[id].advance(delta)
+	_tick_cuts(delta)
+	fire_view.advance(delta)
+	cutscene.hold(delta, not _cut_held.is_empty())
+	cutscene.advance(delta)
+	if arrest_view != null and punish_id == "arrest" and cutscene.state == Cutscene.PLAYING:
+		arrest_view.apply(cutscene.beat_id(), cutscene.beat_u(), delta)
+	fade_rect.color.a = cutscene.fade_u()
+	if cutscene.state == Cutscene.DONE:
+		fade_rect.color.a = 1.0
+		_restart()
+		restarting = get_tree().current_scene == self  # (a reload is on its way; else the scene goes on)
+
+
+func _on_cut_beat(id: String, seconds: float) -> void:
+	if arrest_view != null and punish_id == "arrest":
+		if arrest_view.beat != "":
+			arrest_view.apply(arrest_view.beat, 1.0, 0.0)  # (the beat that ended is brought to its end)
+		arrest_view.enter_beat(id, seconds)
+
+
+func _on_cut_line(line: Dictionary, _seconds: float) -> void:
+	if punish_player == null:
+		return
+	punish_player.stop()
+	var stream := _cut_stream(String(line["id"]))
+	if stream == null:
+		return
+	punish_player.stream = stream
+	punish_voice_started.append(String(line["id"]))
+	if not Music.skips_playback():
+		punish_player.play()
+
+
+func _on_cut_line_end(_line: Dictionary) -> void:
+	if punish_player != null:
+		punish_player.stop()
+
+
+## The voice file of a spoken line (the data's audio_dir + id + audio_ext), or null if there is none: silent, and not an error.
+func _cut_stream(id: String) -> AudioStream:
+	if _voice_streams.has(id):
+		return _voice_streams[id]
+	var cfg := cutscene_cfg()
+	var path := String(cfg["audio_dir"]) + id + String(cfg["audio_ext"])
+	var stream: AudioStream = null
+	if ResourceLoader.exists(path):
+		stream = load(path) as AudioStream
+	_voice_streams[id] = stream
+	return stream
+
+
+func _cut_length(id: String) -> float:
+	var stream := _cut_stream(id)
+	return stream.get_length() if stream != null else 0.0
+
+
+## The subtitle language of the spoken lines ("en": the English beneath the Korean, "ko": the Korean alone).
+func cutscene_lang() -> String:
+	return _lang_at(cutscene_cfg()["lang_from"])
+
+
+func _lang_at(path: Array) -> String:
+	var node: Variant = Content.mountain(GameState.game_id)
+	for key in path:
+		node = (node as Dictionary).get(key, {}) if node is Dictionary else {}
+	return "ko" if node is String and node == "ko" else "en"
+
+
+## The spoken line, its hint and the voice follow the show (and the menus: the voice waits while one is open).
+func _sync_cutscene() -> void:
+	if cut_hud == null:
+		return
+	var ko := ""
+	var en := ""
+	var hint := ""
+	if punishing and cutscene != null and not restarting:
+		if not cutscene.line.is_empty():
+			ko = String(cutscene.line["ko"])
+			en = String(cutscene.line["en"]) if cutscene_lang() == "en" else ""
+		if cutscene.can_skip():
+			var skip: Dictionary = cutscene_cfg()["skip"]
+			hint = InputPrompts.fill(String(skip["hint_coop"] if is_coop() else skip["hint"]))
+	cut_hud.show_line(ko, en, hint, get_viewport().get_visible_rect().size)
+	punish_player.stream_paused = pause_menu.is_open or backpack.is_open
+
+
+## A press of interact or cancel (either player's) starts a hold; its release ends it.
+func _track_cut_hold(event: InputEvent) -> void:
+	if not punishing:
+		return
+	for num in ([1, 2] if is_coop() else [1]):
+		for verb in ["interact", "cancel"]:
+			var action := String(cook_cfg["actions"][str(num)][verb])
+			if event.is_action_pressed(action):
+				_cut_held[action] = true
+			elif event.is_action_released(action):
+				_cut_held.erase(action)
+
+
+## Restart scene: a show on its way ends and everything it put in the scene goes.
+func _cutscene_clear() -> void:
+	punishing = false
+	punish_id = ""
+	cutscene = null
+	_cut_held.clear()
+	if punish_player != null:
+		punish_player.stop()
+	if arrest_view != null:
+		arrest_view.clear()
+	if cut_hud != null:
+		cut_hud.show_line("", "", "", get_viewport().get_visible_rect().size)
 
 
 # ---- The alert ----
@@ -1747,7 +2045,7 @@ func _part_ko(part: String) -> String:
 ## parts, blocked (the question "Which part?").
 func eat_from_backpack(item_id: String, who := "", part := "", side := "") -> Dictionary:
 	var none := {"result": "", "who": [], "text": ""}
-	if backpack_user == "" or restarting or (phase != WALK and phase != SITTING):
+	if backpack_user == "" or restarting or punishing or (phase != WALK and phase != SITTING):
 		return none
 	if CampData.recipe_of_item(_camp_block(), item_id) == "" or GameState.inventory.count(item_id) < 1:
 		return none
@@ -1895,7 +2193,7 @@ func _apply_sway() -> void:
 
 ## True if player `num` may feed the burning fire now: seated at it and able to act.
 func feed_allowed(num := 0) -> bool:
-	return phase == SITTING and is_lit and burn.is_burning() and not restarting and can_act(actor_of(num))
+	return phase == SITTING and is_lit and burn.is_burning() and not restarting and not punishing and can_act(actor_of(num))
 
 
 ## The "Feed the fire" row of player `num`'s list: {show, ok, reason}.
@@ -2382,7 +2680,7 @@ func _sync_fire() -> void:
 	var below := maxf(float(config["burn"]["shrink_below_s"]), 0.001)
 	fire_view.set_strength(clampf(burn.left / below, 0.0, 1.0) if burn.is_burning() else 1.0)
 	if fire_meter != null:
-		fire_meter.show_fire(is_lit and phase == SITTING and burn.is_burning(), burn.left, burn.max_s(), burn.left <= burn.warn_s, burn.clock_text())
+		fire_meter.show_fire(is_lit and phase == SITTING and burn.is_burning() and not punishing, burn.left, burn.max_s(), burn.left <= burn.warn_s, burn.clock_text())
 
 
 ## Hides every tree whose top would show above the sky line (sit.sky_share_min of the picture, from the top).
@@ -2555,7 +2853,7 @@ func _flat_of(node: Node3D) -> Vector2:
 
 ## True if player `num` may act now: their traveler stands, and no menu, panel or restart is up.
 func picks_allowed(num := 0) -> bool:
-	return phase == WALK and not restarting and not pause_menu.is_open and not backpack.is_open and can_act(actor_of(num))
+	return phase == WALK and not restarting and not punishing and not pause_menu.is_open and not backpack.is_open and can_act(actor_of(num))
 
 
 ## The traveler whose revive ring is drawn: the one who stands (the first, if both do).
@@ -2601,6 +2899,7 @@ func open_pause_menu() -> bool:
 		return false
 	pause_hud.refresh()
 	_skip_hold.clear()
+	_cut_held.clear()  # (a key let go while the menu is open is not seen: it must be pressed again)
 	get_tree().paused = true
 	return true
 
@@ -2637,7 +2936,7 @@ func _key_player(p1_action: String, p2_action: String) -> int:
 
 
 func _panel_allowed(num := 0) -> bool:
-	return (phase == WALK or phase == SITTING) and can_act(actor_of(num)) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting
+	return (phase == WALK or phase == SITTING) and can_act(actor_of(num)) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting and not punishing
 
 
 func _pause_for_panel() -> void:
@@ -2670,6 +2969,7 @@ func _on_pause_chosen(result: String) -> void:
 ## with and the scene is reloaded (the pot lies under the same rock: the seed is kept for the hike).
 func _restart() -> void:
 	_visitor_clear()  # (she and everything she gave go: the backpack is the scene start's again)
+	_cutscene_clear()  # (K6b-1: a punishment on show ends)
 	_threat_clear()  # (K6a: the helicopter, the cover and the alerts go)
 	_returns.clear()  # (K5b: a return on show ends; the dead are dead again, as on arrival)
 	GameState.restart_scene()

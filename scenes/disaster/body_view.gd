@@ -58,6 +58,10 @@ var _base := {}  ## piece name -> its standing centre
 var _followers: Array[Dictionary] = []  ## {node, piece, base}: nodes that stay on a cut in the pose
 var _grow := {}  ## piece name -> [seconds so far, seconds in all]: a part popping back out
 var _spurts: Array[Dictionary] = []  ## {node, left}
+var _cuff_deg := 0.0  ## K6b-1: how far the arms swing (negative: back) when cuffed
+var _cuff_target := 0.0  ## 1 while the hands are meant to be behind the back
+var _cuff_u := 0.0  ## 0..1, how far the arms are behind
+var _cuff_seconds := 0.5
 var _working := false  ## the arms move a little (cooking)
 var _work_u := 0.0  ## 0..1, how far into the working movement
 var _work_deg := 16.0
@@ -331,7 +335,7 @@ func _hip_angle() -> float:
 
 
 func _arm_angle() -> float:
-	return deg_to_rad(float(_sit_cfg.get("arm_deg", 0.0))) * _sit_u
+	return deg_to_rad(float(_sit_cfg.get("arm_deg", 0.0))) * _sit_u + deg_to_rad(_cuff_deg) * _cuff_u
 
 
 ## How far the body has sunk because the thighs lie forward (m): the hips' height lost.
@@ -343,7 +347,7 @@ func sit_drop() -> float:
 ## Where a point that belongs to `piece_name` (standing coordinates, this node's root space) is in the pose
 ## now: the shins and feet hang from the knees the thighs carry forward, the arms swing from the shoulders.
 func pose_point(piece_name: String, point: Vector3) -> Vector3:
-	if _sit_u <= 0.0 or _sit_cfg.is_empty():
+	if (_sit_u <= 0.0 and _cuff_u <= 0.0) or (_sit_cfg.is_empty() and _cuff_u <= 0.0):
 		return point
 	var side := "l" if piece_name.ends_with("_l") else ("r" if piece_name.ends_with("_r") else "")
 	if side == "":
@@ -502,6 +506,28 @@ func stand() -> void:
 	_place_all()
 
 
+## K6b-1: the arms swing back over `seconds`, `deg` degrees (negative: behind the back), the hands cuffed there. The
+## lost parts stay lost. uncuff() lets them hang again.
+func cuff(seconds: float, deg: float) -> void:
+	_cuff_deg = deg
+	_cuff_seconds = maxf(seconds, 0.001)
+	_cuff_target = 1.0
+
+
+func uncuff() -> void:
+	_cuff_target = 0.0
+
+
+## True while the hands are meant to be behind the back (or already are).
+func is_cuffed() -> bool:
+	return _cuff_target > 0.0
+
+
+## How far the arms are behind the back, 0 (hanging) .. 1.
+func cuff_amount() -> float:
+	return _cuff_u
+
+
 ## The arms move a little while `on` (a traveler who works with their hands). `deg` is how far, `hz` how fast.
 func set_working(on: bool, deg := 16.0, hz := 1.6) -> void:
 	_working = on
@@ -604,6 +630,7 @@ func advance(delta: float) -> void:
 	elif root.scale != Vector3.ONE:
 		root.scale = Vector3.ONE
 	_work_u = move_toward(_work_u, 1.0 if _working else 0.0, delta * 6.0)
+	_cuff_u = move_toward(_cuff_u, _cuff_target, delta / _cuff_seconds)
 	_tick_grow(delta)
 	_place_all()
 	_tick_spurts(delta)

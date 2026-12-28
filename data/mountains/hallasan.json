@@ -1237,7 +1237,48 @@
         "leave_s": 8.0, "circle_s": 4.0, "min_gap_s": 8.0, "alert_back_s": 10.0, "seed_salt": 6151,
         "cover": {"items": ["usan"], "uses": 1, "dim": 0.2},
         "debug": {"item": "usan", "count": 1},
-        "caught": {"_todo": "K6b replaces this placeholder with the railgun, the siren and the bombardment", "text": "Caught.", "show_s": 1.5, "fade_s": 1.0, "font_size": 44, "color": [1.0, 0.9, 0.85], "layer": 12},
+        "punishments": ["arrest", "gun", "nuke"],
+        "cutscene": {
+          "_note": "K6b-1: what happens when the fire is caught (scenes/camp/cutscene.gd the shared player, cutscene_hud.gd the spoken line, arrest_view.gd the arrest; camp.gd glues them). punishments (above, in order): the 1st catch plays the first, the 2nd the second, the 3rd and every later one the last. A show is a list of beats played one after the other, each id and s seconds; a beat with a line speaks it (its Korean, with the English beneath when the language is English; audio_dir/<id>.ogg on the SFX bus if the file exists: its length then sets the beat's seconds). Every show ends in a fade of fade_s and the normal scene restart. Holding interact or cancel (either player) skip.hold_s skips to the fade, from skip.after_s on. lang_from is the path of the setting the seller uses. arrest: officers come in from both sides (spawn_dx from the fire spot), flank_m either side of their prisoner, lane_dz in front of them; pull_m the prisoner is pulled forward; the speaker officer steps to speaker_at (an offset from the fire spot) and stands to attention; exit_dx is where the march ends; cuff_order is what a prisoner is cuffed by, in order, taking the first part they still have; drag_order what a body is dragged by. gun and nuke: for now the helicopter stays overhead while the line plays (K6b-2, K6b-3 replace them).",
+          "_todo": "tune: texts, order, timings, voices, places, colours",
+          "lang_from": ["animals", "seller", "subtitle_lang"],
+          "audio_dir": "res://audio/voice/camp/",
+          "audio_ext": ".ogg",
+          "fade_s": 1.0,
+          "debug_wait_s": 3.0,
+          "skip": {"after_s": 2.0, "hold_s": 1.0, "hint": "Hold [{p1_pick}] or [{tray_back}] to skip", "hint_coop": "Hold [{p1_pick}], [{tray_back}], [{p2_pick}] or [{p2_tray_back}] to skip"},
+          "subtitle": {"layer": 12, "left": 0.2, "right": 0.66, "top": 0.05, "bottom": 0.5, "ko_size": 26, "en_size": 20, "hint_size": 16, "ko_color": [1.0, 0.97, 0.85], "en_color": [0.86, 0.84, 0.76], "hint_color": [0.8, 0.78, 0.7], "ref_height": 720.0, "min_scale": 0.6, "max_scale": 1.6},
+          "lines": {
+            "camp_police_01": {"ko": "벌금 9,999억 원입니다. 못 내시면 그만큼 교도소에서 일해서 갚으셔야 됩니다.", "en": "That's a 999.9 billion won fine. If you can't pay, you'll have to work it off in prison."},
+            "camp_heli_01": {"ko": "외국인 테러리스트 두 명 발견. 즉시 제거하겠습니다.", "en": "Two foreign terrorists spotted. Eliminating them immediately."},
+            "camp_pa_01": {"ko": "국민 여러분, 한라산에서 국가 안보를 위협하는 공산 세력이 발견되었습니다. 잠시 후 핵폭탄을 투하할 예정이오니, 안심하시고 생업에 종사해 주시기 바랍니다.", "en": "Citizens, communist forces threatening national security have been found on Hallasan. A nuclear bomb will be dropped shortly. Please do not worry, and carry on with your daily work."}
+          },
+          "shows": {
+            "arrest": {
+              "beats": [
+                {"id": "walk_in", "s": 2.0}, {"id": "pull_up", "s": 0.9}, {"id": "cuff", "s": 1.1}, {"id": "step_forward", "s": 0.6},
+                {"id": "speak", "s": 5.0, "line": "camp_police_01"}, {"id": "march", "s": 3.0}, {"id": "alone", "s": 1.5}
+              ],
+              "cuff_order": ["hand", "arm", "leg", "neck"],
+              "drag_order": ["leg", "arm"],
+              "officers": [
+                {"id": "left_outer", "side": -1, "role": "outer"}, {"id": "left_inner", "side": -1, "role": "inner"},
+                {"id": "right_outer", "side": 1, "role": "outer"}, {"id": "right_inner", "side": 1, "role": "inner"}
+              ],
+              "speaker": {"officer": "right_inner", "at": [1.1, 0.9]},
+              "spawn_dx": 11.0, "exit_dx": 8.5, "lane_dz": 1.0, "flank_m": 0.85, "pull_m": 0.3, "drag_trail_every_m": 0.6,
+              "look": {
+                "height_m": 1.8, "radius_m": 0.26, "head_radius_m": 0.17, "hip_m": 0.8, "leg_thickness_m": 0.14, "leg_gap_m": 0.1, "arm_size_m": [0.1, 0.65, 0.1],
+                "uniform": [0.07, 0.09, 0.22], "skin": [0.92, 0.76, 0.62], "cap": [0.04, 0.06, 0.15], "cap_radius_m": 0.2, "cap_height_m": 0.1, "brim_m": [0.26, 0.02, 0.2],
+                "emission": 0.35, "walk_hz": 1.8, "swing_deg": 28.0, "hold_deg": 55.0, "bob_m": 0.04,
+                "flash": {"size_m": [0.07, 0.07, 0.2], "color": [0.2, 0.2, 0.22], "beam_color": [1.0, 0.97, 0.8, 0.22], "beam_len_m": 3.0, "beam_radius_m": 0.45, "at": [0.3, 1.0, -0.2], "pitch_deg": 12.0},
+                "cuff": {"color": [0.6, 0.62, 0.66], "radius_m": 0.07, "tube_m": 0.016, "deg": -35.0, "ring_s": 0.3}
+              }
+            },
+            "gun": {"beats": [{"id": "hover", "s": 1.0}, {"id": "speak", "s": 4.0, "line": "camp_heli_01"}, {"id": "hold", "s": 1.5}]},
+            "nuke": {"beats": [{"id": "hover", "s": 1.0}, {"id": "speak", "s": 9.0, "line": "camp_pa_01"}, {"id": "hold", "s": 1.5}]}
+          }
+        },
         "texts": {
           "alert_title": "Helicopter! Hide the fire!", "cover": "Cover the fire", "out": "Put it out", "keep": "Keep cooking",
           "no_cover": "You have no {item}.", "hint": "[{interact}] choose",

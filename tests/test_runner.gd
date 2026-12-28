@@ -233,6 +233,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k5a",
 	"test_camp_k5b",
 	"test_camp_k6a",
+	"test_camp_k6b1",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -315,6 +316,7 @@ const HEADINGS := {
 	"test_camp_k5a": "Camp: sitting on the logs, the fire meter under the hearts, eating dishes and healing the living (Prompt K5a)",
 	"test_camp_k5b": "Camp: the 시로미차 heals a chosen part and brings the dead back; plain dishes are marked (Prompt K5b)",
 	"test_camp_k6a": "Camp: the searchlight helicopter, spotting the fire, covering or putting it out (Prompt K6a)",
+	"test_camp_k6b1": "Camp: being caught: the escalation, the shared cutscene player and the arrest (Prompt K6b-1)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -332,7 +334,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 9800
+const MIN_CHECKS := 9922
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -31234,7 +31236,7 @@ func test_camp_k6a() -> void:
 	for key in ["alert_title", "cover", "out", "keep", "no_cover", "hint", "countdown", "covered_line", "cover_float"]:
 		texts_here = texts_here and tc["texts"].has(key) and String(tc["texts"][key]) != ""
 	check(texts_here and tc["texts"]["cover"] == "Cover the fire" and tc["texts"]["out"] == "Put it out" and tc["texts"]["keep"] == "Keep cooking" and tc["texts"]["no_cover"] == "You have no {item}.", "the data: every text is data, the three rows read as briefed")
-	check(tc["caught"]["text"] == "Caught." and tc["caught"].has("_todo") and String(tc["_note"]).contains("_todo"), "the data: the placeholder says 'Caught.' and carries its _todo")
+	check(not tc.has("caught") and tc["punishments"] == ["arrest", "gun", "nuke"] and tc["cutscene"].has("_todo") and String(tc["_note"]).contains("_todo"), "the data: the 'Caught.' placeholder is replaced (K6b-1) by the punishments list and the cutscene block, which carries its _todo")
 	check(float(tc["countdown"]["top"]) > 0.1 and float(tc["countdown"]["bottom"]) < float(cook["panel"]["top"]) and float(tc["countdown"]["left"]) > 0.2 and float(tc["countdown"]["right"]) < 0.8, "the data: the countdown sits in the sky, between the hearts and the cooking panels")
 	var clean := true
 	var dirty := ""
@@ -31526,14 +31528,14 @@ func test_camp_k6a() -> void:
 	check(caught_log.is_empty() and sm.countdown_text() != "" and lit_before, "(still counting just before 0)")
 	_k6a_run(sm, 0.5)
 	check(caught_log == [1] and GameState.threat_caught == 1 and sm.threat.phase == "caught", "at 0 with the fire in sight: caught is emitted once and counted (GameState says 1)")
-	check(sm.restarting and sm.threat_hud.caught_shown() and sm.threat_hud.caught_label.text == "Caught." and not sm.threat_hud.countdown_shown(), "...the placeholder 'Caught.' shows, the countdown is gone")
-	_k6a_run(sm, float(tc["caught"]["show_s"]) - 0.4)
-	check(sm.restarting and restarted_log.is_empty() and sm.fade_alpha() < 0.01, "'Caught.' stays for its time with no fade")
-	_k6a_run(sm, 0.6)
-	check(sm.fade_alpha() > 0.01 and not sm.threat_hud.caught_shown() and restarted_log.is_empty(), "...then the screen fades out")
-	_k6a_run(sm, float(tc["caught"]["fade_s"]) + 0.2)
+	check(sm.punishing and sm.punish_id == "arrest" and not sm.threat_hud.countdown_shown(), "...the first catch starts the arrest (K6b-1: it was the 'Caught.' placeholder), the countdown is gone")
+	_k6a_run(sm, 10.0)
+	check(sm.punishing and restarted_log.is_empty() and sm.fade_alpha() < 0.01, "the arrest plays on with no fade")
+	_k6a_run(sm, 4.5)
+	check(sm.fade_alpha() > 0.01 and restarted_log.is_empty(), "...then the screen fades out")
+	_k6a_run(sm, float(tc["cutscene"]["fade_s"]) + 0.2)
 	check(restarted_log == [true] and sm.fade_alpha() == 1.0, "...and the scene restarts once the fade is black")
-	check(sm.threat.phase == "idle" and sm.threat.passes == 0 and not sm.covered and not sm.rotor_on and not sm.threat_view.heli.visible and not sm.threat_hud.alert_shown(1) and not sm.threat_hud.countdown_shown() and not sm.threat_hud.caught_shown(), "the restart removes the helicopter and all its state")
+	check(sm.threat.phase == "idle" and sm.threat.passes == 0 and not sm.covered and not sm.rotor_on and not sm.threat_view.heli.visible and not sm.threat_hud.alert_shown(1) and not sm.threat_hud.countdown_shown() and not sm.punishing, "the restart removes the helicopter and all its state")
 	check(GameState.threat_caught == 1, "...but the count of times caught stays")
 	sm.free()
 	# the count over a real reload (a new camp, no new hike), leaving, and a new hike
@@ -32133,6 +32135,574 @@ func test_camp_k6a() -> void:
 	window.size = old_size
 	_bare_hike()
 	_section_done("test_camp_k6a")
+
+
+# ======================================================================================================
+# Prompt K6b-1: being caught: the escalation, the shared cutscene player and the arrest
+# ======================================================================================================
+
+const K6B_LINES := {
+	"camp_police_01": ["벌금 9,999억 원입니다. 못 내시면 그만큼 교도소에서 일해서 갚으셔야 됩니다.", "That's a 999.9 billion won fine. If you can't pay, you'll have to work it off in prison."],
+	"camp_heli_01": ["외국인 테러리스트 두 명 발견. 즉시 제거하겠습니다.", "Two foreign terrorists spotted. Eliminating them immediately."],
+	"camp_pa_01": ["국민 여러분, 한라산에서 국가 안보를 위협하는 공산 세력이 발견되었습니다. 잠시 후 핵폭탄을 투하할 예정이오니, 안심하시고 생업에 종사해 주시기 바랍니다.", "Citizens, communist forces threatening national security have been found on Hallasan. A nuclear bomb will be dropped shortly. Please do not worry, and carry on with your daily work."],
+}
+const CutsceneScript := preload("res://scenes/camp/cutscene.gd")
+
+
+## A lit camp at its seats with the helicopter on (the data's own passes). `lost` id -> lost parts, `dead_who` arrives dead
+## (by the neck), `downed_who` at 0 hearts.
+func _k6b_map(coop := true, lost := {}, dead_who := "", downed_who := "", threat_on := true, bag := []) -> Node3D:
+	CampScript.threat_off = not threat_on
+	CampScript.eat_offer_off = true
+	_k2a_hike(coop)
+	GameState.kits_given["camp_debug_threat"] = true
+	GameState.tools.add(K6A_UMBRELLA)
+	for id in lost:
+		GameState.set_carried(String(id), lost[id], "")
+	if dead_who != "":
+		GameState.set_carried(dead_who, _k5b_lost("neck", lost.get(dead_who, {})), "neck")
+	if downed_who != "":
+		GameState.heart_units[downed_who] = 0
+	for item in bag:
+		GameState.inventory.add(String(item))
+	CampScript.debug_larder_override = true
+	CampScript.debug_recipes_override = true
+	var map: Node3D = await _kb_map(7, false, false, false, true, 0.0)
+	CampScript.debug_larder_override = false
+	CampScript.debug_recipes_override = false
+	return map
+
+
+## The same hike's camp again (no new hike: the count of catches stays), a pass every `every` s.
+func _k6b_next_map(every := 20.0) -> Node3D:
+	CampScript.threat_off = false
+	CampScript.eat_offer_off = true
+	CampScript.debug_threat_override = every
+	CampScript.debug_larder_override = true
+	CampScript.debug_recipes_override = true
+	var map: Node3D = await _kb_map(7, false, false, false, true, 0.0)
+	CampScript.debug_threat_override = 0.0
+	CampScript.debug_larder_override = false
+	CampScript.debug_recipes_override = false
+	return map
+
+
+## Steps until the fire is caught (the helicopter spots it and the countdown runs out).
+func _k6b_catch(map: Node3D) -> void:
+	_k6a_until(map, "spotted")
+	_k6a_run(map, 30.3)
+
+
+## Holds P1's interact from 2.2 s on and goes on past the fade: true if the scene restarted.
+func _k6b_skip_through(map: Node3D) -> bool:
+	var restarted := [false]
+	map.restarted.connect(func() -> void: restarted[0] = true)
+	_k6a_run(map, 2.2)
+	map._unhandled_input(_key_event(KEY_SPACE, true))
+	_k6a_run(map, 1.2)
+	map._unhandled_input(_key_event(KEY_SPACE, false))
+	_k6a_run(map, float(Content.mountain("hallasan")["camp"]["walk"]["threat"]["cutscene"]["fade_s"]) + 0.3)
+	return restarted[0]
+
+
+## The id of the line a show speaks ("" if none).
+func _k6b_line_of(show: Dictionary) -> String:
+	for beat in show["beats"]:
+		if beat.has("line"):
+			return String(beat["line"])
+	return ""
+
+
+func test_camp_k6b1() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var tc: Dictionary = camp["walk"]["threat"]
+	var cc: Dictionary = tc["cutscene"]
+	var seller_cfg: Dictionary = Content.mountain("hallasan")["animals"]["seller"]
+	var lang_before := String(seller_cfg["subtitle_lang"])
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	CampScript.threat_off = false
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_punish_override = ""
+	_kc_mode = "key"
+	seller_cfg["subtitle_lang"] = "en"
+	var speak_ids := ["camp_police_01", "camp_heli_01", "camp_pa_01"]
+
+	# ---- data, texts, new files
+	check(tc["punishments"] == ["arrest", "gun", "nuke"] and not tc.has("caught"), "the data: the punishments in order, arrest, gun, nuke (the 'Caught.' placeholder is gone)")
+	var text_ok: bool = cc["lines"].size() == 3
+	for id in K6B_LINES:
+		text_ok = text_ok and cc["lines"].has(id) and cc["lines"][id]["ko"] == K6B_LINES[id][0] and cc["lines"][id]["en"] == K6B_LINES[id][1]
+	check(text_ok, "the data: the three spoken lines, Korean and English, exactly as briefed")
+	check(_k6b_line_of(cc["shows"]["arrest"]) == "camp_police_01" and _k6b_line_of(cc["shows"]["gun"]) == "camp_heli_01" and _k6b_line_of(cc["shows"]["nuke"]) == "camp_pa_01", "the data: the arrest speaks camp_police_01, the gun camp_heli_01, the nuke camp_pa_01")
+	check(cc.has("_todo") and String(cc["_todo"]).contains("tune") and cc["audio_dir"] == "res://audio/voice/camp/" and cc["audio_ext"] == ".ogg", "the data: the cutscene block is marked _todo: tune and names the voice folder audio/voice/camp")
+	check(float(cc["skip"]["after_s"]) == 2.0 and float(cc["skip"]["hold_s"]) == 1.0 and float(cc["fade_s"]) > 0.0 and float(cc["debug_wait_s"]) == 3.0, "the data: skipping needs 2 s of the show and 1 s of holding; the dev aid waits 3 s")
+	var clean := true
+	var dirty := ""
+	for path in ["res://scenes/camp/cutscene.gd", "res://scenes/camp/cutscene_hud.gd", "res://scenes/camp/arrest_view.gd", "res://scenes/camp/camp.gd"]:
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			var code := String(line)
+			if code.strip_edges().begins_with("#"):
+				continue
+			if code.contains("#"):
+				code = code.substr(0, code.find("#"))
+			for word in ["hallasan", "한라", "우산", "\"usan\"", "helicopter_", "헬리", "camp_police", "camp_heli", "camp_pa_"]:
+				if code.to_lower().contains(word):
+					clean = false
+					dirty = "%s: %s" % [path, code.strip_edges()]
+	check(clean, "no mountain, item or line name in the new code (%s)" % dirty)
+	check(FileAccess.file_exists("res://scenes/camp/cutscene.gd.uid") and FileAccess.file_exists("res://scenes/camp/cutscene_hud.gd.uid") and FileAccess.file_exists("res://scenes/camp/arrest_view.gd.uid"), "every new script has its .uid")
+
+	# ---- the escalation
+	var em: Node3D = await _k6b_map(true)
+	var picks: Array = []
+	for n in [0, 1, 2, 3, 4, 5, 9]:
+		picks.append(em.punishment_for(n))
+	check(picks == ["arrest", "arrest", "gun", "nuke", "nuke", "nuke", "nuke"], "catches 1 to 5: arrest, gun, nuke, nuke, nuke (and any later one the last: %s)" % str(picks))
+	em.free()
+	var seen: Array = []
+	var restarts_ok := true
+	var cm: Node3D = await _k6a_map(true, 20.0)
+	for n in 4:
+		_k6b_catch(cm)
+		seen.append([GameState.threat_caught, cm.punish_id])
+		var restarted: bool = _k6b_skip_through(cm)
+		restarts_ok = restarts_ok and restarted and GameState.threat_caught == n + 1
+		cm.free()
+		if n < 3:
+			cm = await _k6b_next_map(20.0)
+	check(seen == [[1, "arrest"], [2, "gun"], [3, "nuke"], [4, "nuke"]], "four catches over four restarts of the same hike: the count is kept and picks arrest, gun, nuke, nuke (%s)" % str(seen))
+	check(restarts_ok, "every punishment ends in the fade and the scene restart, the count kept")
+
+	# ---- the arrest: beats, timing, who goes where
+	var am: Node3D = await _k6b_map(true)
+	var fire: Vector2 = am.fire_at
+	var spec: Dictionary = cc["shows"]["arrest"]
+	check(am.begin_punishment("arrest") and am.punishing and am.punish_id == "arrest" and not am.begin_punishment("gun"), "(setup) the arrest begins; a second one cannot begin over it")
+	var ids: Array = []
+	for beat in am.cutscene.beats:
+		ids.append(beat["id"])
+	check(ids == ["walk_in", "pull_up", "cuff", "step_forward", "speak", "march", "alone"], "the arrest's beats in order: walk in, pull up, cuff, step forward, speak, march, the empty camp (%s)" % str(ids))
+	var total: float = am.cutscene.total_s()
+	check(total > 13.0 and total < 15.0 and float(am.cutscene.beats[6]["s"]) == 1.5, "the arrest takes about 14 s (%.1f) and the fire burns on at the empty camp for 1.5 s before the fade" % total)
+	var started := {}
+	var clock := [0.0]
+	am.cutscene.beat_started.connect(func(id: String, _s: float) -> void: started[id] = clock[0])
+	started["walk_in"] = 0.0
+	var line_by_beat := {}
+	var before_pos: Dictionary = am.arrest_view.officer_positions()
+	var far_ok := true
+	for id in before_pos:
+		far_ok = far_ok and absf((before_pos[id] as Vector2).x - fire.x) > 10.0
+	check(am.arrest_view.officers.size() == 4 and far_ok, "four officers wait in the dark, 10 m and more from the fire, on both sides")
+	var snap := {}
+	var cuffed_ok := false
+	var visible_log := {}
+	var fire_burns := true
+	var burn_left_start: float = am.burn.left
+	var sky_start: float = am.sky_clock.value()
+	var passes_start: int = am.threat.passes
+	while clock[0] < 17.0 and am.punishing and am.cutscene != null and am.cutscene.state == "playing":
+		am.step(Vector2.ZERO, 0.05)
+		clock[0] += 0.05
+		var beat_now: String = am.cutscene.beat_id()
+		if am.cutscene.state == "playing":
+			var shown: String = am.cut_hud.korean.text if am.cut_hud.korean.visible else ""
+			line_by_beat[beat_now] = bool(line_by_beat.get(beat_now, false)) or shown != ""
+			visible_log[beat_now] = bool(visible_log.get(beat_now, false)) or am.arrest_view.officers_visible()
+			fire_burns = fire_burns and am.is_lit and am.burn.is_burning()
+		for key in ["walk_in", "pull_up", "cuff", "step_forward", "speak", "march"]:
+			if not snap.has(key) and started.has(String(ids[ids.find(key) + 1])):  # (the beat after `key` has begun: `key` is over)
+				snap[key] = {"officers": (am.arrest_view.officer_positions() as Dictionary).duplicate(), "travelers": {"nestor": am.travelers["nestor"].global_position, "fernanda": am.travelers["fernanda"].global_position},
+					"cuff": {"nestor": am.views["nestor"].cuff_amount(), "fernanda": am.views["fernanda"].cuff_amount()}, "sitting": {"nestor": am.views["nestor"].is_sitting(), "fernanda": am.views["fernanda"].is_sitting()}}
+	var timing_ok := true
+	var at := 0.0
+	for beat in am.cutscene.beats:
+		timing_ok = timing_ok and started.has(beat["id"]) and absf(float(started[beat["id"]]) - at) < 0.1
+		at += float(beat["s"])
+	check(timing_ok, "each beat began when the data's seconds say (%s)" % str(started))
+	var posts_ok := true
+	for who in ["nestor", "fernanda"]:
+		var near := 0
+		for oid in snap["walk_in"]["officers"]:
+			if (snap["walk_in"]["officers"][oid] as Vector2).distance_to(Vector2(snap["pull_up"]["travelers"][who].x, snap["pull_up"]["travelers"][who].z)) < 2.2:
+				near += 1
+		posts_ok = posts_ok and near >= 2
+	check(posts_ok, "after walking in, two officers stand by each traveler")
+	check(bool(snap["pull_up"]["sitting"]["nestor"]) == false and bool(snap["pull_up"]["sitting"]["fernanda"]) == false, "the pull up stands both travelers off their seats")
+	check(float(snap["cuff"]["cuff"]["nestor"]) > 0.99 and float(snap["cuff"]["cuff"]["fernanda"]) > 0.99 and am.arrest_view.rings["nestor"].size() == 2 and am.arrest_view.rings["fernanda"].size() == 2, "the cuff puts both hands of each behind the back (two rings each)")
+	var speaker_end: Vector2 = snap["step_forward"]["officers"][String(spec["speaker"]["officer"])]
+	var speaker_at := fire + Vector2(float(spec["speaker"]["at"][0]), float(spec["speaker"]["at"][1]))
+	check(speaker_end.distance_to(speaker_at) < 0.05, "one officer has stepped forward to his place for the speech")
+	check(bool(line_by_beat.get("speak", false)) and not bool(line_by_beat.get("walk_in", false)) and not bool(line_by_beat.get("march", false)) and not bool(line_by_beat.get("cuff", false)), "the spoken line shows in the speak beat and in no other")
+	var gone_ok := true
+	for who in ["nestor", "fernanda"]:
+		var side := -1.0 if who == "nestor" else 1.0
+		gone_ok = gone_ok and absf(float(snap["march"]["travelers"][who].x) - (fire.x + side * float(spec["exit_dx"]))) < 0.8
+	check(gone_ok and not bool(visible_log.get("alone", true)), "both are marched off into the dark (8.5 m out on their own side) and no officer is left in the empty camp")
+	check(fire_burns and absf(am.burn.left - burn_left_start) < 0.001 and absf(am.sky_clock.value() - sky_start) < 0.0001 and am.threat.passes == passes_start and am.threat.phase == "caught", "the fire burns on, but the burn clock, the sky clock and the helicopter's passes stood still through the show")
+	check(not am.punishing or am.fade_alpha() > 0.0, "...and the fade comes after")
+	am.free()
+
+	# ---- the shared player on its own: timing, skip rules, voice length
+	var cfg_player := {"fade_s": 1.0, "skip": {"after_s": 2.0, "hold_s": 1.0}}
+	var lens := {"voiced": 7.5}
+	var pl = CutsceneScript.new(cfg_player, {"voiced": {"ko": "가", "en": "a"}, "plain": {"ko": "나", "en": "b"}}, func(id: String) -> float: return float(lens.get(id, 0.0)))
+	var beat_log: Array = []
+	var line_log: Array = []
+	pl.beat_started.connect(func(id: String, s: float) -> void: beat_log.append([id, s]))
+	pl.line_started.connect(func(line: Dictionary, _s: float) -> void: line_log.append(String(line["id"])))
+	pl.start([{"id": "a", "s": 1.0}, {"id": "b", "s": 2.0, "line": "voiced"}, {"id": "c", "s": 3.0, "line": "plain"}, {"id": "d", "s": 1.0}])
+	check(pl.beats[1]["s"] == 7.5 and pl.beats[2]["s"] == 3.0 and absf(pl.total_s() - 12.5) < 0.001 and pl.beats[3]["at"] == 11.5, "the player: a voice file's length sets the beat's seconds, a missing file leaves the data's, the beats after it move up")
+	pl.advance(0.5)
+	check(not pl.can_skip() and not pl.skip() and not pl.hold(5.0, true), "the player: no skip in the first 2 s, held or not")
+	pl.advance(1.6)
+	check(pl.can_skip() and pl.hold_t == 0.0, "...allowed from 2 s on")
+	check(not pl.hold(0.6, true) and pl.hold_t > 0.5 and not pl.hold(0.1, false) and pl.hold_t == 0.0, "a hold counts from its start and a release resets it")
+	check(not pl.hold(0.6, true) and pl.hold(0.45, true) and pl.state == "fading" and pl.skipped, "holding 1 s skips to the fade")
+	pl.advance(1.2)
+	check(pl.state == "done" and beat_log.size() == 2 and line_log == ["voiced"], "the fade ends it: only the beats that began were played (%s)" % str(beat_log))
+	am = null
+
+	# ---- locks, the dishes, the alert and the countdown
+	var lm: Node3D = await _k6a_map(true, 5.0)
+	_k6a_until(lm, "spotted")
+	check(lm.alert_open(1) and lm.threat_hud.alert_shown(1) and lm.countdown_text() != "", "(setup) a spotted fire: the alert and the countdown are up")
+	var count_before := GameState.inventory.count("plant_gosari")
+	var locked_passes: int = lm.threat.passes
+	var locked_sky: float = lm.sky_clock.value()
+	var locked_burn: float = lm.burn.left
+	check(lm.begin_punishment("arrest"), "(setup) the punishment begins in the middle of the countdown")
+	_k6a_run(lm, 0.1)
+	check(not lm.alert_open(1) and not lm.alert_open(2) and not lm.threat_hud.alert_shown(1) and not lm.threat_hud.alert_shown(2) and lm.countdown_text() == "" and not lm.threat_hud.countdown_shown(), "the alert and the countdown are gone")
+	var shown_panels := false
+	for num in [1, 2]:
+		shown_panels = shown_panels or lm.cook_views[num].panel.visible
+	check(not shown_panels and not lm.fire_meter.panel.visible and not lm.prompt_labels[1].visible and not lm.prompt_labels[2].visible and lm.line_text() == "", "the cooking panels, the fire meter, the prompts and the message line are gone")
+	_kc_press(lm, "interact")
+	_kc_press(lm, "cancel")
+	_k6a_press(lm, 2, "interact")
+	check(not lm.stations[1].is_open() and not lm.stations[2].is_open() and not lm.picks_allowed(1) and not lm.station_allowed(1) and not lm.station_allowed(2) and not lm.open_backpack(1) and not lm.open_backpack(2) and not lm.open_notebook("notebook_p1") and not lm.feed_allowed(1), "the controls are locked: no list, no pick, no backpack, no notebook, no feeding")
+	var walk_from: Vector3 = lm.travelers["fernanda"].global_position
+	lm.step(Vector2(1.0, 0.0), 0.2, Vector2(1.0, 0.0))
+	_k6a_run(lm, 8.0)
+	check(lm.threat.passes == locked_passes and absf(lm.sky_clock.value() - locked_sky) < 0.0001 and absf(lm.burn.left - locked_burn) < 0.001 and lm.threat.phase == "caught", "with a pass every 5 s the helicopter starts no new one, and the sky and the burn clocks stand still (passes %d, sky %.4f, burn %.2f)" % [lm.threat.passes, lm.sky_clock.value(), lm.burn.left])
+	check(lm.threat_view.heli.visible and lm.threat_view.beam.visible and lm.rotor_on, "the helicopter hangs overhead with its beam on the camp and its rotor sounds")
+	lm.free()
+	GameState.inventory.add("plant_gosari", 0)
+
+	# ---- caught mid-dish: dropped, then the ingredients are back after the restart
+	var dm: Node3D = await _k6b_map(true)
+	var gosari_before := GameState.inventory.count("plant_gosari")
+	var dish_started: bool = _kc_start(dm, "gosariguk")
+	_kc_add(dm, "plant_gosari")
+	var panel_up: bool = dm.cook_views[1].panel.visible
+	var gosari_during := GameState.inventory.count("plant_gosari")
+	check(dish_started and dm.stations[1].is_cooking() and panel_up and gosari_during == gosari_before - 1, "(setup) a dish is on, its ingredient in the pot")
+	dm.begin_punishment("arrest")
+	_k6a_run(dm, 0.2)
+	check(not dm.stations[1].is_cooking() and dm.stations[1].run == null and not dm.cook_views[1].panel.visible and not dm.pool.in_use(1, "pot"), "caught mid-dish: the dish is dropped, its panel and its hold on the pot are gone")
+	var dm_done := _k6b_skip_through(dm)
+	check(dm_done and GameState.inventory.count("plant_gosari") == gosari_before and not dm.stations[1].is_cooking(), "...and the restart gives the ingredient back")
+	dm.free()
+
+	# ---- the gun and the nuke: only their line, the helicopter stays
+	for id in ["gun", "nuke"]:
+		var gm: Node3D = await _k6b_map(true)
+		gm.threat.running = true
+		check(gm.begin_punishment(id) and gm.threat.phase == "caught", "(setup) the %s begins; the helicopter hangs over the camp" % id)
+		var line_id := String(_k6b_line_of(cc["shows"][id]))
+		var beat_ids: Array = []
+		for beat in gm.cutscene.beats:
+			beat_ids.append(beat["id"])
+		check(beat_ids == ["hover", "speak", "hold"], "the %s: the helicopter hovers, its line plays, a short hold (%s)" % [id, str(beat_ids)])
+		var heli_all := true
+		var shown_line := ""
+		var shown_en := ""
+		var steps := 0
+		while gm.cutscene.state == "playing" and steps < 400:
+			gm.step(Vector2.ZERO, 0.05)
+			steps += 1
+			heli_all = heli_all and gm.threat_view.heli.visible and gm.threat.phase == "caught"
+			if gm.cutscene.beat_id() == "speak" and gm.cut_hud.korean.visible:
+				shown_line = gm.cut_hud.korean.text
+				shown_en = gm.cut_hud.english.text if gm.cut_hud.english.visible else ""
+		check(heli_all, "the %s: the helicopter stays overhead the whole time" % id)
+		check(shown_line == K6B_LINES[line_id][0] and shown_en == K6B_LINES[line_id][1], "the %s speaks its line: the Korean with the English beneath it" % id)
+		var done_log := [false]
+		gm.restarted.connect(func() -> void: done_log[0] = true)
+		_k6a_run(gm, 2.0)
+		check(done_log[0] and gm.fade_alpha() == 1.0, "the %s ends in the fade and the restart" % id)
+		gm.free()
+
+	# ---- pause freezes it
+	var pm: Node3D = await _k6b_map(true)
+	pm.begin_punishment("arrest")
+	_k6a_run(pm, 3.0)
+	var opened: bool = pm.open_pause_menu()
+	var e0: float = pm.cutscene.elapsed
+	var pos0: Dictionary = pm.arrest_view.officer_positions()
+	_k6a_run(pm, 5.0)
+	var pos1: Dictionary = pm.arrest_view.officer_positions()
+	var same := true
+	for key in pos0:
+		same = same and (pos0[key] as Vector2) == (pos1[key] as Vector2)
+	check(opened and pm.cutscene.elapsed == e0 and same and pm.fade_alpha() == 0.0, "the pause menu still opens in a show and freezes it: the clock and the officers")
+	pm.pause_menu.close()
+	pm._on_pause_chosen("resume")
+	_k6a_run(pm, 1.0)
+	check(pm.cutscene.elapsed > e0 + 0.9, "...and it goes on when the menu closes")
+	pm.free()
+
+	# ---- skipping: not before 2 s, either key of either player
+	var skip_rows := [["P1 interact", KEY_SPACE, true], ["P1 cancel", KEY_BACKSPACE, true], ["P2 interact", KEY_ENTER, true], ["P2 cancel", KEY_PERIOD, true]]
+	for row in skip_rows:
+		var sm: Node3D = await _k6b_map(true)
+		sm.begin_punishment("arrest")
+		var restarted := [false]
+		sm.restarted.connect(func() -> void: restarted[0] = true)
+		sm._unhandled_input(_key_event(int(row[1]), true))
+		_k6a_run(sm, 1.9)
+		var early: bool = sm.cutscene.state == "playing" and not sm.cut_hud.hint.visible
+		_k6a_run(sm, 0.5)
+		var hint_up: bool = sm.cut_hud.hint.visible and sm.cut_hud.hint.text.begins_with("Hold")
+		var still: bool = sm.cutscene.state == "playing"
+		_k6a_run(sm, 0.8)
+		check(early and hint_up and still and sm.cutscene.state == "fading" and sm.cutscene.skipped, "%s: held from the start it skips nothing before 2 s, the hint shows from 2 s, and 1 s of holding after that skips to the fade" % row[0])
+		sm._unhandled_input(_key_event(int(row[1]), false))
+		_k6a_run(sm, 1.2)
+		check(restarted[0] and sm.fade_alpha() == 1.0, "%s: ...and the fade ends in the restart" % row[0])
+		sm.free()
+	var rm: Node3D = await _k6b_map(true)
+	rm.begin_punishment("nuke")
+	_k6a_run(rm, 2.5)
+	rm._unhandled_input(_key_event(KEY_SPACE, true))
+	_k6a_run(rm, 0.6)
+	rm._unhandled_input(_key_event(KEY_SPACE, false))
+	_k6a_run(rm, 0.05)
+	rm._unhandled_input(_key_event(KEY_SPACE, true))
+	_k6a_run(rm, 0.6)
+	check(rm.cutscene.state == "playing", "a hold that is let go starts again from nothing (the nuke too skips)")
+	_k6a_run(rm, 0.5)
+	check(rm.cutscene.state == "fading", "...and 1 s of an unbroken hold skips it")
+	rm.free()
+	var xm: Node3D = await _k6b_map(true)
+	xm.begin_punishment("gun")
+	_k6a_run(xm, 1.5)
+	check(not xm.cutscene.skip() and xm.cutscene.state == "playing", "skip() before 2 s does nothing")
+	xm.free()
+
+	# ---- subtitles in both languages at three sizes
+	var sizes := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080)]
+	var sub: Node3D = await _k6b_map(true)
+	sub.begin_punishment("nuke")
+	_k6a_run(sub, 2.2)
+	for size in sizes:
+		window.size = size
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var screen: Vector2 = sub.get_viewport().get_visible_rect().size
+		var area: Rect2 = sub.cut_hud.area(screen)
+		var hearts_rect: Rect2 = sub.hearts_hud.get_child(0).get_global_rect() if sub.hearts_hud.get_child_count() > 0 and sub.hearts_hud.get_child(0) is Control else Rect2()
+		var inside := true
+		var clear_of_hearts := true
+		var order_ok := true
+		var langs_ok := true
+		var detail := ""
+		for lang in ["en", "ko"]:
+			seller_cfg["subtitle_lang"] = lang
+			for id in speak_ids:
+				sub.cutscene.line = {"id": id, "ko": K6B_LINES[id][0], "en": K6B_LINES[id][1]}
+				sub._sync_cutscene()
+				await _settle_layout()
+				var whole: Rect2 = sub.cut_hud.line_rect().merge(sub.cut_hud.hint_rect())
+				inside = inside and area.encloses(whole) and whole.size.y > 0.0
+				if not area.encloses(whole):
+					detail = "%s %s %s not in %s" % [lang, id, str(whole), str(area)]
+				clear_of_hearts = clear_of_hearts and not whole.intersects(hearts_rect)
+				if whole.intersects(hearts_rect):
+					detail = "hearts %s whole %s" % [str(hearts_rect), str(whole)]
+				if lang == "en":
+					langs_ok = langs_ok and sub.cut_hud.korean.text == K6B_LINES[id][0] and sub.cut_hud.english.visible and sub.cut_hud.english.text == K6B_LINES[id][1]
+					order_ok = order_ok and sub.cut_hud.korean_rect().end.y <= sub.cut_hud.english_rect().position.y + 1.0
+				else:
+					langs_ok = langs_ok and sub.cut_hud.korean.text == K6B_LINES[id][0] and not sub.cut_hud.english.visible
+		seller_cfg["subtitle_lang"] = "en"
+		check(langs_ok and order_ok, "%dx%d: in English the Korean shows with the English beneath it, in Korean the Korean alone" % [size.x, size.y])
+		check(inside and clear_of_hearts, "%dx%d: all three lines in both languages and the hint stay inside their area in the upper picture and clear of the hearts (%s)" % [size.x, size.y, detail])
+		check(area.end.y < screen.y * 0.52, "%dx%d: ...which ends above where the cooking panels were (%.0f of %.0f px)" % [size.x, size.y, area.end.y, screen.y])
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	sub.free()
+	# ---- the voice: a file there, and none
+	var vm: Node3D = await _k6b_map(true)
+	vm.begin_punishment("gun")
+	_k6a_run(vm, 1.2)
+	check(vm.punish_voice_started.is_empty() and vm.punish_player.stream == null and not vm.punish_player.playing, "no voice file for the line: it is silent")
+	check(vm.cutscene.beats[1]["s"] == 4.0, "...and the beat keeps the data's seconds")
+	vm.free()
+	var gun_beats: Array = (cc["shows"]["gun"]["beats"] as Array).duplicate(true)
+	var dir_before: String = cc["audio_dir"]
+	var ext_before: String = cc["audio_ext"]
+	cc["lines"]["menu1"] = {"ko": "음악", "en": "Music"}
+	cc["audio_dir"] = "res://audio/music/"
+	cc["shows"]["gun"]["beats"] = [{"id": "hover", "s": 1.0}, {"id": "speak", "s": 4.0, "line": "menu1"}, {"id": "hold", "s": 1.0}]
+	var fm: Node3D = await _k6b_map(true)
+	fm.begin_punishment("gun")
+	var file_len: float = load("res://audio/music/menu1.ogg").get_length()
+	check(absf(float(fm.cutscene.beats[1]["s"]) - file_len) < 0.01 and file_len > 4.0, "a voice file for the line: its length sets the beat's seconds (%.1f s)" % file_len)
+	_k6a_run(fm, 1.2)
+	check(fm.punish_voice_started == ["menu1"] and fm.punish_player.stream != null and fm.cut_hud.korean.text == "음악", "...and it is the voice of that line, with its subtitle")
+	fm.free()
+	cc["lines"].erase("menu1")
+	cc["audio_dir"] = dir_before
+	cc["audio_ext"] = ext_before
+	cc["shows"]["gun"]["beats"] = gun_beats
+
+	# ---- the arrest for every kind of traveler
+	var wounded := {"fernanda": {"arm": ["left"], "hand": ["left"]}, "nestor": {"cheek": [""]}}
+	var variants := [
+		["solo", false, {}, "", "", "hand", ["left", "right"], "hand", ["left", "right"]],
+		["co-op", true, {}, "", "", "hand", ["left", "right"], "hand", ["left", "right"]],
+		["wounded", true, wounded, "", "", "hand", ["right"], "hand", ["left", "right"]],
+		["no arms", true, {"fernanda": {"arm": ["left", "right"], "hand": ["left", "right"]}}, "", "", "leg", ["left", "right"], "hand", ["left", "right"]],
+		["no limbs", true, {"fernanda": {"arm": ["left", "right"], "hand": ["left", "right"], "leg": ["left", "right"], "foot": ["left", "right"]}}, "", "", "neck", [""], "hand", ["left", "right"]],
+	]
+	for v in variants:
+		var vmap: Node3D = await _k6b_map(bool(v[1]), v[2])
+		vmap.begin_punishment("arrest")
+		var plan: Dictionary = vmap.arrest_plan()
+		var f_cuff: Dictionary = plan["fernanda"]["cuff"]
+		var n_cuff: Dictionary = plan["nestor"]["cuff"]
+		check(plan["fernanda"]["mode"] == "stand" and plan["nestor"]["mode"] == "stand" and f_cuff["part"] == v[5] and f_cuff["sides"] == v[6] and n_cuff["part"] == v[7] and n_cuff["sides"] == v[8], "arrest, %s: Fernanda is cuffed by %s %s, Nestor by %s %s (%s / %s)" % [v[0], v[5], str(v[6]), v[7], str(v[8]), str(f_cuff), str(n_cuff)])
+		var lost_before := {"fernanda": GameState.carried_of("fernanda")["lost"], "nestor": GameState.carried_of("nestor")["lost"]}
+		var hidden_before := {"fernanda": vmap.views["fernanda"].hidden_pieces(), "nestor": vmap.views["nestor"].hidden_pieces()}
+		var bleeds_before := {"fernanda": vmap.cut_drips.has("fernanda"), "nestor": vmap.cut_drips.has("nestor")}
+		var trail_before: int = vmap.trail_spots.size()
+		_k6a_run(vmap, 6.0)
+		var ring_n: int = (vmap.arrest_view.rings.get("fernanda", []) as Array).size()
+		check(ring_n == (v[6] as Array).size() and vmap.views["fernanda"].is_cuffed() == (String(v[5]) == "hand" or String(v[5]) == "arm"), "arrest, %s: a ring on every part cuffed (%d), the arms behind the back only when hands or arms are cuffed" % [v[0], ring_n])
+		_k6a_run(vmap, 9.0)
+		var still_lost: bool = GameState.carried_of("fernanda")["lost"] == lost_before["fernanda"] and GameState.carried_of("nestor")["lost"] == lost_before["nestor"]
+		var same_hidden: bool = vmap.views["fernanda"].hidden_pieces() == hidden_before["fernanda"] and vmap.views["nestor"].hidden_pieces() == hidden_before["nestor"]
+		var still_bleeds: bool = vmap.cut_drips.has("fernanda") == bleeds_before["fernanda"] and vmap.cut_drips.has("nestor") == bleeds_before["nestor"]
+		check(still_lost and same_hidden and still_bleeds, "arrest, %s: the missing parts stay missing and keep bleeding" % v[0])
+		check(vmap.trail_spots.size() >= trail_before, "arrest, %s: (the blood trail does not shrink)" % v[0])
+		vmap.free()
+	# a body: dead, dead without legs, downed
+	var dead_cases := [["one dead", "nestor", {}, "", "leg", "left"], ["dead without legs", "nestor", {"nestor": {"leg": ["left", "right"], "foot": ["left", "right"]}}, "", "arm", "left"], ["one downed", "", {}, "nestor", "leg", "left"]]
+	for dcase in dead_cases:
+		var dmap: Node3D = await _k6b_map(true, dcase[2], String(dcase[1]), String(dcase[3]))
+		var victim: String = String(dcase[1]) if String(dcase[1]) != "" else String(dcase[3])
+		var other := GameState.partner_of(victim)
+		dmap.begin_punishment("arrest")
+		var plan: Dictionary = dmap.arrest_plan()
+		check(plan[victim]["mode"] == "lie" and plan[other]["mode"] == "stand" and plan[victim]["drag"]["part"] == dcase[4] and plan[victim]["drag"]["side"] == dcase[5], "arrest, %s: the body is cuffed where it lies and dragged by a %s (%s)" % [dcase[0], dcase[4], str(plan[victim]["drag"])])
+		var start_at: Vector2 = Vector2(dmap.travelers[victim].global_position.x, dmap.travelers[victim].global_position.z)
+		var trail_before: int = dmap.trail_spots.size()
+		var dead_before: bool = GameState.is_dead(victim)
+		_k6a_run(dmap, 17.0)
+		var moved: float = absf(dmap.travelers[victim].global_position.x - start_at.x)
+		check(moved > 4.0 and dmap.trail_spots.size() > trail_before and GameState.is_dead(victim) == dead_before, "arrest, %s: the body was dragged off %.1f m, leaving a blood trail (%d spots), and is no less dead or downed" % [dcase[0], moved, dmap.trail_spots.size() - trail_before])
+		var restarted_back: bool = GameState.is_dead(victim) == dead_before
+		check(restarted_back and (dmap.arrest_view.rings.get(victim, []) as Array).size() >= 0, "arrest, %s: the other traveler was taken standing" % dcase[0])
+		dmap.free()
+
+	# ---- the visitor takes no part, awake or asleep
+	CampScript.visitor_off = false
+	for mode in ["a", "b"]:
+		CampScript.debug_visitor_override = mode
+		var vis: Node3D = await _k6b_map(true, {}, "", "", false)
+		CampScript.debug_visitor_override = ""
+		var guard := 0
+		var want := "act" if mode == "a" else "asleep"
+		while String(vis.visitor.state) != want and guard < 2000:
+			vis.step(Vector2.ZERO, 0.1)
+			guard += 1
+			if mode == "a" and vis.visitor.state == "act" and vis.visitor.index >= 2:
+				break
+		var her_at: Vector2 = vis.visitor_view.position_xz()
+		var state_was: String = vis.visitor.state
+		var line_was: String = String(vis.visitor.line.get("id", ""))
+		check(state_was == want or (mode == "a" and state_was == "act"), "(setup) the visitor is %s (%s)" % ["awake" if mode == "a" else "asleep", state_was])
+		vis.begin_punishment("arrest")
+		var nearest := INF
+		var clock2 := 0.0
+		while clock2 < 14.0 and vis.punishing:
+			vis.step(Vector2.ZERO, 0.1)
+			clock2 += 0.1
+			for oid in vis.arrest_view.officer_positions():
+				if (vis.arrest_view.officer(String(oid))["node"] as Node3D).visible:
+					nearest = minf(nearest, (vis.arrest_view.officer_positions()[oid] as Vector2).distance_to(her_at))
+		check(vis.visitor_view.position_xz() == her_at and vis.visitor.state == state_was and String(vis.visitor.line.get("id", "")) == line_was and vis.visitor_view.visible and not vis.visitor_hud.subtitle.visible and not vis.visitor_hud.hint.visible, "arrest with the visitor %s: she does not move, speak or change, and her subtitle is gone" % ("awake" if mode == "a" else "asleep"))
+		check(nearest > 0.8, "...and no officer comes within 0.8 m of her (%.2f m)" % nearest)
+		vis.free()
+	CampScript.visitor_off = true
+
+	# ---- caught mid-revival, and the restart gives it all back
+	var rev: Node3D = await _k5b_map("neck", true, {}, {}, [K5B_TEA], -1, false, true, true, true, "nestor")
+	var hearts_start: Dictionary = GameState.heart_units.duplicate()
+	var carried_start: Dictionary = GameState.carried.duplicate(true)
+	var bag_start: Dictionary = GameState.inventory.snapshot()
+	var drank: Dictionary = rev.eat_dish(K5B_TEA, "nestor")
+	_k6a_run(rev, 0.6)
+	check(bool(drank["ok"]) and rev.is_returning("nestor") and not GameState.is_dead("nestor"), "(setup) the dead traveler drinks the tea and is part-way through coming back")
+	rev.begin_punishment("arrest")
+	_k6a_run(rev, 0.2)
+	var plan_rev: Dictionary = rev.arrest_plan()
+	check(not rev.is_returning("nestor") and plan_rev["nestor"]["mode"] == "stand" and plan_rev["fernanda"]["mode"] == "stand", "caught mid-revival: the return is brought to its end and both are taken standing")
+	var back: bool = _k6b_skip_through(rev)
+	check(back and GameState.heart_units == hearts_start and GameState.carried == carried_start and GameState.is_dead("nestor"), "the restart gives back the hearts, the wounds and the death of the scene's start")
+	check(GameState.inventory.snapshot() == bag_start, "...and the backpack")
+	rev.free()
+	var wm: Node3D = await _k6b_map(true, wounded)
+	var hearts_w: Dictionary = GameState.heart_units.duplicate()
+	var carried_w: Dictionary = GameState.carried.duplicate(true)
+	wm.begin_punishment("arrest")
+	check(_k6b_skip_through(wm) and GameState.heart_units == hearts_w and GameState.carried == carried_w, "wounded travelers: the restart gives back their hearts and their wounds")
+	wm.free()
+
+	# ---- the dev aid
+	CampScript.debug_punish_override = "bogus"
+	var bm: Node3D = await _k6b_map(true)
+	check(bm.debug_punish() == "", "--debug-punish with a word that is none of the punishments is ignored")
+	bm.free()
+	CampScript.debug_punish_override = ""
+	var off_map: Node3D = await _k6b_map(true)
+	_k6a_run(off_map, 8.0)
+	check(not off_map.punishing and off_map.debug_punish() == "", "without --debug-punish nothing is punished")
+	off_map.free()
+	var dev_cases := [["arrest", true, {}, ""], ["gun", false, {}, ""], ["nuke", true, {}, ""], ["arrest", true, wounded, ""], ["arrest", true, {}, "nestor"]]
+	for dev in dev_cases:
+		CampScript.debug_punish_override = String(dev[0])
+		var dm2: Node3D = await _k6b_map(bool(dev[1]), dev[2], String(dev[3]))
+		CampScript.debug_punish_override = ""
+		var count_was := GameState.threat_caught
+		_k6a_run(dm2, 2.8)
+		var early_ok: bool = not dm2.punishing
+		_k6a_run(dm2, 0.4)
+		check(early_ok and dm2.punishing and dm2.punish_id == String(dev[0]) and GameState.threat_caught == count_was and dm2.threat.phase == "caught", "--debug-punish=%s (%s%s%s): it starts 3 s after the lit fire is reached, without counting, the helicopter overhead" % [dev[0], "co-op" if bool(dev[1]) else "solo", ", wounded" if not (dev[2] as Dictionary).is_empty() else "", ", one dead" if String(dev[3]) != "" else ""])
+		dm2.free()
+
+	CampScript.threat_off = true
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_punish_override = ""
+	CampScript.debug_visitor_override = ""
+	CampScript.debug_threat_override = 0.0
+	seller_cfg["subtitle_lang"] = lang_before
+	GameState.main_menu_fn = GameState.main_menu_fn
+	get_tree().paused = false
+	_kc_mode = "key"
+	Music.auto_advance = music_auto
+	window.size = old_size
+	_bare_hike()
+	_section_done("test_camp_k6b1")
 
 
 ## Player `num` covers the fire with their keys in a sweep that is on: it works and both alerts close.

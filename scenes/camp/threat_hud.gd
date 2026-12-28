@@ -5,8 +5,8 @@ extends CanvasLayer
 ##   is greyed with its reason after it. A press on a row is the signal `chosen(num, id)`; keys are the camp's.
 ##   the COUNTDOWN: one panel in the sky, in the middle of the upper picture (below the visitor's subtitle, above the
 ##   cooking panels). It is words and a number and a border, never colour alone.
-##   the CAUGHT line: the placeholder text of a fire that was seen (K6b replaces it).
-## Sizes follow the picture's height as the cooking panels' do. Data: camp.walk.threat (alert, countdown, caught) and
+## (K6b-1: what happens when the fire is caught is the cutscene's, cutscene.gd and cutscene_hud.gd.)
+## Sizes follow the picture's height as the cooking panels' do. Data: camp.walk.threat (alert, countdown) and
 ## camp.cook.panel (the rectangle, the colours, the sizes).
 
 signal chosen(num: int, id: String)
@@ -16,13 +16,11 @@ const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 var alerts: Dictionary = {}  ## player number -> {panel, column, buttons, hint, title, sig}
 var countdown_panel: Panel
 var countdown_label: Label
-var caught_label: Label
 
 var _cfg: Dictionary
 var _cook: Dictionary
 var _area: Callable  ## (num) -> Rect2: the rectangle of that player's cooking panel
 var _count_layer: CanvasLayer
-var _caught_layer: CanvasLayer
 
 
 ## `threat_cfg` is camp.walk.threat, `cook_cfg` camp.cook, `area_fn` gives the rectangle of a player's cooking panel.
@@ -59,23 +57,6 @@ func setup(threat_cfg: Dictionary, cook_cfg: Dictionary, area_fn: Callable) -> v
 	countdown_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	countdown_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	countdown_panel.add_child(countdown_label)
-	var k: Dictionary = threat_cfg["caught"]
-	_caught_layer = CanvasLayer.new()
-	_caught_layer.name = "Caught"
-	_caught_layer.layer = int(k["layer"])
-	add_child(_caught_layer)
-	caught_label = Label.new()
-	caught_label.name = "Text"
-	caught_label.add_theme_font_override("font", FONT)
-	caught_label.add_theme_color_override("font_color", _color3(k["color"]))
-	caught_label.add_theme_color_override("font_outline_color", Color(0.05, 0.04, 0.08))
-	caught_label.add_theme_constant_override("outline_size", 10)
-	caught_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	caught_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	caught_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	caught_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	caught_label.visible = false
-	_caught_layer.add_child(caught_label)
 
 
 ## `state`: {alerts: {num: {rows: [{id, text, ok, reason}], cursor, title, hint}}, countdown: {shown, text}}.
@@ -96,14 +77,6 @@ func refresh(state: Dictionary) -> void:
 		countdown_panel.size = rect.size
 		countdown_label.add_theme_font_size_override("font_size", maxi(int(round(float(c["size"]) * _scale_of(c))), 6))
 		countdown_label.text = String(count.get("text", ""))
-
-
-func show_caught(text: String, shown: bool) -> void:
-	caught_label.text = text
-	caught_label.visible = shown
-	if shown:
-		var k: Dictionary = _cfg["caught"]
-		caught_label.add_theme_font_size_override("font_size", maxi(int(round(float(k["font_size"]) * _scale_of(_cook["panel"]))), 6))
 
 
 # ---- The alert ----
@@ -245,10 +218,6 @@ func countdown_text() -> String:
 ## The smallest size the countdown's text needs (it must fit inside countdown_rect()).
 func countdown_min_size() -> Vector2:
 	return countdown_label.get_minimum_size()
-
-
-func caught_shown() -> bool:
-	return caught_label.visible
 
 
 # ---- Inside ----
