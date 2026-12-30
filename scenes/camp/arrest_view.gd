@@ -2,7 +2,9 @@ extends Node3D
 ## The arrest (K6b-1), placeholder art; no rules here. Four dark-uniformed figures with caps and flashlights (no insignia)
 ## walk in from the dark on both sides, two to each traveler; they pull a seated traveler up, cuff them (the hands behind the
 ## back, or what is left of the traveler, in the data's order), one steps forward and stands stiffly to attention, then the
-## prisoners are marched off into the dark (a dead or downed one is dragged by a leg, or an arm, leaving a blood trail).
+## prisoners are marched off into the dark. A dead or downed one is dragged (K6b-2): one officer bends down and his hand closes
+## on an ankle, a wrist or the collar, that limb lifts and stays stretched to his hand and the body follows behind it on its back,
+## the rest of it trailing and bumping, leaving a blood trail; the other officer walks beside with his flashlight.
 ## The camp tells it which beat is on and how far through it is (apply); the beats, places and looks are data:
 ## camp.walk.threat.cutscene.shows.arrest. The travelers' own nodes are moved from here, so what they lost stays lost
 ## and keeps bleeding.
@@ -22,6 +24,7 @@ var beat := ""
 var _look: Dictionary
 var _t := 0.0
 var _prisoners: Dictionary = {}  ## id -> {pos, from, acc}
+var _drags: Dictionary = {}  ## id (a body that is dragged) -> {o, kind, p0, yaw0, reach, face, arm_a, last, acc}
 
 
 ## `show_cfg` is camp.walk.threat.cutscene.shows.arrest; `fire_at` the fire spot (x, z).
@@ -80,6 +83,10 @@ func clear() -> void:
 		if host.has("views") and (host["views"] as Dictionary).has(id):
 			(host["views"][id]).uncuff()
 	rings.clear()
+	for id in _drags:
+		if host.has("views") and (host["views"] as Dictionary).has(id):
+			(host["views"][id]).drag_end()
+	_drags.clear()
 	_prisoners.clear()
 	plan = {}
 	beat = ""
@@ -101,6 +108,10 @@ func enter_beat(id: String, seconds: float) -> void:
 		"cuff":
 			for pid in plan:
 				_cuff(String(pid), seconds)
+		"march":
+			for pid in plan:
+				if String(plan[pid]["mode"]) == "lie":
+					_drag_begin(String(pid))
 
 
 ## One tick of the beat `id`, `u` (0..1) through it.
@@ -143,6 +154,10 @@ func apply(id: String, u: float, delta: float) -> void:
 					hold = 1.0
 			"march":
 				var shift := Vector2(fire.x + float(p["side"]) * float(spec["exit_dx"]) - anchor.x, 0.0) * e
+				if _drags.has(String(o["prisoner"])):
+					_march_lying(o, u)
+					(o["node"] as Node3D).visible = true
+					continue
 				if bool(o["speaker"]):
 					pos = from.lerp((o["post"] as Vector2) + shift, smoothstep(0.0, 0.4, u))
 				else:
@@ -192,6 +207,8 @@ func _move_prisoners(id: String, u: float, e: float) -> void:
 		var p: Dictionary = plan[pid]
 		var state: Dictionary = _prisoners[pid]
 		var node: Node3D = host["travelers"][pid]
+		if _drags.has(pid) and id == "march":
+			continue  # (a body that is dragged is held by the officer's hand: _march_lying)
 		var from: Vector2 = state["from"]
 		var pos: Vector2 = state["pos"]
 		match id:
@@ -263,6 +280,152 @@ func _along(points: Array, u: float) -> Vector2:
 	return points[points.size() - 1]
 
 
+# ---- A body dragged (K6b-2) ----
+
+## The officer who drags `id`'s body: the data's role, on that prisoner's side ({} if none).
+func _dragger_of(id: String) -> Dictionary:
+	for o in officers:
+		if String(o["prisoner"]) == id and String(o["role"]) == String((spec["drag"] as Dictionary)["role"]):
+			return o
+	return {}
+
+
+## The end of the arm `i` of officer `o`, where his fist is, in the world.
+func hand_of(o: Dictionary, i: int) -> Vector3:
+	var arm_len := float((_look["arm_size_m"] as Array)[1])
+	return (o["arms"][i] as Node3D).to_global(Vector3(0.0, -arm_len, 0.0))
+
+
+## True once the officer's hand has closed on `id`'s body (it is held from then on).
+func drag_locked(id: String) -> bool:
+	return _drags.has(id) and bool(_drags[id].get("locked", false))
+
+
+## How far the hand of the officer who drags `id` is from the grabbed point of the body (m); -1 while nothing is held.
+func drag_gap(id: String) -> float:
+	if not drag_locked(id):
+		return -1.0
+	var d: Dictionary = _drags[id]
+	return hand_of(d["o"], int(spec["drag"]["arm"])).distance_to(host["views"][id].drag_point_world())
+
+
+## What a dragged body is held by: "leg", "arm" or "collar" ("" when it is not dragged).
+func drag_kind_of(id: String) -> String:
+	return String(_drags[id]["kind"]) if _drags.has(id) else ""
+
+
+## The march begins for the body `id`: which limb is grabbed, where the ankle (wrist, collar) is, and where the officer stands
+## to bend over it.
+func _drag_begin(id: String) -> void:
+	var part := String(plan[id]["drag"]["part"])
+	var o := _dragger_of(id)
+	if o.is_empty() or part == "":
+		return
+	var view = host["views"][id]
+	var node: Node3D = host["travelers"][id]
+	view.drag_begin(part, String(plan[id]["drag"]["side"]), spec["drag"])
+	var chest: Vector3 = view.piece("chest").global_position
+	var d := {"o": o, "kind": part, "p0": view.drag_point_world(), "yaw0": node.rotation.y, "arm_a": 0.0, "reach": Vector2.ZERO,
+		"face": Vector2(0.0, 1.0), "acc": 0.0, "last": Vector2(chest.x, chest.z), "locked": false}
+	_drags[id] = d
+	_solve_reach(o, d)
+
+
+## Where the officer must stand, bent over, for his fist to be on the grabbed point (found by moving him until it is).
+func _solve_reach(o: Dictionary, d: Dictionary) -> void:
+	var cfg: Dictionary = spec["drag"]
+	var p0: Vector3 = d["p0"]
+	var hip := float(_look["hip_m"])
+	var height := float(_look["height_m"])
+	var arm_len := float((_look["arm_size_m"] as Array)[1])
+	var stoop := deg_to_rad(float(cfg["reach_stoop_deg"]))
+	var shoulder_h := hip + (height * 0.78 - hip) * cos(stoop)
+	var a := stoop + acos(clampf((shoulder_h - p0.y) / arm_len, -1.0, 1.0))
+	d["arm_a"] = a
+	var target := Vector2(p0.x, p0.z)
+	var face: Vector2 = target - (o["pos"] as Vector2)
+	face = face.normalized() if face.length() > 0.01 else Vector2(0.0, 1.0)
+	d["face"] = face
+	var arm_i := int(cfg["arm"])
+	var arms_x: Array = [NAN, NAN]
+	arms_x[arm_i] = a
+	o["stoop"] = float(cfg["reach_stoop_deg"])
+	o["arm_x"] = arms_x
+	var pos: Vector2 = target - face * float(cfg["reach_guess_m"])
+	for i in 4:
+		_place(o, pos, face, 0.0, 0.0, 0.0)
+		var h := hand_of(o, arm_i)
+		pos += Vector2(p0.x - h.x, p0.z - h.z)
+	d["reach"] = pos
+	o["stoop"] = 0.0
+	o.erase("arm_x")
+
+
+## One tick of the march of a lying prisoner's two officers and the body. The dragger bends over, takes hold, straightens, turns
+## and walks off with the body behind him; whatever his hand does, the grabbed point is on it.
+func _march_lying(o: Dictionary, u: float) -> void:
+	var id := String(o["prisoner"])
+	var d: Dictionary = _drags[id]
+	var p: Dictionary = plan[id]
+	var cfg: Dictionary = spec["drag"]
+	var side := float(p["side"])
+	var march_dir := Vector2(side, 0.0)
+	var anchor: Vector2 = p["at"]
+	var shift := Vector2(fire.x + side * float(spec["exit_dx"]) - anchor.x, 0.0)
+	var reach_u := float(cfg["reach_u"])
+	var turn_u := maxf(float(cfg["turn_u"]), reach_u + 0.001)
+	var w := smoothstep(0.0, 1.0, clampf((u - reach_u) / maxf(1.0 - reach_u, 0.001), 0.0, 1.0))
+	var from: Vector2 = o["from"]
+	if String(o["role"]) != String(cfg["role"]):  # the other one walks beside with his flashlight
+		var beside := from.lerp((o["post"] as Vector2) + shift, w)
+		o["pos"] = beside
+		_place(o, beside, march_dir, 1.0 if w > 0.0 and w < 1.0 else 0.0, 0.0, 0.0)
+		return
+	var view = host["views"][id]
+	var node: Node3D = host["travelers"][id]
+	var arm_i := int(cfg["arm"])
+	var r := smoothstep(0.0, 1.0, clampf(u / maxf(reach_u, 0.001), 0.0, 1.0))
+	var t := smoothstep(0.0, 1.0, clampf((u - reach_u) / (turn_u - reach_u), 0.0, 1.0))
+	var reach_stoop := float(cfg["reach_stoop_deg"])
+	var walk_stoop := float(cfg["walk_stoop_deg"])
+	var reaching := u < reach_u
+	var stoop := reach_stoop * r if reaching else lerpf(reach_stoop, walk_stoop, t)
+	var walk_a := deg_to_rad(walk_stoop) - deg_to_rad(float(cfg["arm_back_deg"]))
+	var arm_a := lerpf(deg_to_rad(float(_look["hold_deg"])), float(d["arm_a"]), r) if reaching else lerpf(float(d["arm_a"]), walk_a, t)
+	var post: Vector2 = o["post"]
+	var pos: Vector2 = from.lerp(d["reach"], r) if reaching else (d["reach"] as Vector2).lerp(post + shift, w)
+	var face: Vector2 = d["face"]
+	var yaw_march := atan2(-march_dir.x, -march_dir.y)
+	var yaw := atan2(-face.x, -face.y) if reaching else lerp_angle(atan2(-face.x, -face.y), yaw_march, t)
+	var arms_x: Array = [NAN, NAN]
+	arms_x[arm_i] = arm_a
+	o["stoop"] = stoop
+	o["arm_x"] = arms_x
+	o["pos"] = pos
+	var moving := (reaching and r > 0.0 and r < 1.0) or (not reaching and w > 0.0 and w < 1.0)
+	_place(o, pos, Vector2(-sin(yaw), -cos(yaw)), 1.0 if moving else 0.0, 0.0, 0.0)
+	if reaching:
+		return  # (the hand is on its way: the body lies as it did)
+	d["locked"] = true
+	var hand := hand_of(o, arm_i)
+	var speed := clampf(4.0 * w * (1.0 - w), 0.0, 1.0)
+	var bump_deg := deg_to_rad(float(cfg["bump_deg"])) * speed
+	var bump := Vector3(sin(_t * TAU * float(cfg["bump_hz"])) * bump_deg, cos(_t * TAU * float(cfg["bump_hz"]) * 0.7) * bump_deg * 0.6,
+		absf(sin(_t * TAU * float(cfg["bump_hz"]))) * float(cfg["bump_hop_m"]) * speed)
+	view.drag_set(t, view.drag_solve(hand.y), bump)
+	node.rotation.y = lerp_angle(float(d["yaw0"]), yaw_march + (PI if view.drag_head_first() else 0.0), t)
+	node.global_position += hand - view.drag_point_world()  # (the grabbed point is on the hand: whatever the pose did)
+	var chest: Vector3 = view.piece("chest").global_position
+	var flat := Vector2(chest.x, chest.z)
+	var every := float(spec["drag_trail_every_m"])
+	d["acc"] = float(d["acc"]) + flat.distance_to(d["last"])
+	d["last"] = flat
+	while float(d["acc"]) >= every and every > 0.0:
+		d["acc"] = float(d["acc"]) - every
+		(host["trail"] as Callable).call(flat)
+	(_prisoners[id] as Dictionary)["pos"] = Vector2(node.global_position.x, node.global_position.z)
+
+
 # ---- The figure ----
 
 func _make_officer(o: Dictionary) -> Node3D:
@@ -276,11 +439,15 @@ func _make_officer(o: Dictionary) -> Node3D:
 	var height := float(look["height_m"])
 	var radius := float(look["radius_m"])
 	var hip := float(look["hip_m"])
+	var upper := Node3D.new()  # (everything above the hips: it bends forward from them)
+	upper.name = "Upper"
+	upper.position = Vector3(0.0, hip, 0.0)
+	body.add_child(upper)
 	var uniform := _color(look["uniform"])
 	var capsule := CapsuleMesh.new()
 	capsule.radius = radius
 	capsule.height = height - hip
-	body.add_child(_mesh("Torso", capsule, uniform, Vector3(0.0, hip + (height - hip) / 2.0, 0.0)))
+	upper.add_child(_mesh("Torso", capsule, uniform, Vector3(0.0, (height - hip) / 2.0, 0.0)))
 	var thick := float(look["leg_thickness_m"])
 	var legs: Array[Node3D] = []
 	for side in [-1.0, 1.0]:
@@ -297,33 +464,33 @@ func _make_officer(o: Dictionary) -> Node3D:
 	ball.radius = head_r
 	ball.height = head_r * 2.0
 	var head_y := height + head_r * 0.55
-	body.add_child(_mesh("Head", ball, _color(look["skin"]), Vector3(0.0, head_y, 0.0)))
+	upper.add_child(_mesh("Head", ball, _color(look["skin"]), Vector3(0.0, head_y - hip, 0.0)))
 	var crown := CylinderMesh.new()
 	crown.top_radius = float(look["cap_radius_m"])
 	crown.bottom_radius = float(look["cap_radius_m"])
 	crown.height = float(look["cap_height_m"])
 	var cap_color := _color(look["cap"])
-	body.add_child(_mesh("Cap", crown, cap_color, Vector3(0.0, head_y + head_r * 0.8, 0.0)))
+	upper.add_child(_mesh("Cap", crown, cap_color, Vector3(0.0, head_y + head_r * 0.8 - hip, 0.0)))
 	var brim := BoxMesh.new()
 	var brim_size: Array = look["brim_m"]
 	brim.size = Vector3(float(brim_size[0]), float(brim_size[1]), float(brim_size[2]))
-	body.add_child(_mesh("Brim", brim, cap_color, Vector3(0.0, head_y + head_r * 0.62, -head_r * 1.05)))
+	upper.add_child(_mesh("Brim", brim, cap_color, Vector3(0.0, head_y + head_r * 0.62 - hip, -head_r * 1.05)))
 	var arm_size: Array = look["arm_size_m"]
 	var arms: Array[Node3D] = []
 	for side in [-1.0, 1.0]:
 		var shoulder := Node3D.new()
 		shoulder.name = "Arm%s" % ("L" if side < 0.0 else "R")
-		shoulder.position = Vector3(side * (radius + 0.06), height * 0.78, 0.0)
+		shoulder.position = Vector3(side * (radius + 0.06), height * 0.78 - hip, 0.0)
 		var arm := BoxMesh.new()
 		arm.size = Vector3(float(arm_size[0]), float(arm_size[1]), float(arm_size[2]))
 		shoulder.add_child(_mesh("Arm", arm, uniform, Vector3(0.0, -float(arm_size[1]) / 2.0, 0.0)))
-		body.add_child(shoulder)
+		upper.add_child(shoulder)
 		arms.append(shoulder)
 	var flash: Dictionary = look["flash"]
 	var holder := Node3D.new()
 	holder.name = "Flashlight"
 	var at: Array = flash["at"]
-	holder.position = Vector3(float(at[0]), float(at[1]), float(at[2]))
+	holder.position = Vector3(float(at[0]), float(at[1]) - hip, float(at[2]))
 	holder.rotation.x = -deg_to_rad(float(flash["pitch_deg"]))
 	var torch := BoxMesh.new()
 	var torch_size: Array = flash["size_m"]
@@ -343,8 +510,9 @@ func _make_officer(o: Dictionary) -> Node3D:
 	beam.material_override = beam_mat
 	beam.rotation.x = deg_to_rad(90.0)
 	holder.add_child(beam)
-	body.add_child(holder)
+	upper.add_child(holder)
 	o["body"] = body
+	o["upper"] = upper
 	o["legs"] = legs
 	o["arms"] = arms
 	root.set_meta("officer", String(o["id"]))
@@ -367,6 +535,11 @@ func _place(o: Dictionary, pos: Vector2, dir: Vector2, walk: float, attention: f
 	var raise := deg_to_rad(float(_look["hold_deg"])) * hold * (1.0 - attention)
 	arms[0].rotation.x = raise - swing * 0.8 * (1.0 - hold)
 	arms[1].rotation.x = raise + swing * 0.8 * (1.0 - hold)
+	(o["upper"] as Node3D).rotation.x = -deg_to_rad(float(o.get("stoop", 0.0)))
+	var set_arms: Array = o.get("arm_x", [])
+	for i in set_arms.size():
+		if not is_nan(float(set_arms[i])):
+			arms[i].rotation.x = float(set_arms[i])
 	(o["body"] as Node3D).position.y = absf(sin(phase)) * float(_look["bob_m"]) * walk
 	(o["body"] as Node3D).rotation.x = -deg_to_rad(4.0) * attention
 

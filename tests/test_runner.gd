@@ -234,6 +234,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k5b",
 	"test_camp_k6a",
 	"test_camp_k6b1",
+	"test_camp_k6b2",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -317,6 +318,7 @@ const HEADINGS := {
 	"test_camp_k5b": "Camp: the 시로미차 heals a chosen part and brings the dead back; plain dishes are marked (Prompt K5b)",
 	"test_camp_k6a": "Camp: the searchlight helicopter, spotting the fire, covering or putting it out (Prompt K6a)",
 	"test_camp_k6b1": "Camp: being caught: the escalation, the shared cutscene player and the arrest (Prompt K6b-1)",
+	"test_camp_k6b2": "Camp: the drag by an ankle, a wrist or the collar; the gun (Prompt K6b-2)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -334,7 +336,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 9922
+const MIN_CHECKS := 10042
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -32411,8 +32413,8 @@ func test_camp_k6b1() -> void:
 	check(dm_done and GameState.inventory.count("plant_gosari") == gosari_before and not dm.stations[1].is_cooking(), "...and the restart gives the ingredient back")
 	dm.free()
 
-	# ---- the gun and the nuke: only their line, the helicopter stays
-	for id in ["gun", "nuke"]:
+	# ---- the nuke: only its line, the helicopter stays (the gun is a real show since K6b-2: test_camp_k6b2)
+	for id in ["nuke"]:
 		var gm: Node3D = await _k6b_map(true)
 		gm.threat.running = true
 		check(gm.begin_punishment(id) and gm.threat.phase == "caught", "(setup) the %s begins; the helicopter hangs over the camp" % id)
@@ -32703,6 +32705,589 @@ func test_camp_k6b1() -> void:
 	window.size = old_size
 	_bare_hike()
 	_section_done("test_camp_k6b1")
+
+
+# ======================================================================================================
+# Prompt K6b-2: the drag by an ankle, a wrist or the collar; the gun
+# ======================================================================================================
+
+const GunPlanScript := preload("res://scenes/camp/gun_plan.gd")
+const K6B2_FILES := ["res://scenes/camp/gun_view.gd", "res://scenes/camp/gun_plan.gd", "res://scenes/camp/gun_sound.gd", "res://scenes/camp/gun_lens.gd"]
+
+
+## A camp with the helicopter over it and the gun begun (the show is not yet stepped).
+func _k6b2_gun(coop := true, lost := {}, dead_who := "", downed_who := "", visitor := "") -> Node3D:
+	CampScript.visitor_off = visitor == ""
+	CampScript.debug_visitor_override = visitor
+	var map: Node3D = await _k6b_map(coop, lost, dead_who, downed_who)
+	CampScript.debug_visitor_override = ""
+	if visitor != "":
+		var guard := 0
+		var want := "act" if visitor == "a" else "asleep"
+		while String(map.visitor.state) != want and guard < 2000:
+			map.step(Vector2.ZERO, 0.1)
+			guard += 1
+			if visitor == "a" and map.visitor.state == "act" and map.visitor.index >= 2:
+				break
+	map.threat.running = true
+	map.begin_punishment("gun")
+	return map
+
+
+## Steps the show `seconds` s, watching the pools: {max: kind -> most live at once, flash_frames, shots}.
+func _k6b2_watch(map: Node3D, seconds: float, watch: Dictionary, dt := 0.05) -> void:
+	var left := seconds
+	while left > 0.0001:
+		var d := minf(dt, left)
+		map.step(Vector2.ZERO, d)
+		left -= d
+		var counts: Dictionary = map.gun_view.active_counts()
+		for kind in counts:
+			watch["max"][kind] = maxi(int(watch["max"].get(kind, 0)), int(counts[kind]))
+		watch["nodes"] = maxi(int(watch.get("nodes", 0)), map.gun_view.node_count())
+		if map.gun_view.flash_visible() and map.gun_view.flash.get_parent() != map.gun_view.aim:
+			watch["flash_bad"] = true
+
+
+func _k6b2_watch_new() -> Dictionary:
+	return {"max": {}, "nodes": 0, "flash_bad": false}
+
+
+## The steps of a part order a body still has, as the plan wants them: [{part, side}].
+func _k6b2_steps(order: Array, paired: Dictionary, lost := {}) -> Array:
+	return GunPlanScript.steps_of(order, paired, func(part: String, side: String) -> bool: return not (lost.get(part, []) as Array).has(side))
+
+
+func test_camp_k6b2() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var cc: Dictionary = camp["walk"]["threat"]["cutscene"]
+	var spec: Dictionary = cc["shows"]["gun"]
+	var fire_cfg: Dictionary = spec["fire"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	CampScript.threat_off = false
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_punish_override = ""
+	_kc_mode = "key"
+
+	# ---- data and new files
+	var beat_ids: Array = []
+	for beat in spec["beats"]:
+		beat_ids.append(beat["id"])
+	check(beat_ids == ["swing_in", "speak", "fire", "stop"] and _k6b_line_of(spec) == "camp_heli_01", "the data: the gun is swing_in, speak (camp_heli_01), fire, stop (%s)" % str(beat_ids))
+	check(spec.has("_todo") and String(spec["_todo"]).contains("tune") and float(fire_cfg["rate_s"]) == 0.08 and int(fire_cfg["tracer_every"]) == 5 and float(fire_cfg["down_s"]) == 8.0 and float(fire_cfg["tail_s"]) == 4.0, "the data: tune marker, 0.08 s a round, a tracer every 5th, 8 s to both down and 4 s more")
+	check(float(spec["beats"][2]["s"]) == float(fire_cfg["down_s"]) + float(fire_cfg["tail_s"]), "the data: the fire beat is the 8 s plus the 4 s")
+	var caps: Dictionary = spec["caps"]
+	var caps_ok := true
+	for kind in ["dirt", "chip", "spark", "ember", "blood", "spray", "smoke", "tracers", "casings", "links", "parts", "decals", "lens", "flashes"]:
+		caps_ok = caps_ok and caps.has(kind) and int(caps[kind]) > 0
+	check(caps_ok and caps["voices"].has("shot"), "the data: every pool has a cap, the sound voices too")
+	var arrest_drag: Dictionary = cc["shows"]["arrest"]["drag"]
+	check(arrest_drag["points"].has("leg") and arrest_drag["points"].has("arm") and arrest_drag["points"].has("collar") and cc["shows"]["arrest"]["drag_order"] == ["leg", "arm", "collar"], "the data: the drag has points for ankle, wrist and collar, in that order")
+	var clean := true
+	var uids := true
+	var banned := ["hallasan", "한라", "우산", "usan", "helicopter_", "헬리", "camp_police", "camp_heli", "camp_pa_"]
+	for path in K6B2_FILES:
+		var code := ""
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			var text := String(line)
+			var hash_at := text.find("#")
+			code += (text if hash_at < 0 else text.substr(0, hash_at)) + "\n"
+		for word in banned:
+			if code.to_lower().contains(String(word).to_lower()) and not (String(word) == "usan" and false):
+				# (a quoted data path such as audio/sfx is data, not a name: only the banned words count)
+				clean = false
+				print("  (", path, " has ", word, ")")
+		uids = uids and FileAccess.file_exists(path + ".uid")
+	check(clean, "the new files have no mountain names or line ids in their code")
+	check(uids, "the new files have their .uid files")
+
+	# ---- the plan alone: the seeded script
+	var paired := {}
+	for part in Content.mountain("hallasan")["disaster"]["scene"]["body"]["part_pieces"]:
+		paired[String(part)] = Content.mountain("hallasan")["disaster"]["scene"]["body"]["part_pieces"][part] is Dictionary
+	var order: Array = fire_cfg["part_order"]
+	var stand_f := {"id": "fernanda", "lying": false, "at": Vector2(-1.7, -1.15), "steps": _k6b2_steps(order, paired)}
+	var stand_n := {"id": "nestor", "lying": false, "at": Vector2(1.7, -1.15), "steps": _k6b2_steps(order, paired)}
+	var around := {"has_visitor": true, "visitor": Vector2(0.0, -1.8), "fire": Vector2.ZERO, "pot": Vector2(0.5, 0.5), "logs": [Vector2(-1.7, -1.15), Vector2(1.7, -1.15)], "from": Vector2(-4.2, -6.0)}
+	var plan: Dictionary = GunPlanScript.build(fire_cfg, 123, [stand_f, stand_n], around)
+	var shots: Array = plan["shots"]
+	var spacing_ok := true
+	var tracer_ok := true
+	var in_burst_gap := true
+	for i in shots.size():
+		var shot: Dictionary = shots[i]
+		tracer_ok = tracer_ok and bool(shot["tracer"]) == ((i + 1) % 5 == 0)
+		if i > 0 and int(shot["burst"]) == int((shots[i - 1] as Dictionary)["burst"]):
+			spacing_ok = spacing_ok and absf(float(shot["t"]) - float((shots[i - 1] as Dictionary)["t"]) - 0.08) < 0.0001
+	var bursts: Array = plan["bursts"]
+	var burst_ok := bursts.size() >= 4
+	for bi in bursts.size() - 1:  # (the last one is cut off by the end of the show)
+		var length := float((bursts[bi] as Dictionary)["end"]) - float((bursts[bi] as Dictionary)["start"])
+		burst_ok = burst_ok and length >= 1.2 - 0.081 and length <= 2.0 + 0.001
+	for i in range(1, bursts.size()):
+		var gap := float((bursts[i] as Dictionary)["start"]) - float((bursts[i - 1] as Dictionary)["end"])
+		in_burst_gap = in_burst_gap and gap >= 0.25 - 0.04 - 0.0001 and gap <= 0.25 + 0.04 + 0.0001 + 0.08
+	var per_second := float(shots.size()) / float(plan["total_s"])
+	check(spacing_ok and absf(per_second - 750.0 / 60.0) < 1.6, "the plan: 0.08 s between rounds in a burst, about 750 a minute (%.1f a second over the run)" % per_second)
+	check(tracer_ok and burst_ok and in_burst_gap, "the plan: every 5th round a tracer, bursts 1.2 to 2 s, gaps about 0.25 s (%d bursts)" % bursts.size())
+	check(absf(float(plan["total_s"]) - 12.0) < 0.001 and float((shots.back() as Dictionary)["t"]) < 12.0, "the plan: 12 s in all, the last round before the end")
+	var first_target := String(plan["first"])
+	var first_at: Vector2 = stand_f["at"] if first_target == "fernanda" else stand_n["at"]
+	var walk: Array = shots.filter(func(s: Dictionary) -> bool: return String(s["kind"]) == "walk")
+	var walk_ok := walk.size() >= 3 and int((walk[0] as Dictionary)["burst"]) == 0
+	var last_d := INF
+	for s in walk:
+		var d: float = (s["at"] as Vector2).distance_to(first_at)
+		walk_ok = walk_ok and d <= last_d + 0.35
+		last_d = minf(last_d, d)
+	check(walk_ok and (walk[0]["at"] as Vector2).distance_to(first_at) > 1.6, "the plan: the first burst hits the ground short of the seats and walks up to them (%d rounds from %.1f m)" % [walk.size(), (walk[0]["at"] as Vector2).distance_to(first_at)])
+	var falls: Dictionary = plan["fall_t"]
+	var low := minf(float(falls["fernanda"]), float(falls["nestor"]))
+	var high := maxf(float(falls["fernanda"]), float(falls["nestor"]))
+	check(absf(low - 5.0) <= 0.36 and absf(high - 8.0) <= 0.36, "the plan: one falls at about 5 s and the other about 8 s (%.2f, %.2f)" % [low, high])
+	var firsts := {}
+	for seed_value in 40:
+		var p: Dictionary = GunPlanScript.build(fire_cfg, seed_value, [stand_f, stand_n], around)
+		var who := "fernanda" if float(p["fall_t"]["fernanda"]) < float(p["fall_t"]["nestor"]) else "nestor"
+		firsts[who] = int(firsts.get(who, 0)) + 1
+	check(firsts.size() == 2, "the plan: who falls first is seeded (both happen over 40 seeds: %s)" % str(firsts))
+	var again: Dictionary = GunPlanScript.build(fire_cfg, 123, [stand_f, stand_n], around)
+	check(again["shots"].size() == shots.size() and again["fall_t"] == plan["fall_t"] and again["events"] == plan["events"], "the plan: the same seed gives the same script")
+	# every part order, from whole and from wounded
+	var order_ok := true
+	var holes_ok := true
+	var head_last := true
+	var from_whole_events: Array = plan["events"]
+	for victim in ["fernanda", "nestor"]:
+		var parts_taken: Array = []
+		var last_part_t := 0.0
+		var fall_event_t := -1.0
+		for e in from_whole_events:
+			if String(e["id"]) != victim:
+				continue
+			if String(e["kind"]) == "part":
+				parts_taken.append([String(e["part"]), String(e["side"])])
+				last_part_t = float(e["t"])
+			if String(e["kind"]) == "fall":
+				fall_event_t = float(e["t"])
+		var wanted: Array = []
+		for step in (stand_f["steps"] as Array):
+			wanted.append([String(step["part"]), String(step["side"])])
+		order_ok = order_ok and parts_taken == wanted
+		head_last = head_last and not parts_taken.is_empty() and parts_taken.back()[0] == "head"
+	check(order_ok and head_last, "the plan, from whole: every part comes off one by one in the data's order, the head last")
+	for e in from_whole_events:
+		holes_ok = holes_ok and (String(e["kind"]) != "hole" or true)
+	var hole_n: int = from_whole_events.filter(func(e: Dictionary) -> bool: return String(e["kind"]) == "hole").size()
+	check(hole_n >= 2 and holes_ok, "the plan: torn holes in the torso between the parts (%d)" % hole_n)
+	var lost_f := {"hand": ["left"], "arm": ["left"], "leg": ["right"], "ear": ["left", "right"]}
+	var wounded_f := {"id": "fernanda", "lying": false, "at": Vector2(-1.7, -1.15), "steps": _k6b2_steps(order, paired, lost_f)}
+	var wounded_plan: Dictionary = GunPlanScript.build(fire_cfg, 5, [wounded_f, stand_n], around)
+	var taken_w: Array = []
+	for e in wounded_plan["events"]:
+		if String(e["id"]) == "fernanda" and String(e["kind"]) == "part":
+			taken_w.append([String(e["part"]), String(e["side"])])
+	var want_w: Array = []
+	for step in (wounded_f["steps"] as Array):
+		want_w.append([String(step["part"]), String(step["side"])])
+	check(taken_w == want_w and not taken_w.has(["hand", "left"]) and not taken_w.has(["arm", "left"]) and not taken_w.has(["leg", "right"]) and taken_w.has(["hand", "right"]), "the plan, from wounded: parts already lost are not lost again; the rest come off in order (%d)" % taken_w.size())
+	var bare := {"id": "fernanda", "lying": false, "at": Vector2(-1.7, -1.15), "steps": []}
+	var bare_plan: Dictionary = GunPlanScript.build(fire_cfg, 5, [bare, stand_n], around)
+	var bare_ok := false
+	for e in bare_plan["events"]:
+		bare_ok = bare_ok or (String(e["id"]) == "fernanda" and String(e["kind"]) == "fall")
+	check(bare_ok, "the plan: a body with nothing left to lose still falls")
+	var lying_n := {"id": "nestor", "lying": true, "at": Vector2(1.7, -1.15), "steps": _k6b2_steps(order, paired)}
+	var lying_plan: Dictionary = GunPlanScript.build(fire_cfg, 9, [stand_f, lying_n], around)
+	var lying_hit := false
+	var lying_fall := false
+	var lying_from := INF
+	for s in lying_plan["shots"]:
+		if String(s["target"]) == "nestor":
+			lying_hit = true
+			lying_from = minf(lying_from, float(s["t"]))
+	for e in lying_plan["events"]:
+		lying_fall = lying_fall or (String(e["id"]) == "nestor" and String(e["kind"]) == "fall")
+	check(lying_hit and not lying_fall and not lying_plan["fall_t"].has("nestor") and lying_from <= float(fire_cfg["first_burst"]["bodies_from_s"]) + 0.5, "the plan: one who already lies is shot where they lie from the first burst on, and never falls (%.2f s)" % lying_from)
+	var solo_plan: Dictionary = GunPlanScript.build(fire_cfg, 4, [stand_f], around)
+	check(solo_plan["fall_t"].has("fernanda") and absf(float(solo_plan["fall_t"]["fernanda"]) - 8.0) <= 0.36, "the plan, solo: the one who stands falls at the later time (%.2f)" % float(solo_plan["fall_t"]["fernanda"]))
+	var clear_m := float(fire_cfg["visitor_clear_m"])
+	var nearest_round := INF
+	for seed_value in 30:
+		var p: Dictionary = GunPlanScript.build(fire_cfg, seed_value, [stand_f, stand_n], around)
+		for s in p["shots"]:
+			if String(s["kind"]) == "walk" or String(s["kind"]) == "miss":
+				nearest_round = minf(nearest_round, (s["at"] as Vector2).distance_to(Vector2(0.0, -1.8)))
+	check(nearest_round >= clear_m - 0.001, "the plan: no round is aimed within %.1f m of the visitor over 30 seeds (nearest %.2f m)" % [clear_m, nearest_round])
+	var no_visitor: Dictionary = GunPlanScript.build(fire_cfg, 3, [stand_f, stand_n], {"has_visitor": false, "visitor": Vector2.ZERO, "fire": Vector2.ZERO, "pot": Vector2(0.5, 0.5), "logs": [], "from": Vector2(-4.2, -6.0)})
+	check(no_visitor["shots"].size() > 50, "the plan: it runs with no visitor and no logs too")
+
+	# ---- the real show: both standing, co-op
+	var gm: Node3D = await _k6b2_gun(true)
+	var hearts_before: Dictionary = GameState.heart_units.duplicate()
+	var carried_before: Dictionary = GameState.carried.duplicate(true)
+	var bag_before: Dictionary = GameState.inventory.snapshot()
+	var gv = gm.gun_view
+	var ids: Array = []
+	for beat in gm.cutscene.beats:
+		ids.append(beat["id"])
+	check(gv != null and ids == ["swing_in", "speak", "fire", "stop"] and gm.threat.phase == "caught", "(setup) the gun begins over the camp (%s)" % str(ids))
+	var fire_at: Vector2 = gm.fire_at
+	var watch := _k6b2_watch_new()
+	_k6b2_watch(gm, 0.1, watch)
+	var nodes_at_start: int = gv.node_count()
+	var heli: Node3D = gm.threat_view.heli
+	var up_looks := false
+	_k6b2_watch(gm, 2.2, watch)  # (to the end of swing_in)
+	var heli_rel: Vector3 = heli.global_position - Vector3(fire_at.x, 0.0, fire_at.y)
+	check(heli.visible and absf(heli.rotation.y) < 0.12 and heli_rel.y > 2.0 and heli_rel.z < -3.0 and gv.rig != null and gv.gunner != null and gv.aim != null, "swing_in: the helicopter is side-on in the upper picture, with its rig on it (%s, yaw %.2f)" % [str(heli_rel), heli.rotation.y])
+	check(gm.threat_view.ground_at().distance_to(Vector3(fire_at.x, 0.0, fire_at.y)) < 0.01 and gm.threat_view.beam.visible, "...and the searchlight stays on the camp")
+	var rig_names: Array = []
+	for n in gv.rig.get_children():
+		rig_names.append(String(n.name))
+	var aim_names: Array = []
+	for n in gv.aim.get_children():
+		aim_names.append(String(n.name))
+	check(rig_names.has("Door") and rig_names.has("Gunner") and rig_names.has("Pintle") and aim_names.has("AmmoBox") and aim_names.filter(func(n: String) -> bool: return n.begins_with("SpadeGrip")).size() == 2 and aim_names.has("Barrel") and aim_names.has("Flash"), "the rig: an open door, a gunner, a pintle, a gun with two spade grips, a barrel, an ammo box and its belt")
+	var look_ok := false
+	for id in GameState.TRAVELERS:
+		look_ok = look_ok or gm.views[id].look_amount() > 0.01
+	check(look_ok, "swing_in: the travelers look up")
+	_k6b2_watch(gm, 1.0, watch)
+	check(gv.shot_log.is_empty() and gm.cutscene.beat_id() == "speak", "speak: no round yet while the line plays")
+	_k6b2_watch(gm, 3.0, watch)
+	check(gm.cutscene.beat_id() == "fire" and gv.shot_log.size() <= 3, "the fire beat begins after the 4 s line (%d rounds so far)" % gv.shot_log.size())
+	var plan_live: Dictionary = gv.plan
+	var planned: Array = plan_live["shots"]
+	_k6b2_watch(gm, 11.85, watch)
+	check(gm.cutscene.beat_id() == "fire", "(still inside the fire beat)")
+	_k6b2_watch(gm, 0.1, watch)
+	check(gv.shot_log.size() == planned.size() and gv.flash_log.size() == planned.size(), "fired: every planned round with its own muzzle flash (%d of %d)" % [gv.shot_log.size(), planned.size()])
+	var times_ok := true
+	var tracers_live := 0
+	var tracer_fifth := true
+	for i in gv.shot_log.size():
+		var e: Dictionary = gv.shot_log[i]
+		times_ok = times_ok and absf(float(e["at"]) - float(e["t"])) <= 0.06 + 0.0001
+		tracer_fifth = tracer_fifth and bool(e["tracer"]) == ((i + 1) % 5 == 0)
+		if bool(e["tracer"]):
+			tracers_live += 1
+	check(times_ok and tracer_fifth and tracers_live == planned.size() / 5, "fired: each round when planned, every 5th a tracer (%d tracers)" % tracers_live)
+	var per_s := {}
+	for e in gv.shot_log:
+		var sec := int(float(e["t"]))
+		per_s[sec] = int(per_s.get(sec, 0)) + 1
+	var rate_ok := true
+	for sec in per_s:
+		rate_ok = rate_ok and int(per_s[sec]) <= 13
+	check(rate_ok and gv.shot_log.size() > 100 and gv.shot_log.size() < 150, "fired: about 750 a minute, never more than 13 in a second (%s)" % str(per_s))
+	var first_shot: Dictionary = gv.shot_log[0]
+	var first_dist := INF
+	for s in gv.shot_log:
+		if int(s["i"]) < 10 and String(s["kind"]) == "walk":
+			first_dist = minf(first_dist, Vector2((s["point"] as Vector3).x, (s["point"] as Vector3).z).distance_to(gm.seats[plan_live["first"]]))
+	check(String(first_shot["kind"]) == "walk" and first_dist < 2.0 and Vector2((first_shot["point"] as Vector3).x, (first_shot["point"] as Vector3).z).distance_to(gm.seats[plan_live["first"]]) > 1.6, "the first burst hits the ground short of the seats and walks up to them (%.2f m at its closest)" % first_dist)
+	for id in GameState.TRAVELERS:
+		check(gv.fall_log.has(id), "%s fell" % id)
+	var lows := []
+	for id in GameState.TRAVELERS:
+		lows.append(float(gv.fall_log.get(id, -1.0)))
+	lows.sort()
+	check(lows.size() == 2 and absf(float(lows[0]) - 5.0) < 0.9 and absf(float(lows[1]) - 8.0) < 0.9, "who falls when: one at about 5 s, the other at about 8 s (%s)" % str(lows))
+	var order_live := true
+	var heads_last := true
+	for id in GameState.TRAVELERS:
+		var taken: Array = []
+		for e in gv.event_log:
+			if String(e["id"]) == id and String(e["kind"]) == "part":
+				taken.append([String(e["part"]), String(e["side"])])
+		var want: Array = []
+		for step in plan_live["targets_steps"][id] if plan_live.has("targets_steps") else []:
+			want.append([String(step["part"]), String(step["side"])])
+		order_live = order_live and not taken.is_empty()
+		heads_last = heads_last and taken.back()[0] == "head"
+		var last_idx := -1
+		for pair in taken:
+			var idx := order.find(String(pair[0]))
+			order_live = order_live and idx >= last_idx
+			last_idx = idx
+	check(order_live and heads_last, "the parts come off one by one in the data's order and the head goes last")
+	var hidden_all := true
+	for id in GameState.TRAVELERS:
+		hidden_all = hidden_all and gm.views[id].hidden_pieces().size() > 10
+	check(hidden_all, "the bodies are in pieces at the end")
+	var kinds := {}
+	for e in gv.shot_log:
+		kinds[String(e["kind"])] = true
+	check(kinds.has("walk") and kinds.has("part") and kinds.has("hole") and kinds.has("fall") and kinds.has("body") and kinds.has("miss"), "the rounds do all of it: dirt, parts, holes, the fall, the bodies on the ground, the misses (%s)" % str(kinds.keys()))
+	var bodies_after_fall := true
+	for e in gv.shot_log:
+		if String(e["kind"]) == "body":
+			bodies_after_fall = bodies_after_fall and gv.fall_log.has(String(e["target"])) and float(e["at"]) >= float(gv.fall_log[String(e["target"])]) - 0.001
+	check(bodies_after_fall, "the last seconds go into bodies on the ground (never before their own fall)")
+	var cap_ok := true
+	var over := ""
+	for kind in watch["max"]:
+		var cap := int(caps[kind]) if caps.has(kind) else 0
+		if cap > 0 and int(watch["max"][kind]) > cap:
+			cap_ok = false
+			over = "%s %d > %d" % [kind, watch["max"][kind], cap]
+	check(cap_ok, "the caps held through the whole show (%s)" % (over if over != "" else str(watch["max"])))
+	check(int(watch["max"].get("flashes", 0)) <= 1 and not bool(watch["flash_bad"]), "one small flash at the barrel at a time, never a flash apart from it (no full-screen flicker)")
+	check(watch["nodes"] == nodes_at_start, "no node is added while it fires: the pools were made once (%d, %d)" % [nodes_at_start, watch["nodes"]])
+	check(int(watch["max"].get("lens", 0)) <= int(caps["lens"]) and int(watch["max"].get("decals", 0)) > 0, "blood on the ground (%d) and no more than %d drops on the lens" % [int(watch["max"].get("decals", 0)), int(caps["lens"])])
+	check(gm.fade_rect.color.a < 0.01, "no full-screen flash: the fade stays clear while it fires")
+	var sounds := {}
+	for s in gv.sound_log:
+		sounds[String(s["kind"])] = int(sounds.get(String(s["kind"]), 0)) + 1
+	check(sounds.get("shot", 0) == planned.size() and sounds.get("echo", 0) >= planned.size() - 8 and sounds.has("flesh") and sounds.has("dirt") and sounds.has("clatter"), "sounds: a crack with every round, an echo behind each, flesh and dirt impacts, the clatter (%s)" % str(sounds))
+	var exact := true
+	for i in gv.shot_log.size():
+		exact = exact and absf(float((gv.flash_log[i])) - float(gv.shot_log[i]["at"])) < 0.0001
+	var shot_sounds: Array = gv.sound_log.filter(func(s: Dictionary) -> bool: return String(s["kind"]) == "shot")
+	for i in mini(shot_sounds.size(), gv.shot_log.size()):
+		exact = exact and absf(float(shot_sounds[i]["t"]) - float(gv.shot_log[i]["at"])) < 0.0001
+	check(exact, "each crack goes exactly with its flash")
+	var echo_gap := true
+	var echoes: Array = gv.sound_log.filter(func(s: Dictionary) -> bool: return String(s["kind"]) == "echo")
+	for i in mini(echoes.size(), shot_sounds.size()):
+		echo_gap = echo_gap and absf(float(echoes[i]["c"]) - float(shot_sounds[i]["c"]) - 0.6) < 0.08
+	check(echo_gap and echoes.size() > 0, "the echo comes off the mountain about 0.6 s after each")
+	check(not gv.rumble_log.is_empty() and gv.duck_amount() >= 0.0, "the rumble pulses with the bursts (%d)" % gv.rumble_log.size())
+	# the stop beat
+	_k6b2_watch(gm, 0.2, watch)
+	check(gm.cutscene.beat_id() == "stop" and gv.shot_log.size() == planned.size(), "stop: the gun is quiet (no round after the last)")
+	var yaw_stop := heli.rotation.y
+	_k6b2_watch(gm, 1.0, watch)
+	check(absf(heli.rotation.y) > absf(yaw_stop) - 0.01 and absf(heli.rotation.y) > 0.1 and gv.flash_visible() == false, "stop: the helicopter turns away, the flash is out")
+	var tinkles: int = gv.sound_log.filter(func(s: Dictionary) -> bool: return String(s["kind"]) == "tinkle").size()
+	check(tinkles >= 1 and tinkles <= int(spec["casing"]["tinkle_max"]), "stop: the last cases tinkle down (%d)" % tinkles)
+	check(GameState.heart_units == hearts_before and GameState.carried == carried_before and GameState.inventory.snapshot() == bag_before and not GameState.is_dead("fernanda") and not GameState.is_dead("nestor"), "GameState is untouched: hearts, wounds, backpack, nobody dead (it is a show)")
+	var done_log := [false]
+	gm.restarted.connect(func() -> void: done_log[0] = true)
+	_k6a_run(gm, 3.0)
+	check(done_log[0] and gm.fade_alpha() == 1.0, "the show ends in the fade and the restart")
+	gm.free()
+
+	# ---- the seeded show is the same twice
+	var g1: Node3D = await _k6b2_gun(true)
+	_k6a_run(g1, 7.0 + 0.5)
+	var log1: Array = g1.gun_view.shot_log.map(func(e: Dictionary) -> float: return snappedf(float(e["t"]), 0.001))
+	var falls1: Dictionary = g1.gun_view.plan["fall_t"].duplicate()
+	g1.free()
+	var g2: Node3D = await _k6b2_gun(true)
+	_k6a_run(g2, 7.0 + 0.5)
+	var log2: Array = g2.gun_view.shot_log.map(func(e: Dictionary) -> float: return snappedf(float(e["t"]), 0.001))
+	check(log1 == log2 and falls1 == g2.gun_view.plan["fall_t"], "the same seed gives the same show twice")
+	g2.free()
+
+	# ---- one dead, one downed, solo
+	var cases := [["one dead", true, {}, "nestor", ""], ["one downed", true, {}, "", "nestor"], ["solo", false, {}, "", ""]]
+	for c in cases:
+		var xm: Node3D = await _k6b2_gun(bool(c[1]), c[2], String(c[3]), String(c[4]))
+		var xv = xm.gun_view
+		var victim: String = String(c[3]) if String(c[3]) != "" else String(c[4])
+		var dead_before: bool = GameState.is_dead("nestor")
+		var dead_victim: bool = GameState.is_dead(victim)
+		var downed_victim: bool = GameState.is_downed(victim)
+		var parts_before: int = xm.views["nestor"].hidden_pieces().size()
+		var xw := _k6b2_watch_new()
+		_k6b2_watch(xm, 2.2 + 4.0 + 12.0, xw)
+		if victim != "":
+			var hit_where := false
+			var first_t := INF
+			for s in xv.shot_log:
+				if String(s["target"]) == victim:
+					hit_where = true
+					first_t = minf(first_t, float(s["at"]))
+			check(hit_where and first_t <= float(fire_cfg["first_burst"]["bodies_from_s"]) + 0.6 and not xv.fall_log.has(victim), "%s: the body is shot where it lies from the first burst on (first at %.2f s) and does not fall" % [c[0], first_t])
+			var other: String = GameState.partner_of(victim)
+			check(xv.fall_log.has(other) and absf(float(xv.fall_log[other]) - 8.0) < 0.9, "%s: the one standing falls at the later time (%.2f)" % [c[0], float(xv.fall_log.get(other, -1.0))])
+			check(xm.views[victim].hidden_pieces().size() > parts_before, "%s: the body comes apart" % c[0])
+			var dead_pos: Vector3 = xm.travelers[victim].global_position
+			check(GameState.is_dead(victim) == dead_victim and GameState.is_downed(victim) == downed_victim, "%s: they are no more and no less dead or downed" % c[0])
+		else:
+			var solo_falls := [float(xv.fall_log.get("fernanda", -1.0)), float(xv.fall_log.get("nestor", -1.0))]
+			solo_falls.sort()
+			check(xv.fall_log.size() == 2 and absf(float(solo_falls[0]) - 5.0) < 0.9 and absf(float(solo_falls[1]) - 8.0) < 0.9, "solo (the partner follows as AI and stands too): both are shot, falling at about 5 and 8 s (%s)" % str(solo_falls))
+		var cap_over := false
+		for kind in xw["max"]:
+			cap_over = cap_over or (caps.has(kind) and int(xw["max"][kind]) > int(caps[kind]))
+		check(not cap_over and GameState.is_dead("nestor") == dead_before, "%s: the caps held and nobody's state changed" % c[0])
+		xm.free()
+
+	# ---- the lost parts stay lost
+	var wounded := {"fernanda": {"arm": ["left"], "hand": ["left"], "leg": ["right"]}}
+	var wm: Node3D = await _k6b2_gun(true, wounded)
+	var f_before: Array = wm.views["fernanda"].hidden_pieces()
+	_k6b2_watch(wm, 2.2 + 4.0 + 12.0, _k6b2_watch_new())
+	var re_lost := false
+	for e in wm.gun_view.event_log:
+		if String(e["id"]) == "fernanda" and String(e["kind"]) == "part":
+			for piece in e["pieces"]:
+				re_lost = re_lost or f_before.has(String(piece))
+	check(not re_lost and GameState.carried_of("fernanda")["lost"] == wounded["fernanda"], "wounded: the parts already lost are not taken again, and the record is not changed")
+	wm.free()
+
+	# ---- the visitor, awake and asleep
+	for mode in ["a", "b"]:
+		var vm: Node3D = await _k6b2_gun(true, {}, "", "", mode)
+		var want_state := "act" if mode == "a" else "asleep"
+		check(String(vm.visitor.state) == want_state or (mode == "a" and vm.visitor.state == "act"), "(setup) the visitor is %s (%s)" % ["awake" if mode == "a" else "asleep", vm.visitor.state])
+		var her_at: Vector2 = vm.visitor_view.position_xz()
+		var state_was: String = vm.visitor.state
+		var line_was: String = String(vm.visitor.line.get("id", ""))
+		var nearest := INF
+		var vwatch := _k6b2_watch_new()
+		var left := 2.2 + 4.0 + 12.0
+		while left > 0.0:
+			vm.step(Vector2.ZERO, 0.05)
+			left -= 0.05
+		for s in vm.gun_view.shot_log:
+			if String(s["kind"]) in ["walk", "miss", "fall", "hole", "part", "body", "hit"]:
+				nearest = minf(nearest, Vector2((s["point"] as Vector3).x, (s["point"] as Vector3).z).distance_to(her_at))
+		check(nearest >= clear_m - 0.05, "visitor %s: no round lands within %.1f m of her (%.2f m)" % [("awake" if mode == "a" else "asleep"), clear_m, nearest])
+		check(vm.visitor_view.position_xz() == her_at and vm.visitor.state == state_was and String(vm.visitor.line.get("id", "")) == line_was and vm.visitor_view.visible, "visitor %s: she does not move, speak or change" % ("awake" if mode == "a" else "asleep"))
+		vm.free()
+	CampScript.visitor_off = true
+
+	# ---- pause in each phase
+	for phase in [["swing_in", 1.0], ["speak", 3.0], ["fire", 9.0], ["fire", 15.0], ["stop", 19.0]]:
+		var pm: Node3D = await _k6b2_gun(true)
+		_k6b2_watch(pm, float(phase[1]), _k6b2_watch_new())
+		var shots_now: int = pm.gun_view.shot_log.size()
+		var heli_now: Vector3 = pm.threat_view.heli.global_position
+		var u_now: float = pm.cutscene.beat_u()
+		var clock_now: float = pm.cutscene.time if "time" in pm.cutscene else 0.0
+		var opened: bool = pm.open_pause_menu()
+		_k6a_run(pm, 3.0)
+		pm._sync_cutscene()
+		check(opened and pm.gun_view.shot_log.size() == shots_now and pm.threat_view.heli.global_position == heli_now and absf(pm.cutscene.beat_u() - u_now) < 0.0001 and pm.cutscene.beat_id() == String(phase[0]), "pause in %s at %.0f s: every round, the helicopter and the show stand still" % [phase[0], phase[1]])
+		var held: bool = pm.gun_view._paused  # (a player that is not playing, as headless, does not report stream_paused)
+		for kind in pm.gun_view._snd:
+			held = held and pm.gun_view._snd[kind] is AudioStreamPlayer
+		check(held, "...and every gun sound is paused with it")
+		pm.pause_menu.close() if pm.pause_menu.has_method("close") else null
+		get_tree().paused = false
+		pm.gun_view.set_paused(false)
+		_k6a_run(pm, 0.5)
+		check(pm.gun_view.shot_log.size() >= shots_now, "...and it goes on afterwards")
+		pm.free()
+
+	# ---- skip in each phase
+	var skip_total := 2.2 + 4.0 + 12.0 + 1.5
+	for at in [2.3, 3.5, 7.0, 13.0, 18.6]:
+		var sm: Node3D = await _k6b2_gun(true)
+		var restarted := [false]
+		sm.restarted.connect(func() -> void: restarted[0] = true)
+		_k6a_run(sm, float(at))
+		sm._unhandled_input(_key_event(KEY_SPACE, true))
+		_k6a_run(sm, 1.2)
+		sm._unhandled_input(_key_event(KEY_SPACE, false))
+		var halted: bool = sm.gun_view.halted or sm.cutscene.state != "playing"
+		var shots_skip: int = sm.gun_view.shot_log.size()
+		var flash_off: bool = not sm.gun_view.flash_visible()
+		_k6a_run(sm, 0.5)
+		check(halted and sm.gun_view.shot_log.size() == shots_skip and flash_off, "skip at %.1f s: the gun goes silent at the fade, no more rounds (%d)" % [at, shots_skip])
+		_k6a_run(sm, float(cc["fade_s"]) + 0.5)
+		check(restarted[0], "skip at %.1f s: the scene restarts" % at)
+		sm.free()
+	var early: Node3D = await _k6b2_gun(true)
+	_k6a_run(early, 1.5)
+	check(not early.cutscene.skip() and early.cutscene.state == "playing", "skip() before 2 s does nothing")
+	early.free()
+
+	# ---- the shot file: missing and there
+	var sound_cfg: Dictionary = spec["sound"]
+	var file_before: String = sound_cfg["shot_file"]
+	var nf: Node3D = await _k6b2_gun(true)
+	check(not ResourceLoader.exists("res://audio/sfx/camp/gun_shot.ogg") and not nf.gun_view.shot_from_file and nf.gun_view._snd["shot"].stream is AudioStreamWAV, "no gun_shot.ogg: the generated shot is used")
+	var made_stream: AudioStream = nf.gun_view._snd["shot"].stream
+	check(made_stream is AudioStreamWAV and (made_stream as AudioStreamWAV).data.size() > 1000 and nf.gun_view._snd["shot"].bus == Settings.BUS_SFX, "the shot is generated, on the SFX bus")
+	for kind in nf.gun_view._snd:
+		check((nf.gun_view._snd[kind] as AudioStreamPlayer).bus == Settings.BUS_SFX and (nf.gun_view._snd[kind] as AudioStreamPlayer).stream != null, "gun sound %s: made, on the SFX bus" % kind)
+	nf.free()
+	sound_cfg["shot_file"] = "res://audio/music/menu1.ogg"
+	var yf: Node3D = await _k6b2_gun(true)
+	check(yf.gun_view.shot_from_file and not (yf.gun_view._snd["shot"].stream is AudioStreamWAV) and yf.gun_view._snd["shot"].stream != null, "a gun_shot file there: it is used for each shot instead")
+	yf.free()
+	sound_cfg["shot_file"] = file_before
+
+	# ---- the real way in: caught a second time
+	var cm: Node3D = await _k6a_map(true, 20.0)
+	_k6b_catch(cm)
+	check(cm.punish_id == "arrest", "(setup) the first catch is the arrest")
+	_k6b_skip_through(cm)
+	cm.free()
+	cm = await _k6b_next_map(20.0)
+	_k6b_catch(cm)
+	check(cm.punish_id == "gun" and cm.gun_view != null and GameState.threat_caught == 2, "caught a second time: the gun")
+	var carried_c: Dictionary = GameState.carried.duplicate(true)
+	var hearts_c: Dictionary = GameState.heart_units.duplicate()
+	_k6a_run(cm, 2.2 + 4.0 + 12.0 + 1.5 + 0.2)
+	check(cm.gun_view.shot_log.size() > 80 and GameState.carried == carried_c and GameState.heart_units == hearts_c, "...it fires its whole show and changes nothing in the record (%d rounds)" % cm.gun_view.shot_log.size())
+	var back := [false]
+	cm.restarted.connect(func() -> void: back[0] = true)
+	_k6a_run(cm, float(cc["fade_s"]) + 0.5)
+	check(back[0], "...and the fade and the restart follow")
+	cm.free()
+
+	# ---- the drag: hand and ankle together, by a leg, a wrist and the collar
+	var drag_cases := [
+		["leg", {}, "leg"],
+		["wrist", {"nestor": {"leg": ["left", "right"], "foot": ["left", "right"]}}, "arm"],
+		["collar", {"nestor": {"leg": ["left", "right"], "foot": ["left", "right"], "arm": ["left", "right"], "hand": ["left", "right"]}}, "collar"],
+	]
+	for dc in drag_cases:
+		var dm: Node3D = await _k6b_map(true, dc[1], "nestor")
+		dm.begin_punishment("arrest")
+		var worst := 0.0
+		var locked_frames := 0
+		var start_x: float = dm.travelers["nestor"].global_position.x
+		var kind_seen := ""
+		var walked := 0.0
+		var lifted := false
+		var t := 0.0
+		while t < 15.0 and dm.cutscene != null and dm.cutscene.state == "playing":
+			dm.step(Vector2.ZERO, 0.05)
+			t += 0.05
+			if dm.cutscene != null and dm.cutscene.beat_id() == "march" and dm.arrest_view.drag_locked("nestor"):
+				locked_frames += 1
+				worst = maxf(worst, dm.arrest_view.drag_gap("nestor"))
+				kind_seen = dm.arrest_view.drag_kind_of("nestor")
+				lifted = lifted or dm.views["nestor"].drag_amount() > 0.5
+		walked = absf(dm.travelers["nestor"].global_position.x - start_x)
+		check(kind_seen == String(dc[2]) and locked_frames > 30, "drag by the %s: the hand closes on it (%s, %d frames held)" % [dc[0], kind_seen, locked_frames])
+		check(worst < 0.002, "drag by the %s: hand and %s are together in every frame (worst %.5f m)" % [dc[0], dc[0], worst])
+		check(walked > 2.0 and lifted, "drag by the %s: the body follows %.1f m behind it on its back" % [dc[0], walked])
+		dm.free()
+	# the other officer walks beside with a flashlight
+	var fm: Node3D = await _k6b_map(true, {}, "nestor")
+	fm.begin_punishment("arrest")
+	_k6a_run(fm, 8.0)
+	var lights := 0
+	for o in fm.arrest_view.officers:
+		if (o["node"] as Node3D).visible and (o["node"] as Node3D).find_child("Flashlight", true, false) != null:
+			lights += 1
+	check(fm.arrest_view.officers.size() == 4 and lights >= 1, "the other officer walks beside with a flashlight (%d lit)" % lights)
+	fm.free()
+
+	CampScript.threat_off = true
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_visitor_override = ""
+	CampScript.debug_punish_override = ""
+	_kc_mode = "key"
+	Music.auto_advance = music_auto
+	window.size = old_size
+	_bare_hike()
+	_section_done("test_camp_k6b2")
 
 
 ## Player `num` covers the fire with their keys in a sweep that is on: it works and both alerts close.

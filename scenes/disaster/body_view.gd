@@ -17,6 +17,10 @@ extends Node3D
 ## K5b: a body that lay dead comes back: twitch() shakes it where it lies, gasp() swells it once (a death with no
 ## part to grow back), get_up() stands a fallen body up again over its seconds (the reverse of fall()).
 ##
+## K6b-2: drag_begin() lays a body on its back and drags it by an ankle, a wrist or the collar: the grabbed limb lifts to where
+## the officer's hand is (drag_set / drag_point_world), the other limbs trail; look_up() tips the head back; jerk() and hop()
+## are the shove and the bounce of a round that hits; add_hole() a torn hole in the torso.
+##
 ## D3b: slump() tips a downed (alive) body forward; fall() is the tip-over after a death cutscene.
 ## set_overlay() tints pieces toward a colour (the charred head) and composes with flash();
 ## group_nodes() lists the nodes a cutscene moves together; add_cap() puts a red cap on a cut.
@@ -66,6 +70,23 @@ var _working := false  ## the arms move a little (cooking)
 var _work_u := 0.0  ## 0..1, how far into the working movement
 var _work_deg := 16.0
 var _work_hz := 1.6
+var _drag_kind := ""  ## K6b-2: "", "leg", "arm" or "collar": what an officer drags the body by
+var _drag_side := ""  ## "left", "right" ("" for the collar)
+var _drag_u := 0.0  ## 0..1, how far the body is into the dragged pose
+var _drag_angle := 0.0  ## radians: how far the grabbed limb is lifted (a collar: how far the head end is raised)
+var _drag_bump := Vector3.ZERO  ## x, z: the body's rocking (radians); y: its hop (m)
+var _drag_cfg: Dictionary = {}
+var _look_u := 0.0  ## 0..1 how far the head is tipped back
+var _look_target := 0.0
+var _look_deg := 0.0
+var _look_seconds := 0.5
+var _look_pieces: Array[String] = []
+var _look_pivot := Vector3.ZERO
+var _jerk_pos := Vector2.ZERO  ## the lean of a hit (x: about z, y: about x), radians
+var _jerk_vel := Vector2.ZERO
+var _hop_pos := 0.0
+var _hop_vel := 0.0
+var holes: Array[MeshInstance3D] = []  ## torn holes in the torso (K6b-2)
 var _overlay := {}  ## piece name -> [Color, amount 0..1]
 var _flash_left := 0.0
 var _flash_total := 0.001
@@ -347,6 +368,10 @@ func sit_drop() -> float:
 ## Where a point that belongs to `piece_name` (standing coordinates, this node's root space) is in the pose
 ## now: the shins and feet hang from the knees the thighs carry forward, the arms swing from the shoulders.
 func pose_point(piece_name: String, point: Vector3) -> Vector3:
+	if _drag_u > 0.0 or _look_u > 0.0:
+		var turn := _chain_angle_of(piece_name)
+		if not is_nan(turn):
+			return _rot_x_about(point, _chain_pivot_of(piece_name), turn)
 	if (_sit_u <= 0.0 and _cuff_u <= 0.0) or (_sit_cfg.is_empty() and _cuff_u <= 0.0):
 		return point
 	var side := "l" if piece_name.ends_with("_l") else ("r" if piece_name.ends_with("_r") else "")
@@ -528,6 +553,224 @@ func cuff_amount() -> float:
 	return _cuff_u
 
 
+## K6b-2: the body is dragged by a limb or the collar: it turns onto its back (over drag.seconds as drag_set()'s `u` rises),
+## the grabbed ankle or wrist lifts to the officer's hand, the other limbs trail, the head end is lifted when it is the
+## collar. `kind` "leg", "arm" or "collar"; `side` "left" or "right" (a collar has none); `cfg` the data's drag block
+## (back_deg, back_lift_m, points, trail_arm_deg, trail_arm_wobble_deg, trail_arm_hz, leg_wobble_deg).
+func drag_begin(kind: String, side: String, cfg: Dictionary) -> void:
+	_drag_kind = kind
+	_drag_side = side
+	_drag_cfg = cfg
+	_drag_u = 0.0
+	_drag_angle = 0.0
+	_drag_bump = Vector3.ZERO
+
+
+## Sets how far into the pose the body is (`u` 0..1), how far the grabbed limb is lifted (`angle`, radians) and the rocking
+## (`bump`: x, z radians, y m), and puts every piece there.
+func drag_set(u: float, angle: float, bump: Vector3) -> void:
+	_drag_u = clampf(u, 0.0, 1.0)
+	_drag_angle = angle
+	_drag_bump = bump
+	advance(0.0)
+
+
+## The body lies as it did again (the arms and legs hang), however it is dragged.
+func drag_end() -> void:
+	_drag_kind = ""
+	_drag_u = 0.0
+	_drag_angle = 0.0
+	_drag_bump = Vector3.ZERO
+	advance(0.0)
+
+
+func is_dragged() -> bool:
+	return _drag_kind != ""
+
+
+func drag_kind() -> String:
+	return _drag_kind
+
+
+func drag_side() -> String:
+	return _drag_side
+
+
+func drag_amount() -> float:
+	return _drag_u
+
+
+## True when the head is the end nearest the officer (a wrist or the collar), false for the feet (an ankle).
+func drag_head_first() -> bool:
+	return _drag_kind == "arm" or _drag_kind == "collar"
+
+
+## The grabbed point on the body in the pose now (this node's root space).
+func drag_point_local() -> Vector3:
+	var base := _drag_base()
+	if _drag_u <= 0.0 or _drag_kind == "collar" or _drag_kind == "":
+		return base
+	var piece := ("leg_" if _drag_kind == "leg" else "arm_") + ("l" if _drag_side == "left" else "r")
+	var turn := _chain_angle_of(piece)
+	return base if is_nan(turn) else _rot_x_about(base, _chain_pivot_of(piece), turn)
+
+
+func drag_point_world() -> Vector3:
+	return root.to_global(drag_point_local())
+
+
+## The grabbed point before any pose (standing coordinates): the data's point for the limb and side.
+func _drag_base() -> Vector3:
+	var points: Dictionary = _drag_cfg.get("points", {})
+	match _drag_kind:
+		"leg", "arm":
+			return _vec3((points[_drag_kind] as Dictionary)[_drag_side])
+		"collar":
+			return _vec3(points["collar"])
+	return Vector3.ZERO
+
+
+## How far the grabbed limb must lift (radians) for its end to be `hand_y` m above the ground when the body lies on its back
+## (a collar: how far the head end is raised), and so the pose the officer's hand at that height asks for.
+func drag_solve(hand_y: float) -> float:
+	var base_y := global_position.y + float(_drag_cfg.get("back_lift_m", 0.15))
+	var reach := 1.0
+	match _drag_kind:
+		"leg", "arm":
+			var piece := ("leg_" if _drag_kind == "leg" else "arm_") + ("l" if _drag_side == "left" else "r")
+			reach = (_chain_pivot_of(piece) - _drag_base()).length()
+		"collar":
+			reach = _drag_base().y
+		_:
+			return 0.0
+	var top := deg_to_rad(float(_drag_cfg.get("lift_max_deg", 80.0)))
+	return clampf(asin(clampf((hand_y - base_y) / maxf(reach, 0.01), -1.0, 1.0)), 0.0, top)
+
+
+func _rot_x_about(point: Vector3, pivot: Vector3, angle: float) -> Vector3:
+	var v := point - pivot
+	return pivot + Vector3(v.x, v.y * cos(angle) - v.z * sin(angle), v.y * sin(angle) + v.z * cos(angle))
+
+
+## The turn (about x, radians) a piece has in the dragged or the looking-up pose; NAN for a piece that holds still.
+func _chain_angle_of(piece_name: String) -> float:
+	if _look_u > 0.0 and _look_pieces.has(piece_name):
+		return deg_to_rad(_look_deg) * smoothstep(0.0, 1.0, _look_u)
+	if _drag_u <= 0.0 or _drag_kind == "":
+		return NAN
+	var is_leg := LEG_PIECES.has(piece_name) or piece_name.begins_with("thigh_")
+	var is_arm := ARM_PIECES.has(piece_name)
+	if not is_leg and not is_arm:
+		return NAN
+	var e := smoothstep(0.0, 1.0, _drag_u)
+	var mine := "left" if piece_name.ends_with("_l") else "right"
+	var grabbed := _drag_side == mine
+	var phase := 0.0 if mine == "left" else PI
+	if is_leg:
+		if _drag_kind == "leg" and grabbed:
+			return _drag_angle * e
+		return sin(_t * TAU * float(_drag_cfg.get("trail_arm_hz", 1.3)) + phase) * deg_to_rad(float(_drag_cfg.get("leg_wobble_deg", 5.0))) * e
+	if _drag_kind == "arm" and grabbed:
+		return (PI - _drag_angle) * e
+	var tilt := deg_to_rad(float(_drag_cfg.get("trail_arm_deg", 18.0))) + sin(_t * TAU * float(_drag_cfg.get("trail_arm_hz", 1.3)) + phase) * deg_to_rad(float(_drag_cfg.get("trail_arm_wobble_deg", 8.0)))
+	return (PI - tilt if not drag_head_first() else tilt) * e
+
+
+func _chain_pivot_of(piece_name: String) -> Vector3:
+	if _look_pieces.has(piece_name):
+		return _look_pivot
+	var side := "l" if piece_name.ends_with("_l") else "r"
+	if LEG_PIECES.has(piece_name) or piece_name.begins_with("thigh_"):
+		return _thigh(side)["hip"]
+	return _arm_pivot(side)
+
+
+## The root of a dragged body: from the lying pose it has now onto its back (a collar's head end raised), with the rocking.
+func _apply_drag_root() -> void:
+	var e := smoothstep(0.0, 1.0, _drag_u)
+	var theta := deg_to_rad(float(_drag_cfg.get("back_deg", 90.0)))
+	if _drag_kind == "collar":
+		theta -= _drag_angle
+	var from_q := Quaternion(root.basis.orthonormalized())
+	var back_q := Quaternion(Vector3.RIGHT, theta + _drag_bump.x) * Quaternion(Vector3.BACK, _drag_bump.z)
+	root.basis = Basis(from_q.slerp(back_q, e))
+	root.position.y = lerpf(root.position.y, float(_drag_cfg.get("back_lift_m", 0.15)) + _drag_bump.y, e)
+
+
+## K6b-2: the head tips back (`deg` degrees, the face up) over `seconds`, the pieces in `pieces` turning about `pivot` (the
+## base of the neck). look_down() lets it come back.
+func look_up(deg: float, seconds: float, pieces: Array, pivot: Vector3) -> void:
+	_look_deg = deg
+	_look_seconds = maxf(seconds, 0.001)
+	_look_target = 1.0
+	_look_pivot = pivot
+	_look_pieces.clear()
+	for piece_name in pieces:
+		_look_pieces.append(String(piece_name))
+
+
+func look_down() -> void:
+	_look_target = 0.0
+
+
+func look_amount() -> float:
+	return _look_u
+
+
+## K6b-2: a round hits: the body leans away along `dir` (a world direction) `deg` degrees and springs back.
+func jerk(dir: Vector3, deg: float) -> void:
+	var local := global_transform.basis.inverse() * Vector3(dir.x, 0.0, dir.z)
+	if local.length() < 0.001:
+		return
+	local = local.normalized()
+	_jerk_vel += Vector2(-local.x, local.z) * deg_to_rad(deg) * 24.0
+
+
+## The body bounces `speed` m/s up (a round into one who lies).
+func hop(speed: float) -> void:
+	_hop_vel = maxf(_hop_vel, speed)
+
+
+## How far the last hit still leans the body (radians, the larger of the two), and how high it still hops (m); for tests.
+func jerk_amount() -> float:
+	return maxf(absf(_jerk_pos.x), absf(_jerk_pos.y))
+
+
+func hop_height() -> float:
+	return _hop_pos
+
+
+func _tick_hit(delta: float) -> void:
+	var left := delta
+	while left > 0.0:
+		var step := minf(left, 0.01)
+		left -= step
+		_jerk_vel += (-_jerk_pos * 520.0 - _jerk_vel * 16.0) * step
+		_jerk_pos += _jerk_vel * step
+		_hop_vel -= 22.0 * step
+		_hop_pos += _hop_vel * step
+		if _hop_pos < 0.0:
+			_hop_pos = 0.0
+			_hop_vel = absf(_hop_vel) * 0.35 if absf(_hop_vel) > 0.6 else 0.0
+
+
+## A torn hole in the torso: a dark, flattened blob at `at` (root space), `radius` big, kept to the newest `cap`.
+func add_hole(at: Vector3, radius: float, color: Color, cap: int) -> MeshInstance3D:
+	var sphere := SphereMesh.new()
+	sphere.radius = radius
+	sphere.height = 2.0 * radius
+	var hole := Traveler.gray_mesh(sphere, color)
+	hole.name = "Hole%d" % holes.size()
+	hole.position = at
+	hole.scale = Vector3(1.0, 1.0, 0.3)
+	root.add_child(hole)
+	holes.append(hole)
+	while holes.size() > maxi(cap, 1):
+		var old: MeshInstance3D = holes.pop_front()
+		old.queue_free()
+	return hole
+
+
 ## The arms move a little while `on` (a traveler who works with their hands). `deg` is how far, `hz` how fast.
 func set_working(on: bool, deg := 16.0, hz := 1.6) -> void:
 	_working = on
@@ -614,6 +857,7 @@ func advance(delta: float) -> void:
 		_sit_u = smoothstep(0.0, 1.0, _sit_t / _sit_seconds)
 	else:
 		_sit_u = 0.0
+	root.rotation.y = 0.0
 	root.rotation.z = lerpf(deg_to_rad(_lean), _fall_sign * deg_to_rad(float(cfg["fall"]["deg"])), fall_u)
 	root.rotation.x = -deg_to_rad(float(cfg["slump"]["deg"])) * slump_u  # forward is -z, the front
 	root.position.y = lerpf(lerpf(idle_y, float(cfg["slump"]["lift_m"]), slump_u), float(cfg["fall"]["lift_m"]), fall_u) - sit_drop()
@@ -624,11 +868,18 @@ func advance(delta: float) -> void:
 		root.rotation.x += shake
 		root.rotation.z += cos(_t * _twitch_hz * 0.7 * TAU) * deg_to_rad(_twitch_deg) * 0.5 * fade
 		root.position.y += absf(shake) * 0.4
+	_tick_hit(delta)
+	root.rotation.x += _jerk_pos.y
+	root.rotation.z += _jerk_pos.x
+	root.position.y += _hop_pos
+	_look_u = move_toward(_look_u, _look_target, delta / maxf(_look_seconds, 0.001))
 	if _gasp_left > 0.0:  # K5b: one swelling breath
 		_gasp_left = maxf(_gasp_left - delta, 0.0)
 		root.scale = Vector3.ONE * (1.0 + _gasp_amount * sin(PI * (1.0 - _gasp_left / _gasp_total)))
 	elif root.scale != Vector3.ONE:
 		root.scale = Vector3.ONE
+	if _drag_u > 0.0:
+		_apply_drag_root()
 	_work_u = move_toward(_work_u, 1.0 if _working else 0.0, delta * 6.0)
 	_cuff_u = move_toward(_cuff_u, _cuff_target, delta / _cuff_seconds)
 	_tick_grow(delta)
@@ -670,6 +921,11 @@ func _place_all() -> void:
 			node.scale = Vector3.ONE * lerpf(min_scale, 1.0, u)
 		elif node.scale != Vector3.ONE:
 			node.scale = Vector3.ONE
+		if _drag_u > 0.0 or _look_u > 0.0:
+			var turn := _chain_angle_of(piece_name)
+			if not is_nan(turn):
+				spot = _rot_x_about(base, _chain_pivot_of(piece_name), turn)
+				node.rotation.x = turn
 		node.position = spot
 	for cap in stumps:
 		if cap.has_meta("piece"):

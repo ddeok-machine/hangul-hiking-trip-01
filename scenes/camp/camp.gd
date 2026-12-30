@@ -84,8 +84,8 @@ extends Node3D
 ## cutscene_hud.gd the spoken line) plays it: controls locked, the panels, the alert and the countdown gone, the dishes
 ## dropped, the sky clock, the burn clock and the helicopter's clock stopped; the pause menu still works and freezes it.
 ## Holding interact or cancel (either player) skips to the fade. Every show ends in a fade and the normal scene restart.
-## The arrest (arrest_view.gd) is the first; the gun and the nuke only speak their line while the helicopter stays
-## overhead (K6b-2, K6b-3). The visitor takes no part. --debug-punish=arrest|gun|nuke: that punishment starts 3 s after the
+## The arrest (arrest_view.gd) is the first; the gun (K6b-2, gun_view.gd the show, gun_plan.gd its script, gun_sound.gd its sounds)
+## is the second; the nuke only speaks its line while the helicopter stays overhead (K6b-3). The visitor takes no part. --debug-punish=arrest|gun|nuke: that punishment starts 3 s after the
 ## lit fire is reached, without counting.
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
@@ -128,6 +128,7 @@ const ThreatSound := preload("res://scenes/camp/threat_sound.gd")
 const Cutscene := preload("res://scenes/camp/cutscene.gd")
 const CutsceneHud := preload("res://scenes/camp/cutscene_hud.gd")
 const ArrestView := preload("res://scenes/camp/arrest_view.gd")
+const GunView := preload("res://scenes/camp/gun_view.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const SEED_KEY := "camp"
@@ -257,6 +258,7 @@ var punish_id := ""  ## which one ("arrest", "gun", "nuke")
 var cutscene  ## Cutscene: the shared player (null until a punishment began)
 var cut_hud  ## CutsceneHud
 var arrest_view  ## ArrestView
+var gun_view  ## GunView (K6b-2): made the first time a gun show begins
 var punish_player: AudioStreamPlayer  ## the spoken line (SFX bus)
 var punish_voice_started: Array[String] = []  ## ids of the voice files that were started
 var _cut_held: Dictionary = {}  ## action -> true while a skip key (interact or cancel, either player) is held
@@ -1579,8 +1581,11 @@ func begin_punishment(id: String) -> bool:
 	line_left = 0.0
 	if id == "arrest":
 		arrest_view.begin(arrest_plan())
+	if id == "gun":
+		_begin_gun()
 	cutscene = Cutscene.new(cfg, cfg["lines"], Callable(self, "_cut_length"))
 	cutscene.beat_started.connect(_on_cut_beat)
+	cutscene.fade_started.connect(_on_cut_fade)
 	cutscene.line_started.connect(_on_cut_line)
 	cutscene.line_ended.connect(_on_cut_line_end)
 	cutscene.start(cfg["shows"][id]["beats"])
@@ -1669,6 +1674,8 @@ func _part_by_order(id: String, order: Array, all: bool) -> Dictionary:
 	var view = views[id]
 	var pieces: Dictionary = _body_cfg["part_pieces"]
 	for part in order:
+		if String(part) == "collar":  # (what is held by when nothing else is left: the body always has one)
+			return {"part": "collar", "sides": [""]} if all else {"part": "collar", "side": ""}
 		var sides: Array = []
 		for side in (["left", "right"] if pieces.get(part) is Dictionary else [""]):
 			for piece in view.pieces_for(String(part), String(side)):
@@ -1695,6 +1702,8 @@ func _tick_punishment(delta: float) -> void:
 	cutscene.advance(delta)
 	if arrest_view != null and punish_id == "arrest" and cutscene.state == Cutscene.PLAYING:
 		arrest_view.apply(cutscene.beat_id(), cutscene.beat_u(), delta)
+	if gun_view != null and punish_id == "gun" and cutscene.state == Cutscene.PLAYING:
+		gun_view.apply(cutscene.beat_id(), cutscene.beat_u(), delta)
 	fade_rect.color.a = cutscene.fade_u()
 	if cutscene.state == Cutscene.DONE:
 		fade_rect.color.a = 1.0
@@ -1707,6 +1716,56 @@ func _on_cut_beat(id: String, seconds: float) -> void:
 		if arrest_view.beat != "":
 			arrest_view.apply(arrest_view.beat, 1.0, 0.0)  # (the beat that ended is brought to its end)
 		arrest_view.enter_beat(id, seconds)
+	if gun_view != null and punish_id == "gun":
+		if gun_view.beat != "":
+			gun_view.apply(gun_view.beat, 1.0, 0.0)
+		gun_view.enter_beat(id, seconds)
+
+
+## The fade begins (the show is over, or it was skipped): the gun falls silent.
+func _on_cut_fade() -> void:
+	if gun_view != null and punish_id == "gun":
+		gun_view.halt()
+
+
+## K6b-2: the gun show begins: the rig goes on the helicopter and the script is worked out from the bodies as they are now.
+func _begin_gun() -> void:
+	if threat_view == null:
+		return
+	if gun_view == null:
+		gun_view = GunView.new()
+		add_child(gun_view)
+		var nests := {}
+		for word in _disaster["words"]:
+			nests[String(word["part"])] = word.get("nests", [])
+		gun_view.setup(cutscene_cfg()["shows"]["gun"], fire_at, {"ids": Array(GameState.TRAVELERS), "travelers": travelers, "views": views, "seats": seats,
+			"part_pieces": _body_cfg["part_pieces"], "nests": nests, "lying": Callable(self, "_gun_lying"), "pot": Callable(self, "_gun_pot"),
+			"visitor": Callable(self, "_gun_visitor"), "pose": Callable(self, "_gun_pose"), "rumble": Callable(self, "_gun_rumble")})
+	gun_view.begin(threat_view.heli, camp_seed)
+
+
+func _gun_lying(id: String) -> bool:
+	return GameState.is_dead(id) or GameState.is_downed(id)
+
+
+func _gun_pot() -> Vector3:
+	return pot_node.global_position if pot_node != null else Vector3(fire_at.x, 0.3, fire_at.y)
+
+
+## Where the visitor is (x, z) while she is there, awake or asleep; null while she is not.
+func _gun_visitor() -> Variant:
+	if visitor_view != null and visitor_view.visible:
+		return visitor_view.position_xz()
+	return null
+
+
+func _gun_pose(pos: Vector3, yaw: float) -> void:
+	threat_view.set_override(pos, yaw)
+
+
+func _gun_rumble(strength: float, ms: int) -> void:
+	for id in GameState.TRAVELERS:
+		Vibration.rumble(strength, ms, Vibration.device_for(String(id)))
 
 
 func _on_cut_line(line: Dictionary, _seconds: float) -> void:
@@ -1773,6 +1832,8 @@ func _sync_cutscene() -> void:
 			hint = InputPrompts.fill(String(skip["hint_coop"] if is_coop() else skip["hint"]))
 	cut_hud.show_line(ko, en, hint, get_viewport().get_visible_rect().size)
 	punish_player.stream_paused = pause_menu.is_open or backpack.is_open
+	if gun_view != null:
+		gun_view.set_paused(pause_menu.is_open or backpack.is_open)
 
 
 ## A press of interact or cancel (either player's) starts a hold; its release ends it.
@@ -1798,6 +1859,10 @@ func _cutscene_clear() -> void:
 		punish_player.stop()
 	if arrest_view != null:
 		arrest_view.clear()
+	if gun_view != null:
+		gun_view.clear()
+	if threat_view != null:
+		threat_view.clear_override()
 	if cut_hud != null:
 		cut_hud.show_line("", "", "", get_viewport().get_visible_rect().size)
 
@@ -1905,6 +1970,8 @@ func _sync_threat() -> void:
 	rotor_on = threat.is_busy() and menus_closed and not restarting
 	var sound: Dictionary = threat_cfg["sound"]
 	rotor_player.volume_db = lerpf(float(sound["quiet_db"]), float(sound["loud_db"]), threat.loudness())
+	if gun_view != null and punishing and punish_id == "gun":
+		rotor_player.volume_db += float(cutscene_cfg()["shows"]["gun"]["duck_db"]) * gun_view.duck_amount()  # (the rotor ducks under the gun)
 	rotor_player.stream_paused = not rotor_on
 	if rotor_on and not rotor_player.playing and not Music.skips_playback():
 		rotor_player.play()
@@ -2180,6 +2247,8 @@ func _apply_dizzy() -> void:
 ## A light sway of the sitting camera while someone seated is dizzy (none otherwise: the offsets are 0).
 func _apply_sway() -> void:
 	var sway := Vector2.ZERO
+	if gun_view != null and punishing and punish_id == "gun":
+		sway = gun_view.shake_offset()  # (K6b-2: the rounds shake the picture a little)
 	if _sit_camera_on:
 		for id in seated:
 			if dizzy.is_dizzy(String(id)):

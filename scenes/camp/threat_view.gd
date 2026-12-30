@@ -15,6 +15,7 @@ var beam: MeshInstance3D
 var circle: MeshInstance3D
 var umbrella: Node3D
 
+var override: Dictionary = {}  ## K6b-2: {pos: Vector3, yaw: float}: the gun show puts the helicopter there (the beam stays on the fire)
 var _t := 0.0
 var _heli_at := Vector3.ZERO
 var _ground_at := Vector3.ZERO
@@ -50,6 +51,8 @@ func apply(threat, sitting: bool, covered: bool, delta: float) -> void:
 		circle.visible = false
 		return
 	var at := placement(threat)
+	if not override.is_empty():
+		at = {"heli": override["pos"], "ground": fire}
 	_heli_at = at["heli"]
 	_ground_at = at["ground"]
 	circle.visible = true
@@ -59,7 +62,7 @@ func apply(threat, sitting: bool, covered: bool, delta: float) -> void:
 	if not sitting:
 		return
 	heli.position = _heli_at
-	heli.rotation.y = 0.0 if threat.dir > 0.0 else PI
+	heli.rotation.y = float(override["yaw"]) if not override.is_empty() else (0.0 if threat.dir > 0.0 else PI)
 	rotor.rotation.y = _t * TAU * float(look["heli"]["rotor_hz"])
 	nav_light.visible = fmod(_t * float(look["heli"]["light_hz"]), 1.0) < 0.5
 	_aim_beam(_heli_at, _ground_at)
@@ -102,6 +105,21 @@ func placement(th) -> Dictionary:
 			var gone := Vector3(fire.x + dir * (span + 10.0), height, heli_z)
 			return {"heli": up.lerp(gone, away), "ground": ground.lerp(Vector3(gone.x + lead, 0.0, ground_z), away)}
 	return {"heli": Vector3(fire.x - dir * span, height, heli_z), "ground": Vector3(fire.x - dir * span, 0.0, ground_z)}
+
+
+## K6b-2: the helicopter is at `pos` turned `yaw` (radians about up; 0 is nose to +x, its side to the camera), at once.
+func set_override(pos: Vector3, yaw: float) -> void:
+	override = {"pos": pos, "yaw": yaw}
+	_heli_at = pos
+	_ground_at = fire
+	heli.position = pos
+	heli.rotation.y = yaw
+	if heli.visible:
+		_aim_beam(pos, fire)
+
+
+func clear_override() -> void:
+	override = {}
 
 
 func heli_at() -> Vector3:
