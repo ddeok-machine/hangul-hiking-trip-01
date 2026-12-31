@@ -129,6 +129,9 @@ const Cutscene := preload("res://scenes/camp/cutscene.gd")
 const CutsceneHud := preload("res://scenes/camp/cutscene_hud.gd")
 const ArrestView := preload("res://scenes/camp/arrest_view.gd")
 const GunView := preload("res://scenes/camp/gun_view.gd")
+const NukeView := preload("res://scenes/camp/nuke_view.gd")
+const RotorGain := preload("res://scenes/camp/rotor_gain.gd")
+const SfxFiles := preload("res://scenes/camp/sfx_files.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
 const SEED_KEY := "camp"
@@ -241,6 +244,7 @@ var threat  ## Threat (K6a), or null (the data has none, or the tests turned it 
 var threat_view  ## ThreatView
 var threat_hud  ## ThreatHud
 var rotor_player: AudioStreamPlayer  ## the helicopter's rotor (SFX bus)
+var rotor_gain  ## RotorGain (K6b-3): the rotor's level, never sent to the player as a step
 var rotor_on := false  ## the rotor is meant to sound now (not while a menu is open)
 var covered := false  ## an umbrella stands over the fire: the dishes and the burn clock wait
 var voice_player: AudioStreamPlayer  ## her voice lines (SFX bus)
@@ -259,6 +263,7 @@ var cutscene  ## Cutscene: the shared player (null until a punishment began)
 var cut_hud  ## CutsceneHud
 var arrest_view  ## ArrestView
 var gun_view  ## GunView (K6b-2): made the first time a gun show begins
+var nuke_view  ## NukeView (K6b-3): made the first time the bomb falls
 var punish_player: AudioStreamPlayer  ## the spoken line (SFX bus)
 var punish_voice_started: Array[String] = []  ## ids of the voice files that were started
 var _cut_held: Dictionary = {}  ## action -> true while a skip key (interact or cancel, either player) is held
@@ -1347,9 +1352,15 @@ func _build_threat() -> void:
 	rotor_player = AudioStreamPlayer.new()
 	rotor_player.name = "Rotor"
 	rotor_player.bus = Settings.BUS_SFX
-	rotor_player.stream = ThreatSound.make(cfg["sound"])
-	rotor_player.volume_db = float(cfg["sound"]["quiet_db"])
+	rotor_player.stream = SfxFiles.stream(String(cfg["sfx"]["rotor_id"]), cfg["sfx"], Callable(self, "_made_rotor"), true)
+	rotor_gain = RotorGain.new(cfg["sound"])
+	rotor_player.volume_db = rotor_gain.db
 	add_child(rotor_player)
+
+
+## The made rotor (an own recording, helicopter_loop in the sfx folder, is used instead when there is one).
+func _made_rotor() -> AudioStream:
+	return ThreatSound.make(threat_cfg["sound"])
 
 
 ## True while a lit fire has nothing over it (the one thing the beam can find).
@@ -1505,6 +1516,7 @@ func _threat_clear() -> void:
 		fire_view.set_dim(1.0)
 	threat_view.hide_all()
 	rotor_player.stop()
+	rotor_gain.reset()
 	rotor_on = false
 	_alert_closed.clear()
 	_alert_watch.clear()
@@ -1583,6 +1595,8 @@ func begin_punishment(id: String) -> bool:
 		arrest_view.begin(arrest_plan())
 	if id == "gun":
 		_begin_gun()
+	if id == "nuke":
+		_begin_nuke()
 	cutscene = Cutscene.new(cfg, cfg["lines"], Callable(self, "_cut_length"))
 	cutscene.beat_started.connect(_on_cut_beat)
 	cutscene.fade_started.connect(_on_cut_fade)
@@ -1704,6 +1718,8 @@ func _tick_punishment(delta: float) -> void:
 		arrest_view.apply(cutscene.beat_id(), cutscene.beat_u(), delta)
 	if gun_view != null and punish_id == "gun" and cutscene.state == Cutscene.PLAYING:
 		gun_view.apply(cutscene.beat_id(), cutscene.beat_u(), delta)
+	if nuke_view != null and punish_id == "nuke" and cutscene.state == Cutscene.PLAYING:
+		nuke_view.apply(cutscene.beat_id(), cutscene.beat_u(), delta)
 	fade_rect.color.a = cutscene.fade_u()
 	if cutscene.state == Cutscene.DONE:
 		fade_rect.color.a = 1.0
@@ -1720,12 +1736,18 @@ func _on_cut_beat(id: String, seconds: float) -> void:
 		if gun_view.beat != "":
 			gun_view.apply(gun_view.beat, 1.0, 0.0)
 		gun_view.enter_beat(id, seconds)
+	if nuke_view != null and punish_id == "nuke":
+		if nuke_view.beat != "":
+			nuke_view.apply(nuke_view.beat, 1.0, 0.0)
+		nuke_view.enter_beat(id, seconds)
 
 
 ## The fade begins (the show is over, or it was skipped): the gun falls silent.
 func _on_cut_fade() -> void:
 	if gun_view != null and punish_id == "gun":
 		gun_view.halt()
+	if nuke_view != null and punish_id == "nuke":
+		nuke_view.halt()
 
 
 ## K6b-2: the gun show begins: the rig goes on the helicopter and the script is worked out from the bodies as they are now.
@@ -1742,6 +1764,68 @@ func _begin_gun() -> void:
 			"part_pieces": _body_cfg["part_pieces"], "nests": nests, "lying": Callable(self, "_gun_lying"), "pot": Callable(self, "_gun_pot"),
 			"visitor": Callable(self, "_gun_visitor"), "pose": Callable(self, "_gun_pose"), "rumble": Callable(self, "_gun_rumble")})
 	gun_view.begin(threat_view.heli, camp_seed)
+
+
+## K6b-3: the bomb show begins: the travelers, the helicopter, the camera and the sky are handed to it.
+func _begin_nuke() -> void:
+	if threat_view == null:
+		return
+	if nuke_view == null:
+		nuke_view = NukeView.new()
+		add_child(nuke_view)
+		nuke_view.setup(cutscene_cfg()["shows"]["nuke"], fire_at, {"ids": Array(GameState.TRAVELERS), "travelers": travelers, "views": views,
+			"part_pieces": _body_cfg["part_pieces"], "camera": camera, "heli": Callable(self, "_nuke_heli"), "pose": Callable(self, "_gun_pose"),
+			"light": Callable(threat_view, "set_light"), "gone": Callable(threat_view, "set_gone"), "voice_stop": Callable(self, "_nuke_voice_stop"),
+			"visitor": Callable(self, "_nuke_visitor"), "debris": Callable(self, "_nuke_debris"), "lying": Callable(self, "_gun_lying"),
+			"sky": Callable(self, "_nuke_sky"), "rumble": Callable(self, "_gun_rumble"), "restore_camera": Callable(self, "_nuke_restore_camera")},
+			config["threat"]["sfx"])
+	nuke_view.begin(camp_seed)
+
+
+func _nuke_heli() -> Node3D:
+	return threat_view.heli
+
+
+func _nuke_voice_stop() -> void:
+	if punish_player != null:
+		punish_player.stop()
+
+
+var _nuke_visitor_was := false
+
+
+func _nuke_visitor(hidden: bool) -> void:
+	if visitor_view == null:
+		return
+	if hidden:
+		_nuke_visitor_was = visitor_view.visible
+		visitor_view.visible = false
+	else:
+		visitor_view.visible = _nuke_visitor_was
+
+
+## What the bomb moves: the log seats and the pot.
+func _nuke_debris() -> Array:
+	var out: Array = []
+	for id in GameState.TRAVELERS:
+		var seat := get_node_or_null("Seat_" + String(id))
+		if seat is Node3D:
+			out.append(seat)
+	if pot_node != null:
+		out.append(pot_node)
+	return out
+
+
+## The camp's own sky for the distant view: its stars (the same mesh and material) and the colour of its horizon.
+func _nuke_sky() -> Dictionary:
+	var horizon := Color(0.05, 0.04, 0.08)
+	if sky_clock != null and sky_clock.running:
+		horizon = sky_clock.state()["horizon"]
+	return {"stars": sky_view.stars if sky_view != null else null, "horizon": horizon}
+
+
+func _nuke_restore_camera() -> void:
+	camera.make_current()
 
 
 func _gun_lying(id: String) -> bool:
@@ -1834,6 +1918,8 @@ func _sync_cutscene() -> void:
 	punish_player.stream_paused = pause_menu.is_open or backpack.is_open
 	if gun_view != null:
 		gun_view.set_paused(pause_menu.is_open or backpack.is_open)
+	if nuke_view != null:
+		nuke_view.set_paused(pause_menu.is_open or backpack.is_open)
 
 
 ## A press of interact or cancel (either player's) starts a hold; its release ends it.
@@ -1861,6 +1947,8 @@ func _cutscene_clear() -> void:
 		arrest_view.clear()
 	if gun_view != null:
 		gun_view.clear()
+	if nuke_view != null:
+		nuke_view.clear()
 	if threat_view != null:
 		threat_view.clear_override()
 	if cut_hud != null:
@@ -1964,18 +2052,27 @@ func _sync_threat() -> void:
 		if cook_views[num].yielded != alerts.has(num):
 			cook_views[num].yielded = alerts.has(num)
 			cook_views[num].refresh()
+	var dt := _threat_dt
 	threat_view.apply(threat, _sit_camera_on, covered, _threat_dt)
 	_threat_dt = 0.0
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
 	rotor_on = threat.is_busy() and menus_closed and not restarting
 	var sound: Dictionary = threat_cfg["sound"]
-	rotor_player.volume_db = lerpf(float(sound["quiet_db"]), float(sound["loud_db"]), threat.loudness())
+	var level := lerpf(float(sound["quiet_db"]), float(sound["loud_db"]), threat.loudness())
 	if gun_view != null and punishing and punish_id == "gun":
-		rotor_player.volume_db += float(cutscene_cfg()["shows"]["gun"]["duck_db"]) * gun_view.duck_amount()  # (the rotor ducks under the gun)
-	rotor_player.stream_paused = not rotor_on
+		level += float(cutscene_cfg()["shows"]["gun"]["duck_db"]) * gun_view.duck_amount()  # (the rotor ducks under the gun)
+	if nuke_view != null and punishing and punish_id == "nuke":
+		level += nuke_view.rotor_db()  # (K6b-3: it fades with the distance as the helicopter flees, and is gone with it)
+		if nuke_view.rotor_gone():
+			rotor_on = false
+	if punishing and cutscene != null and cutscene.state == Cutscene.FADING:
+		rotor_on = false  # (the fade to black takes it down: it is silent when the scene restarts)
+	rotor_gain.step(level, rotor_on, dt)  # (K6b-3: the level moves, it never jumps: a jump in a loud loop is a click)
+	rotor_player.volume_db = rotor_gain.db
 	if rotor_on and not rotor_player.playing and not Music.skips_playback():
 		rotor_player.play()
-	elif not threat.is_busy() and rotor_player.playing:
+	rotor_player.stream_paused = rotor_gain.silent() and not rotor_on  # (paused or stopped only once it has faded out)
+	if not threat.is_busy() and rotor_player.playing and rotor_gain.silent():
 		rotor_player.stop()
 
 

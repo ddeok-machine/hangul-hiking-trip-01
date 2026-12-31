@@ -16,6 +16,8 @@ var circle: MeshInstance3D
 var umbrella: Node3D
 
 var override: Dictionary = {}  ## K6b-2: {pos: Vector3, yaw: float}: the gun show puts the helicopter there (the beam stays on the fire)
+var light_on := true  ## K6b-3: the searchlight (the beam, its circle and the red light) is on
+var gone := false  ## K6b-3: the helicopter is gone from the picture (the nuke's flash)
 var _t := 0.0
 var _heli_at := Vector3.ZERO
 var _ground_at := Vector3.ZERO
@@ -45,6 +47,11 @@ func hide_all() -> void:
 func apply(threat, sitting: bool, covered: bool, delta: float) -> void:
 	_t += delta
 	umbrella.visible = covered
+	if gone:
+		heli.visible = false
+		beam.visible = false
+		circle.visible = false
+		return
 	if threat == null or threat.phase == "idle":
 		heli.visible = false
 		beam.visible = false
@@ -55,16 +62,16 @@ func apply(threat, sitting: bool, covered: bool, delta: float) -> void:
 		at = {"heli": override["pos"], "ground": fire}
 	_heli_at = at["heli"]
 	_ground_at = at["ground"]
-	circle.visible = true
+	circle.visible = light_on
 	circle.position = Vector3(_ground_at.x, float((look["circle"] as Dictionary)["height_m"]) * 0.5, _ground_at.z)
 	heli.visible = sitting
-	beam.visible = sitting
+	beam.visible = sitting and light_on
 	if not sitting:
 		return
 	heli.position = _heli_at
 	heli.rotation.y = float(override["yaw"]) if not override.is_empty() else (0.0 if threat.dir > 0.0 else PI)
 	rotor.rotation.y = _t * TAU * float(look["heli"]["rotor_hz"])
-	nav_light.visible = fmod(_t * float(look["heli"]["light_hz"]), 1.0) < 0.5
+	nav_light.visible = light_on and fmod(_t * float(look["heli"]["light_hz"]), 1.0) < 0.5
 	_aim_beam(_heli_at, _ground_at)
 
 
@@ -120,6 +127,26 @@ func set_override(pos: Vector3, yaw: float) -> void:
 
 func clear_override() -> void:
 	override = {}
+	light_on = true
+	gone = false
+
+
+## K6b-3: the searchlight goes off (or on again).
+func set_light(on: bool) -> void:
+	light_on = on
+	if not on:
+		beam.visible = false
+		circle.visible = false
+		nav_light.visible = false
+
+
+## K6b-3: the helicopter is out of the picture (or back).
+func set_gone(on: bool) -> void:
+	gone = on
+	if on:
+		heli.visible = false
+		beam.visible = false
+		circle.visible = false
 
 
 func heli_at() -> Vector3:

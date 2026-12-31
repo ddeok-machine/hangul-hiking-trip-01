@@ -235,6 +235,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k6a",
 	"test_camp_k6b1",
 	"test_camp_k6b2",
+	"test_camp_k6b3",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -319,6 +320,7 @@ const HEADINGS := {
 	"test_camp_k6a": "Camp: the searchlight helicopter, spotting the fire, covering or putting it out (Prompt K6a)",
 	"test_camp_k6b1": "Camp: being caught: the escalation, the shared cutscene player and the arrest (Prompt K6b-1)",
 	"test_camp_k6b2": "Camp: the drag by an ankle, a wrist or the collar; the gun (Prompt K6b-2)",
+	"test_camp_k6b3": "Camp: the rotor without a click, own sound files, the bomb and the mushroom cloud (Prompt K6b-3)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -336,7 +338,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 10042
+const MIN_CHECKS := 10124
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -32422,19 +32424,19 @@ func test_camp_k6b1() -> void:
 		var beat_ids: Array = []
 		for beat in gm.cutscene.beats:
 			beat_ids.append(beat["id"])
-		check(beat_ids == ["hover", "speak", "hold"], "the %s: the helicopter hovers, its line plays, a short hold (%s)" % [id, str(beat_ids)])
+		check(beat_ids == ["siren", "speak", "bomb", "flash", "bones", "distant"], "the %s: the siren, its line, the bomb, the flash, the bones, the distant view (%s)" % [id, str(beat_ids)])
 		var heli_all := true
 		var shown_line := ""
 		var shown_en := ""
 		var steps := 0
-		while gm.cutscene.state == "playing" and steps < 400:
+		while gm.cutscene.state == "playing" and steps < 1000:
 			gm.step(Vector2.ZERO, 0.05)
 			steps += 1
-			heli_all = heli_all and gm.threat_view.heli.visible and gm.threat.phase == "caught"
+			heli_all = heli_all and gm.threat.phase == "caught"
 			if gm.cutscene.beat_id() == "speak" and gm.cut_hud.korean.visible:
 				shown_line = gm.cut_hud.korean.text
 				shown_en = gm.cut_hud.english.text if gm.cut_hud.english.visible else ""
-		check(heli_all, "the %s: the helicopter stays overhead the whole time" % id)
+		check(heli_all, "the %s: the catch stands the whole time (the helicopter itself flees at the siren)" % id)
 		check(shown_line == K6B_LINES[line_id][0] and shown_en == K6B_LINES[line_id][1], "the %s speaks its line: the Korean with the English beneath it" % id)
 		var done_log := [false]
 		gm.restarted.connect(func() -> void: done_log[0] = true)
@@ -33288,6 +33290,494 @@ func test_camp_k6b2() -> void:
 	window.size = old_size
 	_bare_hike()
 	_section_done("test_camp_k6b2")
+
+
+# ======================================================================================================
+# Prompt K6b-3: the rotor without a click, own sound files, the bomb and the mushroom cloud
+# ======================================================================================================
+
+const K6B3_FILES := ["res://scenes/camp/nuke_view.gd", "res://scenes/camp/nuke_far.gd", "res://scenes/camp/nuke_plan.gd", "res://scenes/camp/nuke_sound.gd", "res://scenes/camp/nuke_skeleton.gd", "res://scenes/camp/sfx_files.gd", "res://scenes/camp/rotor_gain.gd"]
+const K6B3_SHADERS := ["res://scenes/camp/nuke_cloud.gdshader", "res://scenes/camp/nuke_fire.gdshader", "res://scenes/camp/nuke_shock.gdshader", "res://scenes/camp/nuke_noise.gdshaderinc"]
+const K6B3_PIECES := ["head", "jaw", "neck", "chest", "belly", "waist", "shoulder_l", "shoulder_r", "upper_arm_l", "upper_arm_r", "arm_l", "arm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "leg_l", "leg_r", "foot_l", "foot_r"]
+const NukePlanScript := preload("res://scenes/camp/nuke_plan.gd")
+const RotorGainScript := preload("res://scenes/camp/rotor_gain.gd")
+const SfxFilesScript := preload("res://scenes/camp/sfx_files.gd")
+const NukeSoundScript := preload("res://scenes/camp/nuke_sound.gd")
+
+
+## Steps the show until `seconds` of its beats have passed.
+func _k6b3_to(map: Node3D, seconds: float, dt := 0.05) -> void:
+	var guard := 0
+	while map.cutscene != null and map.cutscene.state == "playing" and map.cutscene.elapsed < seconds - 0.0001 and guard < 4000:
+		map.step(Vector2.ZERO, dt)
+		guard += 1
+
+
+## A camp with the bomb begun.
+func _k6b3_map(coop := true, lost := {}, dead_who := "", downed_who := "") -> Node3D:
+	var map: Node3D = await _k6b_map(coop, lost, dead_who, downed_who)
+	map.threat.running = true
+	map.begin_punishment("nuke")
+	return map
+
+
+func _k6b3_samples(wave: AudioStreamWAV) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in range(0, wave.data.size(), 2):
+		out.append(float(wave.data.decode_s16(i)) / 32768.0)
+	return out
+
+
+func _k6b3_nonincreasing(list: Array, slack := 0.000001) -> bool:
+	for i in range(1, list.size()):
+		if float(list[i]) > float(list[i - 1]) + slack:
+			return false
+	return true
+
+
+func _k6b3_nondecreasing(list: Array, slack := 0.000001) -> bool:
+	for i in range(1, list.size()):
+		if float(list[i]) < float(list[i - 1]) - slack:
+			return false
+	return true
+
+
+## The piece names of a skeleton, sorted.
+func _k6b3_have(nv, id: String) -> Array:
+	var have: Array = []
+	for e in nv.skeletons[id]:
+		have.append(String(e["piece"]))
+	have.sort()
+	return have
+
+
+## Holds the skip key from `seconds` into the show for 1.2 s and goes on past the fade: true if the scene restarted.
+func _k6b3_skip_at(map: Node3D, seconds: float) -> bool:
+	var restarted := [false]
+	map.restarted.connect(func() -> void: restarted[0] = true)
+	_k6b3_to(map, seconds)
+	map._unhandled_input(_key_event(KEY_SPACE, true))
+	_k6a_run(map, 1.2)
+	var fading: bool = map.cutscene.state == "fading" or map.cutscene.state == "done"
+	map._unhandled_input(_key_event(KEY_SPACE, false))
+	_k6a_run(map, float(Content.mountain("hallasan")["camp"]["walk"]["threat"]["cutscene"]["fade_s"]) + 0.3)
+	return restarted[0] and fading
+
+
+func test_camp_k6b3() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var tc: Dictionary = camp["walk"]["threat"]
+	var spec: Dictionary = tc["cutscene"]["shows"]["nuke"]
+	var caps: Dictionary = spec["caps"]
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	CampScript.threat_off = false
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_punish_override = ""
+	_kc_mode = "key"
+
+	# ---- A: the rotor loop has no jump at its seam or inside, and starts at silence
+	var wave: AudioStreamWAV = ThreatSoundScript_make(tc["sound"])
+	var v := _k6b3_samples(wave)
+	var max_step := 0.0
+	for i in range(1, v.size()):
+		max_step = maxf(max_step, absf(v[i] - v[i - 1]))
+	var seam := absf(v[0] - v[v.size() - 1])
+	var slope_end := v[v.size() - 1] - v[v.size() - 2]
+	var slope_start := v[1] - v[0]
+	check(max_step < 0.06, "the rotor loop has no jump inside it (biggest step %.4f of full scale)" % max_step)
+	check(seam <= max_step * 1.05 and absf(slope_end - slope_start) < max_step * 0.2, "...its end meets its start in value (%.4f) and slope (%.5f against %.5f)" % [seam, slope_end, slope_start])
+	check(absf(v[0]) < 0.01 and slope_start > 0.0, "...and begins at a rising zero crossing (%.4f): a player that starts it starts at silence" % v[0])
+	var siren_wave: AudioStreamWAV = NukeSoundScript.make_siren(spec["sound"])
+	var sv := _k6b3_samples(siren_wave)
+	var siren_max := 0.0
+	for i in range(1, sv.size()):
+		siren_max = maxf(siren_max, absf(sv[i] - sv[i - 1]))
+	check(siren_wave.loop_mode == AudioStreamWAV.LOOP_FORWARD and absf(sv[0] - sv[sv.size() - 1]) <= siren_max * 1.05 and siren_max < 0.35, "the siren loops with no jump at its seam (%.4f, steps up to %.4f)" % [absf(sv[0] - sv[sv.size() - 1]), siren_max])
+	var gain = RotorGainScript.new(tc["sound"])
+	var jumps_ok := true
+	var last_db: float = gain.db
+	for i in 40:
+		var now: float = gain.step(-6.0, true, 0.02)
+		jumps_ok = jumps_ok and absf(now - last_db) <= 150.0 * 0.02 + 0.0001
+		last_db = now
+	check(jumps_ok and gain.db == -6.0, "a rotor that comes in at -6 dB rises from silence on a fade-in (never a step of more than 150 dB a second)")
+	for i in 20:
+		var now2: float = gain.step(-46.0, true, 0.02)
+		jumps_ok = jumps_ok and absf(now2 - last_db) <= 60.0 * 0.02 + 0.0001
+		last_db = now2
+	check(jumps_ok and gain.db < -6.0 and not gain.silent(), "a level that drops moves at most 60 dB a second")
+	for i in 50:
+		gain.step(-6.0, false, 0.02)
+	check(gain.silent(), "told off, it fades to silence before the player is stopped")
+
+	# ---- own recordings
+	var own_cfg := {"dir": "res://audio/music/", "ext": ".ogg"}
+	var made_calls := [0]
+	var made_fn := func() -> AudioStream:
+		made_calls[0] += 1
+		return AudioStreamWAV.new()
+	var own: AudioStream = SfxFilesScript.stream("menu1", own_cfg, made_fn, true)
+	check(SfxFilesScript.has("menu1", own_cfg) and own is AudioStreamOggVorbis and made_calls[0] == 0 and bool(own.get("loop")), "an own file that exists is used in place of the made sound (and loops when asked); the made one is not even built")
+	var missing: AudioStream = SfxFilesScript.stream("no_such_sound", own_cfg, made_fn)
+	check(not SfxFilesScript.has("no_such_sound", own_cfg) and missing is AudioStreamWAV and made_calls[0] == 1, "a file that is not there leaves the made sound, with no error")
+	var real_cfg: Dictionary = tc["sfx"]
+	var none_there := true
+	for id in ["helicopter_loop", "siren", "bomb_fall", "nuke_boom"]:
+		none_there = none_there and not SfxFilesScript.has(id, real_cfg)
+	check(real_cfg["dir"] == "res://audio/sfx/camp/" and none_there, "the data's ids are helicopter_loop, siren, bomb_fall and nuke_boom in audio/sfx/camp/ (none recorded yet; the rotor's id is in the data)")
+	var gun_cfg: Dictionary = tc["cutscene"]["shows"]["gun"]["sound"]
+	check(String(gun_cfg["shot_file"]) == "res://audio/sfx/camp/gun_shot.ogg", "the gun's shot stays as built (its own shot_file)")
+
+	# ---- data, files
+	var beat_ids: Array = []
+	for beat in spec["beats"]:
+		beat_ids.append(beat["id"])
+	check(beat_ids == ["siren", "speak", "bomb", "flash", "bones", "distant"] and _k6b_line_of(spec) == "camp_pa_01", "the data: the nuke is siren, speak (camp_pa_01), bomb, flash, bones, distant (%s)" % str(beat_ids))
+	check(spec.has("_todo") and String(spec["_todo"]).contains("tune") and float(spec["beats"][5]["s"]) == 14.0 and float(spec["far"]["boom_at_s"]) == 4.0, "the data: tune marker, the distant view lasts 14 s, the boom comes 4 s after the cut")
+	var all_caps := true
+	for kind in ["bones", "debris", "embers", "cloud_steps", "town_lights"]:
+		all_caps = all_caps and caps.has(kind) and int(caps[kind]) > 0
+	check(all_caps and int(spec["far"]["cloud"]["steps"]) <= int(caps["cloud_steps"]), "the data: every pool has a cap and the cloud's steps are within theirs")
+	var clean := true
+	var uids := true
+	for path in K6B3_FILES + K6B3_SHADERS:
+		var code := ""
+		for line in FileAccess.get_file_as_string(path).split("\n"):
+			var text := String(line)
+			var cut := text.find("#") if path.ends_with(".gd") else text.find("//")
+			code += (text if cut < 0 else text.substr(0, cut)) + "\n"
+		for word in ["hallasan", "한라", "우산", "usan", "helicopter_", "헬리", "camp_police", "camp_heli", "camp_pa_", "nestor", "fernanda"]:
+			if code.to_lower().contains(String(word).to_lower()):
+				clean = false
+				print("  (", path, " has ", word, ")")
+		uids = uids and FileAccess.file_exists(path + ".uid")
+	check(clean, "the new files have no mountain names, line ids or traveler names in their code")
+	check(uids, "the new files and shaders have their .uid files")
+
+	# ---- the pure numbers: one flash, a glare that only falls, a cloud that only grows
+	var fl: Array = []
+	var gl: Array = []
+	var br: Array = []
+	for i in 400:
+		var t := float(i) / 100.0
+		fl.append(NukePlanScript.flash_level(t, 1.5))
+		gl.append(NukePlanScript.glare_level(t, 3.7))
+		br.append(NukePlanScript.brightness(t, 1.5, 3.7))
+	check(fl[0] == 1.0 and fl[149] > 0.0 and fl[150] == 0.0 and _k6b3_nonincreasing(fl) and _k6b3_nonincreasing(gl) and _k6b3_nonincreasing(br) and NukePlanScript.flash_level(-0.1, 1.5) == 0.0, "the flash is 1 at once and eases to 0 over 1.5 s; the glare and the whole picture's brightness never rise")
+	var heights: Array = []
+	var widths: Array = []
+	var heats: Array = []
+	var lights: Array = []
+	for i in 301:
+		var st: Dictionary = NukePlanScript.cloud(float(i) / 300.0, spec["far"]["cloud"])
+		heights.append(st["extent_h"])
+		widths.append(st["extent_w"])
+		heats.append(st["heat"])
+		lights.append(st["light"])
+	check(_k6b3_nondecreasing(heights) and _k6b3_nondecreasing(widths) and float(heights[300]) > float(heights[0]) * 20.0 and float(heights[300]) > float(heights[290]), "the cloud's height and width only grow, and are still growing at the end")
+	check(_k6b3_nonincreasing(heats) and _k6b3_nonincreasing(lights) and float(lights[0]) == 1.0 and float(lights[300]) == 0.0, "its heat and the light of the fireball only fall, steadily to nothing")
+	var keys: Array = spec["far"]["lights"]
+	var falls := 0
+	var rises_after_zero := false
+	var prev := 1.0
+	var was_falling := false
+	var gone := false
+	for i in 200:
+		var lv: float = NukePlanScript.lights_level(float(i) * 0.01, keys)
+		if lv < prev - 0.0001:
+			if not was_falling:
+				falls += 1
+			was_falling = true
+		elif lv > prev + 0.0001:
+			was_falling = false
+		if gone and lv > 0.0:
+			rises_after_zero = true
+		if lv == 0.0:
+			gone = true
+		prev = lv
+	check(falls == 2 and not rises_after_zero and NukePlanScript.lights_level(5.0, keys) == 0.0 and NukePlanScript.lights_level(-1.0, keys) == 1.0, "the town lights dip once, come back, and go out for good (%d falls)" % falls)
+
+	# ---- the whole show: order and timing
+	GameState.threat_caught = 0
+	var yaw_before := {}
+	var control: Node3D = await _k6b_map(true)  # (a camp that was never shown the bomb: how the travelers sit after a second of camp)
+	_k6a_run(control, 1.0)
+	for id in GameState.TRAVELERS:
+		yaw_before[id] = control.travelers[id].rotation.y
+	control.free()
+	var map: Node3D = await _k6b_map(true)
+	map.threat.running = true
+	var hearts_before: Dictionary = GameState.heart_units.duplicate()
+	var caught_before := GameState.threat_caught
+	var started := {}
+	var cam_rot_before: Vector3 = map.camera.rotation
+	check(map.begin_punishment("nuke") and map.punish_id == "nuke" and map.nuke_view != null and not map.nuke_view.far_on(), "(setup) the bomb begins; the distant set does not exist yet")
+	var ids_seen: Array = []
+	for b in map.cutscene.beats:
+		ids_seen.append(b["id"])
+	map.cutscene.beat_started.connect(func(id: String, _s: float) -> void: started[id] = map.nuke_view.clock)
+	started["siren"] = 0.0
+	check(ids_seen == beat_ids and absf(map.cutscene.total_s() - 38.2) < 0.001, "the beats in order, 38.2 s in all (%s)" % str(ids_seen))
+	var watch := {"bones": 0, "debris": 0, "embers": 0, "lights": 0, "flashes": 0, "nodes": 0, "far_nodes": 0}
+	var tilt_max := 0.0
+	var tilt_at_flash := -1.0
+	var heights_break: Array = []
+	var heights_late: Array = []
+	var skeleton_pieces: Dictionary = {}
+	var pieces_hidden_at_flash := true
+	var far_extent: Array = []
+	var far_lights: Array = []
+	var heli_gone_by := -1.0
+	var rumbles := [0]
+	var rumble_mark: Callable = Vibration.rumble_fn
+	var settings_vib: bool = Settings.vibration
+	Settings.vibration = true
+	Vibration.rumble_fn = func(_d: int, _w: float, _s: float, _sec: float) -> void: rumbles[0] += 1
+	var saw_flash_frame := false
+	var voice_after_flash := false
+	var last_rotor_db: float = map.rotor_player.volume_db
+	var rotor_step_ok := true
+	var seats_hidden := false
+	var bones_after_cut := -1
+	var cut_seen := false
+	var before_pieces := {}
+	for id in GameState.TRAVELERS:
+		var names: Array = []
+		for p in K6B3_PIECES:
+			if map.views[id].piece_visible(p):
+				names.append(p)
+		names.sort()
+		before_pieces[id] = names
+	var steps := 0
+	while map.cutscene.state == "playing" and steps < 1200:
+		map.step(Vector2.ZERO, 0.05)
+		steps += 1
+		var nv = map.nuke_view
+		var counts: Dictionary = nv.active_counts()
+		for kind in counts:
+			watch[kind] = maxi(int(watch.get(kind, 0)), int(counts[kind]))
+		watch["nodes"] = maxi(int(watch["nodes"]), nv.node_count())
+		var rd: float = map.rotor_player.volume_db
+		rotor_step_ok = rotor_step_ok and absf(rd - last_rotor_db) <= 300.0 * 0.05 + 0.01
+		last_rotor_db = rd
+		var beat_now: String = map.cutscene.beat_id()
+		if beat_now == "bomb":
+			tilt_max = maxf(tilt_max, nv.tilt_deg)
+		if beat_now == "flash" and tilt_at_flash < 0.0:
+			tilt_at_flash = absf(map.camera.rotation.x - cam_rot_before.x)
+		if nv.flash_log.size() > 0 and not saw_flash_frame:
+			saw_flash_frame = true
+			for id in nv.skeletons:
+				skeleton_pieces[id] = _k6b3_have(nv, id)
+			for id in GameState.TRAVELERS:
+				for p in ["head", "chest", "thigh_l"]:
+					pieces_hidden_at_flash = pieces_hidden_at_flash and not (map.views[id].piece(p) as Node3D).visible
+		if beat_now == "bones" and nv.broken:
+			if heights_break.is_empty():
+				for id in nv.skeletons:
+					for e in nv.skeletons[id]:
+						heights_break.append((e["node"] as Node3D).global_position.y)
+			if map.cutscene.beat_u() > 0.9 and heights_late.is_empty():
+				for id in nv.skeletons:
+					for e in nv.skeletons[id]:
+						heights_late.append((e["node"] as Node3D).global_position.y)
+			seats_hidden = true
+			for id in GameState.TRAVELERS:
+				seats_hidden = seats_hidden and not (map.get_node("Seat_" + String(id)) as Node3D).visible
+		if beat_now == "distant":
+			if not cut_seen and nv.far_on():
+				cut_seen = true
+				bones_after_cut = int(counts["bones"])
+				for n in nv.find_children("*", "Node3D", true, false):
+					if String(n.name).begins_with("Bone") and not n.is_queued_for_deletion():
+						bones_after_cut += 1
+			if nv.far_on():
+				far_extent.append(nv.far.cloud_extent())
+				far_lights.append(nv.far.lights_now)
+				watch["far_nodes"] = maxi(int(watch["far_nodes"]), nv.far.node_count())
+		if nv.beat in ["flash", "bones", "distant"]:
+			voice_after_flash = voice_after_flash or map.punish_player.playing
+		if heli_gone_by < 0.0 and nv.flee_m >= float(spec["heli"]["gone_m"]):
+			heli_gone_by = nv.clock
+	var nv3 = map.nuke_view
+	var ev: Array = []
+	var t_of := {}
+	for e in nv3.event_log:
+		ev.append(String(e["what"]))
+		t_of[String(e["what"])] = float(e["t"])
+	var order := ["siren", "light_off", "look_each", "look_up", "bomb", "flash", "silence", "skeleton", "break", "cut", "far_begin", "boom", "lights_out"]
+	var at := -1
+	var in_order := true
+	for what in order:
+		var idx := ev.find(what)
+		in_order = in_order and idx > at
+		at = idx
+	check(in_order, "the beats of the show happen in order: %s" % str(ev))
+	check(absf(float(t_of["bomb"]) - 17.5) < 0.1 and absf(float(t_of["flash"]) - 20.5) < 0.1 and absf(float(t_of["cut"]) - 24.2) < 0.1 and absf(float(t_of["light_off"]) - 0.4) < 0.1 and float(t_of["look_each"]) > 1.2 and float(t_of["look_up"]) >= 3.4 and float(t_of["look_up"]) < 3.7, "the timings: light off at 0.4 s, the look at each other from 1.2 s, up as the line begins (3.5 s), the bomb at 17.5 s, the flash at 20.5 s, the cut at 24.2 s (%.2f, %.2f, %.2f)" % [float(t_of["bomb"]), float(t_of["flash"]), float(t_of["cut"])])
+	check(absf(float(started["siren"])) < 0.01 and absf(float(started["speak"]) - 3.5) < 0.1 and absf(float(started["distant"]) - 24.2) < 0.1, "...and the cutscene's own beats start there")
+	check(heli_gone_by > 0.0 and heli_gone_by < 6.0, "the helicopter has fled out of range well before the bomb falls (%.1f s)" % heli_gone_by)
+	check(rotor_step_ok, "the rotor's level moved smoothly all through the show")
+	var sound_kinds: Array = []
+	var boom_t := -1.0
+	var whistle_t := -1.0
+	for s in nv3.sound_log:
+		sound_kinds.append(String(s["kind"]))
+		if String(s["kind"]) == "boom":
+			boom_t = float(s["t"])
+		if String(s["kind"]) == "whistle":
+			whistle_t = float(s["t"])
+	check(sound_kinds == ["siren", "whistle", "boom"], "the sounds: the siren, the bomb's whistle, then, late, the boom (%s)" % str(sound_kinds))
+	check(absf((boom_t - float(t_of["cut"])) - 4.0) < 0.12 and absf(whistle_t - 17.5) < 0.1 and float(t_of["flash"]) > whistle_t, "the distant view is silent for 4 s after the cut and then the boom comes (%.2f s); the whistle began with the bomb" % (boom_t - float(t_of["cut"])))
+	check(tilt_max > 20.0 and tilt_at_flash < 0.001, "the camera tipped up (%.1f degrees) and was back on the travelers by the flash" % tilt_max)
+	check(nv3.rumble_log.size() >= 5 and rumbles[0] >= nv3.rumble_log.size(), "the boom shook the pads %d times (vibration setting on)" % rumbles[0])
+	check(not voice_after_flash, "no voice plays after the flash")
+	check(nv3.flash_count == 1 and nv3.flash_log[0] == 1.0 and _k6b3_nonincreasing(nv3.flash_log) and _k6b3_nonincreasing(nv3.bright_log) and _k6b3_nonincreasing(nv3.glare_log) and float(nv3.flash_log.back()) == 0.0, "exactly one white flash: 1 at once, then never brighter (%d frames)" % nv3.flash_log.size())
+	var mid := float(nv3.flash_log[nv3.flash_log.size() / 3])
+	check(mid > 0.0 and mid < 1.0, "it fades slowly: it is neither gone nor full a third of the way through (%.2f)" % mid)
+	var all_ok := skeleton_pieces.size() == 2
+	for id in GameState.TRAVELERS:
+		all_ok = all_ok and skeleton_pieces.get(id, []) == before_pieces[id]
+	check(all_ok and (skeleton_pieces["nestor"] as Array).size() == 20 and pieces_hidden_at_flash, "whole travelers: a skeleton each with skull, jaw, neck, ribs, spine, pelvis and every limb bone (%d), their bodies gone" % (skeleton_pieces["nestor"] as Array).size())
+	check(heights_break.size() > 30 and heights_late.size() == heights_break.size(), "the bones hang, then break apart (%d of them)" % heights_break.size())
+	var mean_a := 0.0
+	var mean_b := 0.0
+	for h in heights_break:
+		mean_a += float(h) / float(heights_break.size())
+	for h in heights_late:
+		mean_b += float(h) / float(heights_late.size())
+	check(mean_b > mean_a + 3.0, "...and fly up into the air (mean height %.2f m to %.2f m)" % [mean_a, mean_b])
+	check(seats_hidden and watch["debris"] <= int(caps["debris"]) and watch["debris"] >= 3 and watch["embers"] > 0, "the log seats, the pot and the embers fly up with them (%d things, %d embers)" % [watch["debris"], watch["embers"]])
+	check(watch["bones"] <= int(caps["bones"]) and watch["embers"] <= int(caps["embers"]) and watch["flashes"] <= 1 and watch["lights"] <= 2, "the caps hold: bones %d/%d, embers %d/%d, one flash layer, lights %d" % [watch["bones"], int(caps["bones"]), watch["embers"], int(caps["embers"]), watch["lights"]])
+	check(bones_after_cut == 0, "after the cut no bone is left anywhere (%d)" % bones_after_cut)
+	check(nv3.far_on() and nv3.far.camera.current and not map.camera.current, "the distant set is made at the cut and its own camera is the picture")
+	check(_k6b3_nondecreasing(far_extent.map(func(e: Vector2) -> float: return e.x)) and _k6b3_nondecreasing(far_extent.map(func(e: Vector2) -> float: return e.y)) and far_extent.size() > 100, "the cloud's height and width, as shown, only grew (%.0f m by %.0f m at the end)" % [(far_extent.back() as Vector2).x, (far_extent.back() as Vector2).y])
+	check(float(far_lights[0]) == 1.0 and float(far_lights.back()) == 0.0, "the town lights are on until the boom and out at the end")
+	check(watch["far_nodes"] <= 40 and watch["nodes"] <= 400, "the distant set is a small set (%d nodes in it, %d in all)" % [watch["far_nodes"], watch["nodes"]])
+	check(GameState.heart_units == hearts_before and GameState.threat_caught == caught_before, "it only shows: hearts and the count of catches are as they were")
+	var restarted := [false]
+	map.restarted.connect(func() -> void: restarted[0] = true)
+	_k6a_run(map, float(tc["cutscene"]["fade_s"]) + 0.3)
+	check(restarted[0] and map.nuke_view.far == null and not map.nuke_view.far_on(), "the fade ends in the restart and the distant set is freed")
+	check(map.camera.current and absf(map.camera.rotation.x - cam_rot_before.x) < 0.0001, "the camp's camera is the picture again, as it was")
+	var back := true
+	_k6a_run(map, 1.0)
+	for id in GameState.TRAVELERS:
+		var parts_back: bool = map.views[id].piece_visible("chest") and map.views[id].piece_visible("head")
+		var seat_back: bool = (map.get_node("Seat_" + String(id)) as Node3D).visible
+		var yaw_back: bool = absf(map.travelers[id].rotation.y - float(yaw_before[id])) < 0.0001
+		back = back and parts_back and seat_back and yaw_back
+	check(back and map.pot_node.visible and map.threat_view.light_on and not map.threat_view.gone, "the restart brings everything back: bodies, seats, pot, the way they sat (%s %s %s %s %s %s)" % [back, map.pot_node.visible, map.threat_view.light_on, map.threat_view.gone, str(yaw_before), [map.travelers["nestor"].rotation.y, map.views["nestor"].piece_visible("chest"), map.views["nestor"].piece_visible("head")]])
+	Settings.vibration = false
+	var off_count := [0]
+	Vibration.rumble_fn = func(_d: int, _w: float, _s: float, _sec: float) -> void: off_count[0] += 1
+	map.nuke_view.host["rumble"].call(1.0, 300)
+	check(off_count[0] == 0, "with the vibration setting off the boom sends no rumble")
+	Settings.vibration = settings_vib
+	Vibration.rumble_fn = rumble_mark
+	map.free()
+
+	# ---- wounded, one dead, solo
+	var cases := [["wounded", true, {"fernanda": {"hand": ["left"], "leg": ["right"]}}, "", "fernanda", ["hand_l", "leg_r"]],
+		["one dead", true, {}, "nestor", "", []], ["solo", false, {}, "", "", []]]
+	for c in cases:
+		var wm: Node3D = await _k6b3_map(bool(c[1]), c[2], String(c[3]))
+		var expect := {}
+		for id in GameState.TRAVELERS:
+			var names: Array = []
+			for p in K6B3_PIECES:
+				if wm.views[id].piece_visible(p):
+					names.append(p)
+			names.sort()
+			expect[id] = names
+		_k6b3_to(wm, 20.6)
+		var got_ok := true
+		var detail := ""
+		for id in GameState.TRAVELERS:
+			var have := _k6b3_have(wm.nuke_view, id)
+			got_ok = got_ok and have == expect[id]
+			detail += " %s:%d" % [id, have.size()]
+		if String(c[4]) != "":
+			var have_w := _k6b3_have(wm.nuke_view, String(c[4]))
+			for p in c[5]:
+				got_ok = got_ok and not have_w.has(p)
+			got_ok = got_ok and have_w.size() < 20
+		check(got_ok, "%s: each skeleton has exactly the bones of the parts the body still had (%s)" % [c[0], detail])
+		if String(c[3]) != "":
+			var top := 0.0
+			var y0 := 0.0
+			var n0 := 0
+			for e in wm.nuke_view.skeletons[String(c[3])]:
+				var y: float = (e["node"] as Node3D).global_position.y
+				top = maxf(top, y)
+				y0 += y
+				n0 += 1
+			check(top < 0.9 and n0 > 0, "%s: the dead one's skeleton lies where they lay (highest bone %.2f m)" % [c[0], top])
+			_k6b3_to(wm, 23.9)
+			var y1 := 0.0
+			for e in wm.nuke_view.skeletons[String(c[3])]:
+				y1 += (e["node"] as Node3D).global_position.y
+			check(y1 / float(n0) > y0 / float(n0) + 2.0, "%s: ...and it flies up from there" % c[0])
+		check(wm.nuke_view._has_event("look_each"), "%s: the travelers look at each other" % c[0])
+		wm.free()
+
+	# ---- pause and skip in each phase
+	var phases := [["siren", 2.5], ["speak", 8.0], ["bomb", 19.0], ["flash", 21.0], ["bones", 23.0], ["distant", 30.0]]
+	for ph in phases:
+		var pm: Node3D = await _k6b3_map(true)
+		_k6b3_to(pm, float(ph[1]))
+		var far_t_before: float = pm.nuke_view.far.last_t if pm.nuke_view.far_on() else -1.0
+		var before := {"clock": pm.nuke_view.clock, "white": pm.nuke_view.flash_level(), "tilt": pm.nuke_view.tilt_deg, "elapsed": pm.cutscene.elapsed}
+		check(_k6a_open(pm, "pause"), "(setup) %s: the pause menu opens" % ph[0])
+		_k6a_run(pm, 1.5)
+		var far_t_now: float = pm.nuke_view.far.last_t if pm.nuke_view.far_on() else -1.0
+		var still: bool = pm.nuke_view.clock == before["clock"] and pm.nuke_view.flash_level() == before["white"] and pm.nuke_view.tilt_deg == before["tilt"] and pm.cutscene.elapsed == before["elapsed"] and far_t_now == far_t_before
+		var sounds_paused: bool = pm.nuke_view._paused and pm.nuke_view._snd.size() == 3  # (a player that is not playing, as headless, does not report stream_paused)
+		check(still and sounds_paused, "%s: a pause freezes the show, its picture, its shaders' clock and its sounds (%s %s: %s %s)" % [ph[0], still, sounds_paused, str(before), [pm.nuke_view.clock, pm.cutscene.elapsed]])
+		_k6a_close(pm, "pause")
+		_k6a_run(pm, 0.3)
+		check(pm.nuke_view.clock > float(before["clock"]) + 0.2, "%s: ...and it goes on when the menu closes" % ph[0])
+		pm.free()
+		var km: Node3D = await _k6b3_map(true)
+		var done: bool = _k6b3_skip_at(km, float(ph[1]))
+		check(done and not km.nuke_view.far_on() and km.camera.current and km.views["nestor"].piece_visible("chest") and km.nuke_view.active_counts()["bones"] == 0, "%s: held to skip, the show goes to the fade and the restart, and nothing of it is left (the distant set freed)" % ph[0])
+		km.free()
+
+	# ---- the real way in: the 3rd, 4th and 5th catch
+	GameState.threat_caught = 0
+	var rm: Node3D = await _k6a_map(true, 20.0)
+	var seen: Array = []
+	var shape_ok := true
+	for n in 5:
+		_k6b_catch(rm)
+		seen.append([GameState.threat_caught, rm.punish_id])
+		if rm.punish_id == "nuke":
+			shape_ok = shape_ok and String(rm.cutscene.beats[0]["id"]) == "siren" and rm.nuke_view != null and rm.nuke_view.beat == "siren"
+			_k6b3_to(rm, 21.0)
+			shape_ok = shape_ok and rm.nuke_view.flash_count == 1
+		var ok: bool = _k6b_skip_through(rm)
+		shape_ok = shape_ok and ok
+		rm.free()
+		if n < 4:
+			rm = await _k6b_next_map(20.0)
+	check(seen == [[1, "arrest"], [2, "gun"], [3, "nuke"], [4, "nuke"], [5, "nuke"]] and shape_ok, "the 3rd, 4th and 5th catch really play the bomb, each ending in the restart (%s)" % str(seen))
+
+	CampScript.threat_off = true
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_punish_override = ""
+	CampScript.debug_threat_override = 0.0
+	get_tree().paused = false
+	_kc_mode = "key"
+	Music.auto_advance = music_auto
+	window.size = old_size
+	_bare_hike()
+	_section_done("test_camp_k6b3")
 
 
 ## Player `num` covers the fire with their keys in a sweep that is on: it works and both alerts close.
