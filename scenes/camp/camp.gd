@@ -49,11 +49,10 @@ extends Node3D
 ## K4b: the visitor (visitor.gd, visitor_view.gd, visitor_hud.gd; data camp.walk.visitor). visitor.wait_s after the
 ## fire is first lit (counted only while it burns and no menu, backpack or notebook is open) she comes in from the dark,
 ## sits between the two seats and plays her lines as subtitles in the upper picture, never blocking anybody. Some lines
-## spill acorns into the backpack; she leaves by exit A (she hands the scrap over, it goes into the notebook through
-## hand_over_scrap()) or exit B (she falls asleep, the scrap drops: interact by a seated player with no panel open, or
-## visitor.scrap.take_s later). Holding cancel visitor.skip.hold_s with no panel open skips to exit A. The scrap goes
-## into the notebook at no other time (a mountain with no visitor block hands it over at the first lighting).
-## --debug-visitor=a or =b: she comes after visitor.debug_wait_s and uses that exit.
+## spill acorns into the backpack; she hands the scrap over (it goes into the notebook through hand_over_scrap()) and
+## wanders off (K7: she never falls asleep). Holding cancel visitor.skip.hold_s with no panel open makes her leave at
+## once. The scrap goes into the notebook at no other time (a mountain with no visitor block hands it over at the first
+## lighting). --debug-visitor=a: she comes after visitor.debug_wait_s.
 ##
 ## K5a: eating. A finished dish's panel offers "Eat now" or "Keep" (cook_station.gd); the backpack's place key on
 ## a dish row starts the same eating; "Who eats?" lists the living travelers (the player's own first; the question is
@@ -87,6 +86,14 @@ extends Node3D
 ## The arrest (arrest_view.gd) is the first; the gun (K6b-2, gun_view.gd the show, gun_plan.gd its script, gun_sound.gd its sounds)
 ## is the second; the nuke only speaks its line while the helicopter stays overhead (K6b-3). The visitor takes no part. --debug-punish=arrest|gun|nuke: that punishment starts 3 s after the
 ## lit fire is reached, without counting.
+##
+## K7: the end of the night (night.gd the votes, the wait and the bank text, night_sound.gd the crackle; data camp.walk.night and
+## camp.cook.sleep). The cooking list's last row, "Go to sleep" (a second press chooses; in co-op every player who can act must
+## choose it, the first waits and can cancel), and the night itself: at full night no new dish can be started and the camp is
+## given up to wait_max_s to fall quiet (a dish, an eat question, a revival, a sweep), then an unfinished dish is dropped. A punishment
+## that starts first wins. The ending (about 6 s: the living lie down by the fire, it sinks to embers, a crackle fades; skipped by holding
+## interact or cancel as in the punishments) ends in a slow fade to black; the pending bank for night.next_id is stored once, at the
+## start of that fade, and the black holds with the disaster win's hold text (--debug-carry lists what was banked).
 
 const Traveler := preload("res://scenes/foraging/traveler.gd")
 const HeartsHud := preload("res://scenes/foraging/hearts_hud.gd")
@@ -131,6 +138,10 @@ const ArrestView := preload("res://scenes/camp/arrest_view.gd")
 const GunView := preload("res://scenes/camp/gun_view.gd")
 const NukeView := preload("res://scenes/camp/nuke_view.gd")
 const RotorGain := preload("res://scenes/camp/rotor_gain.gd")
+const Night := preload("res://scenes/camp/night.gd")
+const NightSound := preload("res://scenes/camp/night_sound.gd")
+const EndingHud := preload("res://scenes/foraging/ending_hud.gd")
+const WinSequence := preload("res://scenes/disaster/win_sequence.gd")
 const SfxFiles := preload("res://scenes/camp/sfx_files.gd")
 const FONT := preload("res://art/fonts/NotoSansKR-VariableFont_wght.ttf")
 
@@ -148,6 +159,11 @@ const RECIPES_ARG := "--debug-recipes"
 const DISHES_ARG := "--debug-dishes"
 const THREAT_ARG := "--debug-threat"
 const PUNISH_ARG := "--debug-punish"
+const CARRY_ARG := "--debug-carry"
+## The states of the night: falling (full night: no new dish, the camp has wait_max_s to fall quiet), ending (the show) and black.
+const NIGHT_FALLING := "falling"
+const NIGHT_ENDING := "ending"
+const NIGHT_BLACK := "black"
 ## The phases of the scene: walking (the top-down map), seating (lit; the living walk to their seats and
 ## sit), dropping (the camera comes down) and sitting (the sitting camera; nobody walks).
 const WALK := "walk"
@@ -169,7 +185,7 @@ static var debug_recipes_override := false
 static var debug_sky_override := 0.0
 ## Set by tests: > 0 acts as --debug-burn=N.
 static var debug_burn_override := 0.0
-## Set by tests: "a" or "b" acts as --debug-visitor=a / =b.
+## Set by tests: "a" acts as --debug-visitor=a.
 static var debug_visitor_override := ""
 ## Set by tests (and nothing else): the camp has no visitor (the sections that are not about her).
 static var visitor_off := false
@@ -182,6 +198,11 @@ static var threat_off := false
 static var debug_threat_override := 0.0
 ## Set by tests: "arrest", "gun" or "nuke" acts as --debug-punish=<that>.
 static var debug_punish_override := ""
+## Set by tests (and nothing else): the camp has no end of the night and no "Go to sleep" row (the sections that are not
+## about them; test_camp_k7 turns them on).
+static var night_off := false
+## Set by tests: act as --debug-carry (the black hold lists what was banked).
+static var debug_carry_override := false
 ## Set by tests: act as --debug-dishes.
 static var debug_dishes_override := false
 ## Set by tests: act as --debug-dead=<this cause> (head, neck, belly or bleed_out).
@@ -267,9 +288,25 @@ var nuke_view  ## NukeView (K6b-3): made the first time the bomb falls
 var punish_player: AudioStreamPlayer  ## the spoken line (SFX bus)
 var punish_voice_started: Array[String] = []  ## ids of the voice files that were started
 var _cut_held: Dictionary = {}  ## action -> true while a skip key (interact or cancel, either player) is held
+var night  ## Night (K7): the votes, the wait at full night
+var night_state := ""  ## "" | "falling" | "ending" | "black"
+var night_cause := ""  ## "sleep" (everybody chose it) or "night" (the wait was over): why the ending began
+var debug_carry := false  ## --debug-carry: the black hold lists what was banked (read once, when the camp is built)
+var night_banked := false  ## the pending bank was stored (once per ending)
+var night_hold := false  ## the black holds (no scene is mapped for the next id, or --debug-carry)
+var ending_show  ## Cutscene: the ending's beats and fade (null until it begins)
+var ending_hud: CanvasLayer  ## the black of the ending (foraging's EndingHud)
+var crackle_player: AudioStreamPlayer  ## the embers' crackle (SFX bus)
+var crackle_gain  ## RotorGain: the crackle's level, smoothed
+var _ending_t := 0.0  ## seconds of the ending's beats so far
+var _ending_lie: Dictionary = {}  ## id -> {from, from_yaw, to, to_yaw}: who lies down where
+var _ending_sky_from := 0.0
+var _ending_fire_from := 1.0
+var _hold_win  ## WinSequence: only for its hold text and scene paths
 var _punish_left := -1.0  ## --debug-punish: seconds until it starts (-1: not asked, or done)
 var _punish_waiting := false  ## --debug-punish: the 3 s have not begun (the lit fire is not reached yet)
 var _punish_want := ""  ## ...and which one (read once, when the scene is built)
+var _crackle_dt := 0.0  ## seconds the crackle's level has not been stepped
 var _threat_dt := 0.0  ## seconds the picture has not seen (the step adds its delta)
 var _cuts_due: Dictionary = {}  ## id -> seconds until the cuts are worked out again (a part is still growing back)
 var lit_once := false  ## the fire has been lit at least once (it may be out now)
@@ -311,8 +348,12 @@ signal fire_out(reason: String)
 signal fire_relit
 ## K6a: the helicopter's countdown ran out on a fire that could be seen (GameState.threat_caught is counted already).
 signal caught
-## The sky clock reached full night (it stays night; nothing else happens yet).
+## The sky clock reached full night (the sleepy text shows and the wait for the camp to fall quiet begins).
 signal night_full
+## K7: the ending began (`cause` "sleep" or "night").
+signal ending_started(cause: String)
+## K7: the pending bank for `target` was stored (once per ending).
+signal banked(target: String)
 
 ## A dish was cooked: the player number and DishRun's result ({status, item, recipe, completed, ...}).
 @warning_ignore("unused_signal")
@@ -388,7 +429,10 @@ func _ready() -> void:
 	_walk_far = camera.far
 	sky_clock = SkyClock.new(config["sky"])
 	sky_clock.speed = 1.0 if _debug_blocked else debug_sky_factor()
-	sky_clock.full.connect(func() -> void: night_full.emit())
+	night = Night.new(config.get("night", {}))
+	sky_clock.full.connect(func() -> void:
+		_on_night_full()
+		night_full.emit())
 	note_at = layout["note"]
 	pot = Pot.new(config["pot"], config["fire_spot"], camp_seed)
 	for id in GameState.TRAVELERS:
@@ -439,6 +483,7 @@ func _ready() -> void:
 	revive_view.setup(revive_config)
 	_build_texts()
 	_build_fade()
+	_build_night_nodes()
 	GameState.traveler_downed.connect(_on_traveler_downed)
 	_sync_downed()
 	update_camera(0.0, true)
@@ -533,10 +578,13 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_downed()  # first: control goes to a standing traveler before anybody is driven
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
 	_threat_dt += delta
+	_crackle_dt += delta
 	_sync_freeze()
 	if not restarting and menus_closed:
 		if punishing:
 			_tick_punishment(delta)  # (K6b-1: only the show runs: no clock of the camp does)
+		elif night_state == NIGHT_ENDING or night_state == NIGHT_BLACK:
+			_tick_ending(delta)  # (K7: only the ending runs)
 		else:
 			_tick_world(input, delta, input2)
 	_sync_downed()
@@ -553,6 +601,7 @@ func step(input: Vector2, delta: float, input2 := Vector2.ZERO) -> void:
 	_sync_visitor()
 	_sync_threat()
 	_sync_cutscene()
+	_sync_night()
 	revive_view.refresh(revive, _viewer(), _world_positions(), func(_x: float) -> float: return 0.0)
 	_refresh_texts()
 
@@ -595,6 +644,7 @@ func _tick_world(input: Vector2, delta: float, input2: Vector2) -> void:
 		sky_clock.advance(delta)
 		_apply_sky()
 	_tick_debug_punish(delta)
+	_tick_night(delta)
 
 
 # ---- Dev aids ----
@@ -851,7 +901,7 @@ func prompt_text(num := 0) -> String:
 
 ## The line on show: after placing the pot, or after a note went to the notebook ("" once its seconds are over).
 func line_text() -> String:
-	return _line_text if line_left > 0.0 and not punishing else ""
+	return _line_text if line_left > 0.0 and not punishing and not night_locked() else ""
 
 
 func _show_line(text: String, seconds: float) -> void:
@@ -940,8 +990,8 @@ func _note_completion(result: Dictionary) -> bool:
 	return true
 
 
-## The scrap that is always found goes into the notebook, with a short line. The visitor calls it (exit A: she
-## hands it over; exit B: it is taken or its time runs out; a skip): the only way it gets there. False if the
+## The scrap that is always found goes into the notebook, with a short line. The visitor calls it (she hands it
+## over, or a skip gives it): the only way it gets there. False if the
 ## notebook has it already. `show_line` false: the caller shows the message.
 func hand_over_scrap(show_line := true) -> bool:
 	var cfg: Dictionary = config["recipe_notes"]
@@ -976,6 +1026,10 @@ func _build_cook() -> void:
 		"feed": feed_fire,
 		"threat_rows": Callable(self, "threat_rows"),
 		"threat_pick": Callable(self, "_host_threat_pick"),
+		"sleep_info": Callable(self, "sleep_info"),
+		"sleep": Callable(self, "_host_sleep"),
+		"sleep_cancel": Callable(self, "_host_sleep_cancel"),
+		"night_block": Callable(self, "night_block"),
 	}
 	if not eat_offer_off:  # (K5a: a finished dish offers "Eat now / Keep")
 		host["eaters"] = func(num: int, item_id: String) -> Array: return eaters(actor_of(num), item_id)
@@ -1013,7 +1067,7 @@ func _make_station(num: int) -> void:
 
 ## True while player `num`'s station may be used: seated at the burning fire, a traveler who can act.
 func station_allowed(num: int) -> bool:
-	return stations.has(num) and phase == SITTING and is_lit and not restarting and not punishing and can_act(actor_of(num))
+	return stations.has(num) and phase == SITTING and is_lit and not restarting and not punishing and not night_locked() and can_act(actor_of(num))
 
 
 ## Suspends the stations that may not be used now (a downed player's, or all of them while the fire is out
@@ -1026,7 +1080,7 @@ func _sync_suspension() -> void:
 ## Input for the stations: one verb per press of that player's own keys. Every station listens to its own
 ## player's actions and to no one else's, so two players cook side by side without crossing.
 func _cook_input(event: InputEvent) -> bool:
-	if restarting or punishing or pause_menu.is_open or backpack.is_open:
+	if restarting or punishing or night_locked() or pause_menu.is_open or backpack.is_open:
 		return false
 	_sync_suspension()
 	for num in stations:
@@ -1039,8 +1093,6 @@ func _cook_input(event: InputEvent) -> bool:
 					return true
 				if alert_open(num):  # (K6a: the helicopter's alert takes the keys of this player)
 					return _alert_input(num, verb)
-				if verb == "interact" and visitor_scrap_ready(num):  # (before the list opens)
-					return visitor_take_scrap(num)
 				var did: String = stations[num].handle(verb)
 				_sync_cook()
 				return did != ""
@@ -1052,9 +1104,9 @@ func _cook_prompt(num: int) -> String:
 	var n := _num(num)
 	if not station_allowed(n) or stations[n].is_open() or alert_open(n):
 		return ""
-	if visitor_scrap_ready(n):
-		return String(config["visitor"]["scrap"]["prompt"]).replace("{interact}", "{%s}" % String(cook_cfg["actions"][str(n)]["interact"]))
-	return String(cook_cfg["prompts"]["open"]).replace("{interact}", "{%s}" % String(cook_cfg["actions"][str(n)]["interact"]))
+	var open_text := String(cook_cfg["prompts"]["open"]).replace("{interact}", "{%s}" % String(cook_cfg["actions"][str(n)]["interact"]))
+	var wish := String(sleep_info(n).get("note", ""))
+	return open_text + "\n" + wish if wish != "" else open_text
 
 
 func _sync_cook() -> void:
@@ -1096,35 +1148,26 @@ func _on_dish_finished(result: Dictionary, num: int) -> void:
 
 # ---- The visitor (K4b) ----
 
-## --debug-visitor=a / =b ("" otherwise, and for a real arrival): she comes after debug_wait_s by that exit.
+## --debug-visitor=a ("" otherwise, and for a real arrival): she comes after debug_wait_s. (K7: there is no exit B.)
 func debug_visitor_mode() -> String:
 	if _debug_blocked:
 		return ""
-	if debug_visitor_override == "a" or debug_visitor_override == "b":
-		return debug_visitor_override
+	if debug_visitor_override == "a":
+		return "a"
 	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
 		if arg.begins_with(VISITOR_ARG + "="):
 			var text: String = arg.substr(VISITOR_ARG.length() + 1)
-			if text == "a" or text == "b":
+			if text == "a":
 				return text
-			push_error("%s needs a or b (got '%s'): ignored" % [VISITOR_ARG, text])
+			push_error("%s needs a (got '%s'): ignored" % [VISITOR_ARG, text])
 	return ""
-
-
-## The exit a camp seed gives: "a" or "b", half and half over the seeds.
-static func seeded_exit(seed_value: int, salt: int) -> String:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value * 7919 + salt
-	return "a" if rng.randi() % 2 == 0 else "b"
 
 
 func _build_visitor() -> void:
 	var cfg: Dictionary = config.get("visitor", {})
 	if cfg.is_empty() or visitor_off:
 		return
-	var mode := debug_visitor_mode()
-	var exit := mode if mode != "" else seeded_exit(camp_seed, int(cfg["seed_salt"]))
-	visitor = Visitor.new(cfg, exit, _voice_length)
+	visitor = Visitor.new(cfg, _voice_length)
 	visitor_view = VisitorView.new()
 	add_child(visitor_view)
 	visitor_view.setup(cfg, fire_at)
@@ -1139,7 +1182,6 @@ func _build_visitor() -> void:
 	visitor.pose_changed.connect(func(pose: String, seconds: float) -> void: visitor_view.set_pose(pose, seconds))
 	visitor.line_started.connect(_on_visitor_line)
 	visitor.acorns_spilled.connect(_on_visitor_acorns)
-	visitor.scrap_dropped.connect(func() -> void: visitor_view.show_scrap(true))
 	visitor.scrap_handed.connect(_on_visitor_scrap)
 	visitor.skipped.connect(_stop_voice)
 	visitor.departed.connect(_on_visitor_departed)
@@ -1176,7 +1218,7 @@ func _tick_visitor(delta: float) -> void:
 func _sync_visitor() -> void:
 	if visitor == null:
 		return
-	var acting: bool = is_lit and visitor.is_acting() and not restarting and not punishing
+	var acting: bool = is_lit and visitor.is_acting() and not restarting and not punishing and not night_locked()
 	var hint := ""
 	if acting and visitor.can_skip() and phase == SITTING:
 		var skip: Dictionary = config["visitor"]["skip"]
@@ -1236,7 +1278,6 @@ func _on_visitor_acorns(item: String, count: int) -> void:
 
 ## The scrap is handed over (or taken, or its time ran out): it goes into the notebook, off the ground.
 func _on_visitor_scrap() -> void:
-	visitor_view.show_scrap(false)
 	hand_over_scrap()
 
 
@@ -1245,18 +1286,7 @@ func _on_visitor_departed() -> void:
 	visitor_view.vanish()
 
 
-## True while the scrap lies beside her and player `num` may take it: seated at the fire, no panel of theirs open.
-func visitor_scrap_ready(num: int) -> bool:
-	return visitor != null and visitor.scrap_lying and station_allowed(num) and not stations[num].is_open() and not backpack.is_open and not pause_menu.is_open
-
-
-## Player `num` (0: the first who can act) takes the scrap lying beside her. True if it was taken.
-func visitor_take_scrap(num := 0) -> bool:
-	var n := num if num > 0 else (player_of(actor_of(0)) if is_coop() else 1)
-	return visitor_scrap_ready(_num(n)) and visitor.take_scrap()
-
-
-## Skips her act (exit A at once). True if it could.
+## Skips her act (she leaves at once). True if it could.
 func visitor_skip() -> bool:
 	_skip_hold.clear()
 	return visitor != null and is_lit and visitor.skip()
@@ -1295,7 +1325,6 @@ func _visitor_clear() -> void:
 	_skip_hold.clear()
 	_stop_voice()
 	visitor.dismiss()
-	visitor_view.show_scrap(false)
 	visitor_view.vanish()
 	for node in visitor_view.acorn_nodes:
 		if is_instance_valid(node):
@@ -1370,7 +1399,7 @@ func threat_exposed() -> bool:
 
 ## True while a sweep's beam creeps or rests and the fire is there to be hidden: the hiding choices are open.
 func threat_hiding_open() -> bool:
-	return threat != null and threat.is_sweep_live() and threat_exposed() and not restarting and not punishing
+	return threat != null and threat.is_sweep_live() and threat_exposed() and not restarting and not punishing and not night_locked()
 
 
 ## The two hiding choices as rows: {id, text, ok, reason} ([] when they are not open).
@@ -1457,7 +1486,7 @@ func _uncover() -> void:
 func _sync_freeze() -> void:
 	var menus_closed: bool = not pause_menu.is_open and not backpack.is_open
 	for num in stations:  # (a menu, a restart or an umbrella over the fire freezes the gauge, the cues and the stones' heat)
-		stations[num].set_frozen(not menus_closed or restarting or punishing or covered)
+		stations[num].set_frozen(not menus_closed or restarting or punishing or covered or night_locked())
 
 
 func _tick_threat(delta: float) -> void:
@@ -1575,9 +1604,10 @@ func _tick_debug_punish(delta: float) -> void:
 ## lit, or the data has no such show. It does not count (GameState.threat_caught is the caller's).
 func begin_punishment(id: String) -> bool:
 	var cfg := cutscene_cfg()
-	if cfg.is_empty() or punishing or restarting or not is_lit or not (config["threat"]["punishments"] as Array).has(id):
+	if cfg.is_empty() or punishing or restarting or night_locked() or not is_lit or not (config["threat"]["punishments"] as Array).has(id):
 		return false
 	_ensure_cutscene()
+	night.clear_votes()  # (a punishment that starts wins over sleep)
 	punishing = true
 	punish_id = id
 	_stop_voice()  # (the visitor's voice: she takes no part)
@@ -1611,7 +1641,7 @@ func begin_punishment(id: String) -> bool:
 
 
 ## The nodes a show needs, made the first time one begins.
-func _ensure_cutscene() -> void:
+func _ensure_cut_hud() -> void:
 	if cut_hud != null:
 		return
 	var cfg := cutscene_cfg()
@@ -1622,6 +1652,13 @@ func _ensure_cutscene() -> void:
 	punish_player.name = "Punish"
 	punish_player.bus = Settings.BUS_SFX
 	add_child(punish_player)
+
+
+func _ensure_cutscene() -> void:
+	if arrest_view != null:
+		return
+	var cfg := cutscene_cfg()
+	_ensure_cut_hud()
 	arrest_view = ArrestView.new()
 	add_child(arrest_view)
 	arrest_view.setup(cfg["shows"]["arrest"], fire_at, {"travelers": travelers, "views": views, "stand": Callable(self, "_stand"), "trail": Callable(self, "_drag_spot")})
@@ -1914,6 +1951,9 @@ func _sync_cutscene() -> void:
 		if cutscene.can_skip():
 			var skip: Dictionary = cutscene_cfg()["skip"]
 			hint = InputPrompts.fill(String(skip["hint_coop"] if is_coop() else skip["hint"]))
+	elif night_state == NIGHT_ENDING and ending_show != null and not restarting and ending_show.can_skip():
+		var night_skip: Dictionary = night_cfg()["ending"]["skip"]
+		hint = InputPrompts.fill(String(night_skip["hint_coop"] if is_coop() else night_skip["hint"]))
 	cut_hud.show_line(ko, en, hint, get_viewport().get_visible_rect().size)
 	punish_player.stream_paused = pause_menu.is_open or backpack.is_open
 	if gun_view != null:
@@ -1924,7 +1964,7 @@ func _sync_cutscene() -> void:
 
 ## A press of interact or cancel (either player's) starts a hold; its release ends it.
 func _track_cut_hold(event: InputEvent) -> void:
-	if not punishing:
+	if not punishing and night_state != NIGHT_ENDING:
 		return
 	for num in ([1, 2] if is_coop() else [1]):
 		for verb in ["interact", "cancel"]:
@@ -1953,6 +1993,430 @@ func _cutscene_clear() -> void:
 		threat_view.clear_override()
 	if cut_hud != null:
 		cut_hud.show_line("", "", "", get_viewport().get_visible_rect().size)
+
+
+# ---- Sleep and the end of the night (K7) ----
+
+## camp.walk.night ({} when the mountain has none).
+func night_cfg() -> Dictionary:
+	return config.get("night", {})
+
+
+## True while the camp has an end of the night and a "Go to sleep" row (data, and the tests did not turn it off).
+func night_on() -> bool:
+	return not night_off and not night_cfg().is_empty()
+
+
+## True while the ending is on or over: the panels are closed and the controls locked.
+func night_locked() -> bool:
+	return night_state == NIGHT_ENDING or night_state == NIGHT_BLACK
+
+
+func debug_carry_on() -> bool:
+	return debug_carry
+
+
+## A sweep is on: the beam is crossing, creeping or resting, or the helicopter is circling or leaving (the alert and the countdown included).
+func threat_sweep_on() -> bool:
+	return threat != null and threat.sweep and threat.phase != Threat.IDLE
+
+
+## A revival is on: a dead traveler's return, or the channel of a revive.
+func revival_on() -> bool:
+	return not _returns.is_empty() or (revive != null and revive.is_channeling())
+
+
+## The players who can act, by number: the ones who have to choose "Go to sleep" (a dead or downed traveler's player does not).
+func sleep_voters() -> Array[int]:
+	var out: Array[int] = []
+	var numbers: Array = stations.keys()
+	numbers.sort()
+	for num in numbers:
+		if can_act(actor_of(int(num))):
+			out.append(int(num))
+	return out
+
+
+## Why player `num` can't choose to sleep now ("" if they can): a dish of theirs running, a sweep or its countdown, a revival, the fire out.
+func sleep_reason(num: int) -> String:
+	if not night_on():
+		return ""
+	var reasons: Dictionary = cook_cfg["sleep"]["reasons"]
+	if stations.has(num) and (stations[num] as CookStation).is_cooking():
+		return String(reasons["dish"])
+	if threat_sweep_on():
+		return String(reasons["sweep"])
+	if revival_on():
+		return String(reasons["revival"])
+	if not is_lit:
+		return String(reasons["fire_out"])
+	return ""
+
+
+## The last row of player `num`'s list: {show, ok, reason, voted, note}. `voted`: they chose it and wait for the other player;
+## `note`: "<name> wants to sleep." when the other has chosen and they have not.
+func sleep_info(num := 0) -> Dictionary:
+	var n := _num(num)
+	var none := {"show": false, "ok": false, "reason": "", "voted": false, "note": ""}
+	if not night_on() or not stations.has(n) or restarting or punishing or night_locked() or not can_act(actor_of(n)):
+		return none
+	var texts: Dictionary = cook_cfg["sleep"]
+	var reason := sleep_reason(n)
+	var voted: bool = night.has_vote(n)
+	var note := ""
+	if not voted:
+		var others: Array[int] = night.wanting(n, sleep_voters())
+		if not others.is_empty():
+			note = String(texts["wants"]).replace("{who}", actor_of(others[0]).capitalize())
+	return {"show": true, "ok": reason == "", "reason": reason, "voted": voted, "note": note}
+
+
+## Player `num` chose "Go to sleep" (the second press). {result: "going" | "waiting" | "refused" | "", text}: with every player who can act
+## in, the ending begins; else they wait.
+func sleep_press(num := 0) -> Dictionary:
+	var n := _num(num)
+	var info := sleep_info(n)
+	if not bool(info["show"]):
+		return {"result": "", "text": ""}
+	if not bool(info["ok"]):
+		return {"result": "refused", "text": String(info["reason"])}
+	night.vote(n)
+	var voters := sleep_voters()
+	if night.all_in(voters):
+		_begin_ending("sleep")
+		return {"result": "going", "text": ""}
+	var who := ""
+	for other in voters:
+		if not night.has_vote(other):
+			who = actor_of(other).capitalize()
+			break
+	return {"result": "waiting", "text": String(cook_cfg["sleep"]["waiting"]).replace("{who}", who)}
+
+
+## The waiting player changes their mind.
+func sleep_cancel(num := 0) -> bool:
+	return night.cancel(_num(num))
+
+
+func _host_sleep(num: int) -> Dictionary:
+	return sleep_press(num)
+
+
+func _host_sleep_cancel(num: int) -> void:
+	sleep_cancel(num)
+
+
+## Why no new dish can be started ("" if one can): the night is full.
+func night_block() -> String:
+	if night_state == NIGHT_FALLING or night_locked():
+		return String(night_cfg().get("no_dish", ""))
+	return ""
+
+
+## Nothing runs that the night waits for: no dish, no eat question, no revival, no sweep.
+func night_idle() -> bool:
+	for num in stations:
+		var st: CookStation = stations[num]
+		if st.is_cooking() or st.is_offering():
+			return false
+	return not revival_on() and not threat_sweep_on()
+
+
+## The sky clock reached full night: the sleepy text shows, no new dish can be started, and the camp is given its time to fall quiet.
+func _on_night_full() -> void:
+	if not night_on() or night_state != "" or night_locked() or restarting:
+		return
+	night_state = NIGHT_FALLING
+	night.clear_votes()
+	night.begin_wait()
+	var sleepy: Dictionary = night_cfg()["sleepy"]
+	_show_line(String(sleepy["text"]), float(sleepy["show_s"]))
+	for num in stations:
+		stations[num].changed.emit()
+
+
+func _tick_night(delta: float) -> void:
+	if not night_on() or night_locked():
+		return
+	var voters := sleep_voters()
+	if not night.votes.is_empty():
+		night.prune(voters)
+		for num in night.votes.keys():
+			var why := sleep_reason(int(num))
+			if why != "":  # (something began that stops them: their choice is off)
+				night.cancel(int(num))
+				if stations.has(num):
+					stations[num].note(why)
+		if night.all_in(voters):
+			_begin_ending("sleep")
+			return
+	var verdict: String = night.tick_wait(delta, night_idle())
+	if verdict == "timeout":
+		_night_drop()
+	if verdict != "":
+		_begin_ending("night")
+
+
+## The time is up: a dish that is not finished is dropped (what went in is gone, what did not is kept), an eat question closes with the dish kept,
+## a revive stops and a return on show is brought to its end.
+func _night_drop() -> void:
+	for num in stations:
+		var st: CookStation = stations[num]
+		st.abort()
+		if st.is_offering():
+			st.keep()
+	if revive != null and revive.is_channeling():
+		revive.cancel()
+	_complete_returns()
+
+
+## The ending begins (`cause` "sleep" or "night"): panels close, controls lock, the show plays. False if it can't (it is on, a punishment is, a restart is).
+func _begin_ending(cause: String) -> bool:
+	if not night_on() or night_locked() or restarting or punishing:
+		return false
+	var cfg: Dictionary = night_cfg()["ending"]
+	night_cause = cause
+	night_state = NIGHT_ENDING
+	night.stop_wait()
+	night.clear_votes()
+	_stop_punish_voice()
+	if visitor != null:  # (she leaves at once, with what she had to give)
+		visitor.skip()
+		visitor_view.vanish()
+		visitor_hud.show_texts("", "", get_viewport().get_visible_rect().size)
+	_stop_voice()
+	_complete_returns()
+	if revive != null and revive.is_channeling():
+		revive.cancel()
+	for num in stations:
+		stations[num].reset()
+	pool.clear()
+	if phase == SEATING or phase == DROPPING:
+		_force_sitting()
+	_night_threat_off()
+	dizzy.left.clear()
+	_skip_hold.clear()
+	_cut_held.clear()
+	line_left = 0.0
+	Music.fade_out(float(Content.mountain(GameState.game_id).get("music", {}).get("change_fade_s", 2.0)))
+	_ending_t = 0.0
+	_ending_lie.clear()
+	var lie: Dictionary = cfg["lie"]
+	var out_of_fire := not is_lit  # (the fire is out or being fetched for: they lie down where they are)
+	for id in GameState.TRAVELERS:
+		if GameState.is_dead(id) or GameState.is_downed(id):
+			continue  # (a body that lies stays where it is)
+		var traveler: Node3D = travelers[id]
+		var from := _flat_of(traveler)
+		var to := from
+		var to_yaw := traveler.rotation.y
+		if not out_of_fire:
+			var offset: Array = lie["offsets"][id]
+			var facing := float(lie["facing_deg"][id])
+			var along := Vector2(cos(deg_to_rad(facing)), -sin(deg_to_rad(facing)))
+			to = fire_at + Vector2(float(offset[0]), float(offset[1])) - along * float(lie["length_m"]) / 2.0
+			to_yaw = deg_to_rad(facing)
+		_ending_lie[id] = {"from": from, "from_yaw": traveler.rotation.y, "to": to, "to_yaw": to_yaw}
+		if seated.has(id):
+			_stand(id)
+		views[id].stand()
+		views[id].fall()
+	seated.clear()
+	sitters.clear()
+	_ending_sky_from = sky_clock.elapsed
+	_ending_fire_from = fire_view.strength
+	ending_show = Cutscene.new(cfg, {}, Callable())
+	ending_show.beat_started.connect(_on_ending_beat)
+	ending_show.fade_started.connect(_on_ending_fade)
+	ending_show.start(cfg["beats"])
+	if not Music.skips_playback() and crackle_player != null:
+		crackle_player.play()
+	_sync_cook()
+	_sync_threat()
+	_refresh_texts()
+	ending_started.emit(cause)
+	return true
+
+
+## Everything of the camp that stops the night (the helicopter, the alerts, the cover): gone, the rotor fading out as it does when it leaves.
+func _night_threat_off() -> void:
+	if threat == null:
+		return
+	threat.reset()
+	_uncover()
+	threat_view.hide_all()
+	_alert_closed.clear()
+	_alert_watch.clear()
+	_alert_cursor.clear()
+	_alert_swallow.clear()
+	_alert_back = false
+	for num in cook_views:
+		cook_views[num].yielded = false
+	threat_hud.refresh({})
+
+
+func _stop_punish_voice() -> void:
+	if punish_player != null:
+		punish_player.stop()
+
+
+## One tick of the ending: the bodies, the fire's flames and the show's own clock go on; nothing else of the camp does.
+func _tick_ending(delta: float) -> void:
+	if night_state != NIGHT_ENDING or ending_show == null:
+		return
+	for id in views:
+		views[id].advance(delta)
+	_tick_cuts(delta)
+	if fire_view != null:
+		fire_view.advance(delta)
+	ending_show.hold(delta, not _cut_held.is_empty())
+	ending_show.advance(delta)
+	if ending_show.state == Cutscene.PLAYING:
+		_ending_t += delta
+		_apply_ending(false)
+	ending_hud.set_alpha(ending_show.fade_u())
+	if ending_show.state == Cutscene.DONE:
+		_ending_black()
+
+
+## The lying, the fire and the sky at the ending's time (`final`: the end of it, as a skip or the fade gets it).
+func _apply_ending(final: bool) -> void:
+	var cfg: Dictionary = night_cfg()["ending"]
+	var total := maxf(ending_show.total_s(), 0.001)
+	var u_all := 1.0 if final else clampf(_ending_t / total, 0.0, 1.0)
+	var u_lie := 1.0 if final else smoothstep(0.0, 1.0, clampf(_ending_t / maxf(float(cfg["lie"]["move_s"]), 0.001), 0.0, 1.0))
+	for id in _ending_lie:
+		var rec: Dictionary = _ending_lie[id]
+		var at: Vector2 = (rec["from"] as Vector2).lerp(rec["to"], u_lie)
+		var node: Node3D = travelers[id]
+		node.global_position = Vector3(at.x, node.global_position.y, at.y)
+		node.rotation.y = lerp_angle(float(rec["from_yaw"]), float(rec["to_yaw"]), u_lie)
+	if fire_view != null and fire_view.burning:
+		fire_view.set_strength(lerpf(_ending_fire_from, 0.0, u_all))
+	if sky_clock.running:
+		sky_clock.elapsed = lerpf(_ending_sky_from, sky_clock.duration_s, u_all)
+		_apply_sky()
+
+
+func _on_ending_beat(_id: String, _seconds: float) -> void:
+	pass  # (the fire sinks all through the beats and is embers when the fade begins)
+
+
+## The flames and the light go, the ash glows.
+func _ending_embers() -> void:
+	if fire_view != null and fire_view.burning:
+		fire_view.extinguish()
+
+
+## The fade begins (the beats are over, or they were skipped): the bodies lie, the fire is embers, the sky is full night, and the bank is stored.
+func _on_ending_fade() -> void:
+	_apply_ending(true)
+	_ending_embers()
+	_night_bank()
+
+
+## The pending bank for the next scene, once: what the travelers carry out. Loose fuel is thrown away (the data's flag); the caught count is cleared.
+func _night_bank() -> void:
+	if night_banked:
+		return
+	night_banked = true
+	GameState.threat_caught = 0
+	GameState.store_pending_bank(String(night_cfg()["next_id"]))
+	if bool(night_cfg()["bank"].get("drop_fuel", false)):
+		GameState.pending_bank["inventory"] = Night.without_fuel(GameState.pending_bank["inventory"], config["fuel"]["items"])
+	banked.emit(String(night_cfg()["next_id"]))
+
+
+## The screen is black: the next scene, or the hold line if none is built (or --debug-carry asks for the hold).
+func _ending_black() -> void:
+	if night_state == NIGHT_BLACK:
+		return
+	night_state = NIGHT_BLACK
+	ending_hud.set_alpha(1.0)
+	var target := String(night_cfg()["next_id"])
+	var path: String = _hold_win.scene_path(target)
+	if path == "" or debug_carry_on():
+		night_hold = true
+		ending_hud.show_line(_hold_win.hold_text(target))
+		if debug_carry_on():
+			ending_hud.show_carry(carry_report(GameState.pending_bank))
+		return
+	if get_tree().current_scene == self:
+		get_tree().change_scene_to_file(path)
+
+
+## --debug-carry: what the pending bank holds, as lines (hearts, lost parts, death, dishes, notes, recipes, tools).
+func carry_report(bank: Dictionary) -> String:
+	return Night.report(bank, _camp_block(), GameState.units_per_heart(), Array(GameState.TRAVELERS), Callable(Notebook, "is_note"))
+
+
+## The nodes of the ending: the black, the crackle and the hold text's source.
+func _build_night_nodes() -> void:
+	debug_carry = debug_carry_override or OS.get_cmdline_user_args().has(CARRY_ARG) or OS.get_cmdline_args().has(CARRY_ARG)
+	if night_cfg().is_empty():
+		return
+	var hold: Variant = Content.mountain(GameState.game_id)
+	for key in night_cfg().get("hold_from", []):
+		hold = (hold as Dictionary).get(key, {}) if hold is Dictionary else {}
+	var hold_cfg: Dictionary = hold if hold is Dictionary and not (hold as Dictionary).is_empty() else {"hold_text": "next: %s (not built)", "hold_font_size": 18, "hold_color": [0.62, 0.62, 0.66], "scene_paths": {}}
+	_hold_win = WinSequence.new(hold_cfg)
+	ending_hud = EndingHud.new()
+	add_child(ending_hud)
+	ending_hud.setup(hold_cfg)
+	ending_hud.name = "NightBlack"  # (setup names it EndingHud; the camp has none of the foraging scene's ending)
+	var sound: Dictionary = night_cfg()["ending"]["sound"]
+	crackle_player = AudioStreamPlayer.new()
+	crackle_player.name = "Crackle"
+	crackle_player.bus = Settings.BUS_SFX
+	crackle_player.stream = NightSound.make(sound)
+	crackle_gain = RotorGain.new(sound)
+	crackle_player.volume_db = crackle_gain.db
+	add_child(crackle_player)
+	if not cutscene_cfg().is_empty():
+		_ensure_cut_hud()  # (the skip hint)
+
+
+## What the ending's sound does every step: the crackle's level follows the ending, rises from silence and falls away on the fade.
+func _sync_night() -> void:
+	if crackle_player == null:
+		return
+	var menus_open: bool = pause_menu.is_open or backpack.is_open
+	crackle_player.stream_paused = menus_open
+	var sound: Dictionary = night_cfg()["ending"]["sound"]
+	var on: bool = night_state == NIGHT_ENDING and ending_show != null and ending_show.state == Cutscene.PLAYING
+	if night_state == NIGHT_ENDING and ending_show != null and ending_show.state == Cutscene.FADING:
+		on = ending_show.fade_u() < 0.85
+	var u := clampf(_ending_t / maxf(ending_show.total_s(), 0.001), 0.0, 1.0) if ending_show != null else 0.0
+	var goal := lerpf(float(sound["start_db"]), float(sound["end_db"]), u)
+	if not menus_open:
+		crackle_gain.step(goal, on, _crackle_dt)
+	_crackle_dt = 0.0
+	crackle_player.volume_db = crackle_gain.db
+	if not on and crackle_player.playing and crackle_gain.silent():
+		crackle_player.stop()
+
+
+## Restart scene: the night and its ending are gone, what the ending banked is thrown away, the black goes.
+func _night_clear() -> void:
+	night_state = ""
+	night_cause = ""
+	night_banked = false
+	night_hold = false
+	ending_show = null
+	_ending_t = 0.0
+	_ending_lie.clear()
+	if night != null:
+		night.clear_votes()
+		night.stop_wait()
+	GameState.discard_pending_bank()
+	if ending_hud != null:
+		ending_hud.set_alpha(0.0)
+		ending_hud.hide_line()
+		ending_hud.hide_carry()
+	if crackle_player != null:
+		crackle_player.stop()
+		crackle_gain.reset()
+		crackle_player.volume_db = crackle_gain.db
 
 
 # ---- The alert ----
@@ -2067,6 +2531,8 @@ func _sync_threat() -> void:
 			rotor_on = false
 	if punishing and cutscene != null and cutscene.state == Cutscene.FADING:
 		rotor_on = false  # (the fade to black takes it down: it is silent when the scene restarts)
+	if night_locked():
+		rotor_on = false  # (K7: the night is over: the rotor fades out)
 	rotor_gain.step(level, rotor_on, dt)  # (K6b-3: the level moves, it never jumps: a jump in a loud loop is a click)
 	rotor_player.volume_db = rotor_gain.db
 	if rotor_on and not rotor_player.playing and not Music.skips_playback():
@@ -2209,7 +2675,7 @@ func _part_ko(part: String) -> String:
 ## parts, blocked (the question "Which part?").
 func eat_from_backpack(item_id: String, who := "", part := "", side := "") -> Dictionary:
 	var none := {"result": "", "who": [], "text": ""}
-	if backpack_user == "" or restarting or punishing or (phase != WALK and phase != SITTING):
+	if backpack_user == "" or restarting or punishing or night_locked() or (phase != WALK and phase != SITTING):
 		return none
 	if CampData.recipe_of_item(_camp_block(), item_id) == "" or GameState.inventory.count(item_id) < 1:
 		return none
@@ -2359,7 +2825,7 @@ func _apply_sway() -> void:
 
 ## True if player `num` may feed the burning fire now: seated at it and able to act.
 func feed_allowed(num := 0) -> bool:
-	return phase == SITTING and is_lit and burn.is_burning() and not restarting and not punishing and can_act(actor_of(num))
+	return phase == SITTING and is_lit and burn.is_burning() and not restarting and not punishing and not night_locked() and can_act(actor_of(num))
 
 
 ## The "Feed the fire" row of player `num`'s list: {show, ok, reason}.
@@ -2844,9 +3310,10 @@ func _sync_fire() -> void:
 	if fire_view == null or burn == null:
 		return
 	var below := maxf(float(config["burn"]["shrink_below_s"]), 0.001)
-	fire_view.set_strength(clampf(burn.left / below, 0.0, 1.0) if burn.is_burning() else 1.0)
+	if not night_locked():  # (K7: the ending sinks the flames itself)
+		fire_view.set_strength(clampf(burn.left / below, 0.0, 1.0) if burn.is_burning() else 1.0)
 	if fire_meter != null:
-		fire_meter.show_fire(is_lit and phase == SITTING and burn.is_burning() and not punishing, burn.left, burn.max_s(), burn.left <= burn.warn_s, burn.clock_text())
+		fire_meter.show_fire(is_lit and phase == SITTING and burn.is_burning() and not punishing and not night_locked(), burn.left, burn.max_s(), burn.left <= burn.warn_s, burn.clock_text())
 
 
 ## Hides every tree whose top would show above the sky line (sit.sky_share_min of the picture, from the top).
@@ -3019,7 +3486,7 @@ func _flat_of(node: Node3D) -> Vector2:
 
 ## True if player `num` may act now: their traveler stands, and no menu, panel or restart is up.
 func picks_allowed(num := 0) -> bool:
-	return phase == WALK and not restarting and not punishing and not pause_menu.is_open and not backpack.is_open and can_act(actor_of(num))
+	return phase == WALK and not restarting and not punishing and not night_locked() and not pause_menu.is_open and not backpack.is_open and can_act(actor_of(num))
 
 
 ## The traveler whose revive ring is drawn: the one who stands (the first, if both do).
@@ -3102,7 +3569,7 @@ func _key_player(p1_action: String, p2_action: String) -> int:
 
 
 func _panel_allowed(num := 0) -> bool:
-	return (phase == WALK or phase == SITTING) and can_act(actor_of(num)) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting and not punishing
+	return (phase == WALK or phase == SITTING) and can_act(actor_of(num)) and not pause_menu.is_open and pause_menu.restart_requests == 0 and not restarting and not punishing and not night_locked()
 
 
 func _pause_for_panel() -> void:
@@ -3134,6 +3601,7 @@ func _on_pause_chosen(result: String) -> void:
 ## Restart scene: hearts, wounds, the dead, the backpack and tools go back to what the scene began
 ## with and the scene is reloaded (the pot lies under the same rock: the seed is kept for the hike).
 func _restart() -> void:
+	_night_clear()  # (K7: an ending on its way ends; what it banked is thrown away)
 	_visitor_clear()  # (she and everything she gave go: the backpack is the scene start's again)
 	_cutscene_clear()  # (K6b-1: a punishment on show ends)
 	_threat_clear()  # (K6a: the helicopter, the cover and the alerts go)

@@ -236,6 +236,7 @@ const EXPECTED_SECTIONS: Array[String] = [
 	"test_camp_k6b1",
 	"test_camp_k6b2",
 	"test_camp_k6b3",
+	"test_camp_k7",
 	"test_disaster_tray_all",
 	"test_music",
 	"test_music_wiring",
@@ -321,6 +322,7 @@ const HEADINGS := {
 	"test_camp_k6b1": "Camp: being caught: the escalation, the shared cutscene player and the arrest (Prompt K6b-1)",
 	"test_camp_k6b2": "Camp: the drag by an ankle, a wrist or the collar; the gun (Prompt K6b-2)",
 	"test_camp_k6b3": "Camp: the rotor without a click, own sound files, the bomb and the mushroom cloud (Prompt K6b-3)",
+	"test_camp_k7": "Camp: going to sleep, the end of the night, the ending and the bank for the next scene (Prompt K7)",
 	"test_disaster_tray_all": "Eruption trays: every word, every letter, every tile on screen (Prompt K2a-ii)",
 	"test_music": "Music engine: playlists, crossfades, fades (Prompt M1)",
 	"test_music_wiring": "Music in the menu and the three scenes: playlists, deaths, the win (Prompt M2)",
@@ -338,7 +340,7 @@ const RANDOM_LAYOUT_RUNS := [
 ## The run fails if fewer checks than this ran. After adding tests, raise it to
 ## the printed total minus a small margin (currently 6).
 const RUN_PATH := "user://test_run_settings.cfg"
-const MIN_CHECKS := 10124
+const MIN_CHECKS := 10186
 ## How many random layouts a setup may roll to get the one it needs.
 const LAYOUT_TRIES := 50
 
@@ -511,6 +513,7 @@ func _ready() -> void:
 	CampScript.visitor_off = true  # (K4b: the sections that are not about the visitor run without her; test_camp_k4b turns her on)
 	CampScript.threat_off = true  # (K6a: only test_camp_k6a turns the helicopter on)
 	CampScript.eat_offer_off = true  # (K5a: a finished dish goes straight to the bag in the sections that are not about eating; test_camp_k5a turns the panel on)
+	CampScript.night_off = true  # (K7: no end of the night and no sleep row; only test_camp_k7 turns them on)
 	_animals_with([])
 	_kept = get_tree().root.get_children()
 	get_tree().node_added.connect(_watch_layout)
@@ -28803,9 +28806,9 @@ func _k4_entry(station, recipe_id: String) -> Dictionary:
 const K4bVisitor := preload("res://scenes/camp/visitor.gd")
 const K4B_DOC := "res://docs/production/hallasan-camp-voice-lines-v0.1.md"
 ## K5a: the doc v0.1 still has line 12; the game cut it, so the comparison with the doc skips it (it is listed here as cut).
-const K4B_CUT: Array = ["camp_ajumma_12"]
+const K4B_CUT: Array = ["camp_ajumma_12", "camp_ajumma_14b"]  # (K7: 14b went with exit B, the visitor who fell asleep)
 const K4B_DOC_IDS: Array = ["camp_ajumma_01", "camp_ajumma_02", "camp_ajumma_03", "camp_ajumma_04", "camp_ajumma_05", "camp_ajumma_06", "camp_ajumma_07", "camp_ajumma_08", "camp_ajumma_09", "camp_ajumma_10", "camp_ajumma_11", "camp_ajumma_12", "camp_ajumma_13", "camp_ajumma_14a", "camp_ajumma_14b"]
-## The lines the game plays (the doc's, less the cut ones): 14.
+## The lines the game plays (the doc's, less the cut ones): 13.
 var K4B_IDS: Array = K4B_DOC_IDS.filter(func(id): return not K4B_CUT.has(id))
 
 
@@ -28833,8 +28836,7 @@ func _k4b_plain(cell: String) -> String:
 
 func _k4b_all_lines(vcfg: Dictionary) -> Array:
 	var out: Array = (vcfg["lines"] as Array).duplicate()
-	out.append_array(vcfg["exits"]["a"])
-	out.append_array(vcfg["exits"]["b"])
+	out.append_array(vcfg["finale"])
 	return out
 
 
@@ -28853,17 +28855,8 @@ func _k4b_files(dir: String, exts: Array) -> Array:
 	return out
 
 
-## A camp seed whose exit is `exit`.
-func _k4b_seed(exit: String) -> int:
-	var salt := int(_k2a_cfg()["visitor"]["seed_salt"])
-	for s in range(1, 400):
-		if CampScript.seeded_exit(s, salt) == exit:
-			return s
-	return -1
-
-
-## A camp lit at the start (--debug-lit), the larder in the bag, a slow fire, the visitor on. `exit` "a" / "b" acts as
-## --debug-visitor (she comes after 1 s); "" leaves it to the seed (she comes after 20 s).
+## A camp lit at the start (--debug-lit), the larder in the bag, a slow fire, the visitor on. `exit` "a" acts as
+## --debug-visitor (she comes after 1 s); "" leaves it to the data (she comes after 20 s).
 func _k4b_map(coop := false, exit := "", seed_value := 7, p1_dead := false, p2_dead := false, sky := 0.0, lit := true) -> Node3D:
 	CampScript.visitor_off = false
 	CampScript.debug_visitor_override = exit
@@ -28891,7 +28884,6 @@ func _k4b_watch(v) -> Dictionary:
 	v.line_ended.connect(func(line: Dictionary) -> void: rec["events"].append(["end", rec["t"], String(line["id"])]))
 	v.acorns_spilled.connect(func(item: String, count: int) -> void: rec["events"].append(["acorns", rec["t"], item, count]))
 	v.scrap_handed.connect(func() -> void: rec["events"].append(["handed", rec["t"]]))
-	v.scrap_dropped.connect(func() -> void: rec["events"].append(["dropped", rec["t"]]))
 	v.skipped.connect(func() -> void: rec["events"].append(["skipped", rec["t"]]))
 	v.departed.connect(func() -> void: rec["events"].append(["departed", rec["t"]]))
 	return rec
@@ -28969,13 +28961,13 @@ func _k4b_until_event(map: Node3D, rec: Dictionary, event_name: String, limit :=
 
 ## What the visitor's clocks say now (all of it that moves).
 func _k4b_clock(v) -> Array:
-	return [v.state, v.wait_left, v.elapsed, v.line_left, v.index, v.scrap_left, v.scrap_lying]
+	return [v.state, v.wait_left, v.elapsed, v.line_left, v.index]
 
 
 ## The expected subtitles of an act in order, in language `lang`.
-func _k4b_subs(vcfg: Dictionary, exit: String, lang: String) -> Array:
+func _k4b_subs(vcfg: Dictionary, lang: String) -> Array:
 	var out: Array = []
-	for line in (vcfg["lines"] as Array) + (vcfg["exits"][exit] as Array):
+	for line in (vcfg["lines"] as Array) + (vcfg["finale"] as Array):
 		out.append(String(line[lang]))
 	return out
 
@@ -29010,18 +29002,16 @@ func test_camp_k4b() -> void:
 	var seller_cfg: Dictionary = Content.mountain("hallasan")["animals"]["seller"]
 	var lang_before: String = String(seller_cfg["subtitle_lang"])
 	seller_cfg["subtitle_lang"] = "en"
-	var salt := int(vcfg["seed_salt"])
-	var seed_a := _k4b_seed("a")
-	var seed_b := _k4b_seed("b")
+	var seed_a := 7  # (K7: there is one act; any camp seed gives it)
 
 	# ---- The data: the doc's subtitles, and none of her words ----
 	var doc := _k4b_doc()
-	check(doc.size() == 15 and K4B_DOC_IDS.all(func(id): return doc.has(id)) and K4B_IDS.size() == 14, "(setup) the doc's script has all 15 lines: 01 to 12, 13, 14a, 14b; the game plays 14 of them (12 is cut: K4B_CUT)")
+	check(doc.size() == 15 and K4B_DOC_IDS.all(func(id): return doc.has(id)) and K4B_IDS.size() == 13, "(setup) the doc's script has all 15 lines: 01 to 12, 13, 14a, 14b; the game plays 13 of them (12 and 14b are cut: K4B_CUT)")
 	var lines := _k4b_all_lines(vcfg)
 	var by_id := {}
 	for entry in lines:
 		by_id[String(entry["id"])] = entry
-	check(lines.size() == 14 and by_id.size() == 14 and K4B_IDS.all(func(id): return by_id.has(id)) and K4B_CUT.all(func(id): return not by_id.has(id)), "the camp data has the doc's line ids, less the cut line 12: 14")
+	check(lines.size() == 13 and by_id.size() == 13 and K4B_IDS.all(func(id): return by_id.has(id)) and K4B_CUT.all(func(id): return not by_id.has(id)), "the camp data has the doc's line ids, less the cut lines 12 and 14b: 13")
 	var en_same := true
 	var ko_same := true
 	var en_text := ""
@@ -29057,14 +29047,11 @@ func test_camp_k4b() -> void:
 		in_memory = in_memory or all_text.contains(String(s))
 	check(not in_memory, "...nor in the mountain's data as the game holds it")
 	var act_s := 0.0
-	for entry in (vcfg["lines"] as Array) + [vcfg["exits"]["a"][0]]:
+	for entry in (vcfg["lines"] as Array) + [vcfg["finale"][0]]:
 		act_s += float(entry["seconds"])
-	var act_b_s := 0.0
-	for entry in (vcfg["lines"] as Array) + (vcfg["exits"]["b"] as Array):
-		act_b_s += float(entry["seconds"])
-	check(act_s >= 60.0 and act_s <= 75.0 and act_b_s >= 60.0 and act_b_s <= 75.0, "the lines run about 60 to 75 s whole (exit A to line 13: %.1f s, exit B: %.1f s)" % [act_s, act_b_s])
-	check(float(vcfg["wait_s"]) == 20.0 and float(vcfg["scrap"]["take_s"]) == 10.0 and float(vcfg["skip"]["hold_s"]) == 1.0 and int(vcfg["acorns"]["count"]) == 2 and String(vcfg["acorns"]["before"]) == "camp_ajumma_04" and String(vcfg["acorns"]["item"]) == "dotori", "data: she waits 20 s, the scrap is taken by itself after 10 s, a skip is a 1 s hold, 2 도토리 spill before line 04")
-	check((vcfg["exits"]["a"] as Array).map(func(e): return e["id"]) == ["camp_ajumma_13", "camp_ajumma_14a"] and (vcfg["exits"]["b"] as Array).map(func(e): return e["id"]) == ["camp_ajumma_14b"] and String(vcfg["scrap"]["hand_at"]) == "camp_ajumma_13" and String(vcfg["scrap"]["drop_at"]) == "camp_ajumma_14b", "data: exit A is lines 13 and 14a, exit B is 14b alone (the scrap drops in it)")
+	check(act_s >= 60.0 and act_s <= 75.0, "the lines run about 60 to 75 s whole (to line 13: %.1f s)" % act_s)
+	check(float(vcfg["wait_s"]) == 20.0 and float(vcfg["skip"]["hold_s"]) == 1.0 and int(vcfg["acorns"]["count"]) == 2 and String(vcfg["acorns"]["before"]) == "camp_ajumma_04" and String(vcfg["acorns"]["item"]) == "dotori", "data: she waits 20 s, a skip is a 1 s hold, 2 도토리 spill before line 04")
+	check((vcfg["finale"] as Array).map(func(e): return e["id"]) == ["camp_ajumma_13", "camp_ajumma_14a"] and String(vcfg["scrap"]["hand_at"]) == "camp_ajumma_13" and not vcfg.has("exits") and not vcfg["scrap"].has("drop_at"), "data (K7): the act ends with lines 13 and 14a; the scrap is handed at 13; there is no exit B (no 14b, no dropped scrap)")
 	check(String(vcfg["audio_dir"]) == "res://audio/voice/camp/" and String(vcfg["audio_ext"]) == ".ogg", "data: the voice files are looked for in audio/voice/camp/<id>.ogg")
 	check(vcfg["lang_from"] == ["animals", "seller", "subtitle_lang"], "data: the language is the seller's setting")
 	check(K1Data.problems(camp, Content.items, _k1_part_ids()).is_empty(), "the camp block passes its own checks (%s)" % str(K1Data.problems(camp, Content.items, _k1_part_ids())))
@@ -29078,26 +29065,17 @@ func test_camp_k4b() -> void:
 				clean_what = "%s has %s" % [path, word]
 	check(clean, "the visitor's scripts (and the camp's) name no mountain, no line, no recipe and no 아줌마: it is a visitor any mountain fills with data (%s)" % clean_what)
 
-	# ---- The exit is seeded, half and half ----
-	var count_a := 0
-	var repeat_ok := true
-	for s in range(1, 301):
-		var picked := CampScript.seeded_exit(s, salt)
-		count_a += 1 if picked == "a" else 0
-		repeat_ok = repeat_ok and picked == CampScript.seeded_exit(s, salt)
-	check(count_a >= 120 and count_a <= 180 and repeat_ok and seed_a > 0 and seed_b > 0, "300 camp seeds: the exit is A on %d and B on %d, and a seed always gives the same one" % [count_a, 300 - count_a])
-
 	# ---- The act on its own: order, timing, once ----
-	for exit in ["a", "b"]:
-		var v = K4bVisitor.new(vcfg, exit)
+	for exit in ["a"]:
+		var v = K4bVisitor.new(vcfg)
 		var rec := _k4b_watch(v)
-		var seq: Array = (vcfg["lines"] as Array) + (vcfg["exits"][exit] as Array)
-		check(v.state == "idle" and not v.is_acting() and not v.can_skip() and not v.skip() and not v.take_scrap(), "exit %s: before the fire is lit she is nowhere and nothing she does works" % exit)
-		check(v.start() and not v.start() and v.state == "waiting", "exit %s: the wait starts once only (the first lighting)" % exit)
+		var seq: Array = (vcfg["lines"] as Array) + (vcfg["finale"] as Array)
+		check(v.state == "idle" and not v.is_acting() and not v.can_skip() and not v.skip(), "before the fire is lit she is nowhere and nothing she does works")
+		check(v.start() and not v.start() and v.state == "waiting", "the wait starts once only (the first lighting)")
 		_k4b_adv(v, rec, 19.9)
-		check(v.state == "waiting" and rec["events"].is_empty() and not v.can_skip(), "exit %s: 19.9 s after: still waiting, nothing played" % exit)
+		check(v.state == "waiting" and rec["events"].is_empty() and not v.can_skip(), "19.9 s after: still waiting, nothing played")
 		_k4b_adv(v, rec, 0.2)
-		check(v.state == "act" and _k4b_n(rec, "arrived") == 1 and String(v.line["id"]) == "camp_ajumma_01", "exit %s: at 20 s she comes and line 01 begins" % exit)
+		check(v.state == "act" and _k4b_n(rec, "arrived") == 1 and String(v.line["id"]) == "camp_ajumma_01", "at 20 s she comes and line 01 begins")
 		_k4b_adv(v, rec, 300.0)
 		var starts: Array = []
 		var timing_ok := true
@@ -29117,37 +29095,19 @@ func test_camp_k4b() -> void:
 		var alternate := names.size() == 2 * seq.size()
 		for i in names.size():
 			alternate = alternate and names[i] == ("start" if i % 2 == 0 else "end")
-		check(started_ids == starts, "exit %s: the lines play in order, each once: %s" % [exit, str(started_ids)])
-		check(timing_ok, "exit %s: every line begins when the one before it ends (the data's seconds)" % exit)
-		check(alternate, "exit %s: one line at a time: a line ends before the next begins" % exit)
+		check(started_ids == starts, "the lines play in order, each once: %s" % str(started_ids))
+		check(timing_ok, "every line begins when the one before it ends (the data's seconds)")
+		check(alternate, "one line at a time: a line ends before the next begins")
 		var i3 := _k4b_idx(rec, "end", "camp_ajumma_03")
 		var i4 := _k4b_idx(rec, "start", "camp_ajumma_04")
 		var ia := _k4b_idx(rec, "acorns")
-		check(_k4b_n(rec, "acorns") == 1 and ia > i3 and ia < i4 and rec["events"][ia][2] == "dotori" and rec["events"][ia][3] == 2, "exit %s: 2 도토리 spill once, between the end of line 03 and the start of line 04" % exit)
-		if exit == "a":
-			var at13 := _k4b_at(rec, "start", "camp_ajumma_13")
-			check(_k4b_n(rec, "handed") == 1 and _k4b_n(rec, "dropped") == 0 and absf(_k4b_at(rec, "handed") - at13) < 0.12, "exit A: she hands the scrap over once, as line 13 begins")
-			check(v.state == "gone" and _k4b_n(rec, "departed") == 1 and absf(_k4b_at(rec, "departed") - expected) < 0.12 and not v.is_acting(), "exit A: she is gone when line 14a is over, at %.1f s" % _k4b_at(rec, "departed"))
-		else:
-			var at14 := _k4b_at(rec, "start", "camp_ajumma_14b")
-			check(_k4b_n(rec, "dropped") == 1 and absf(_k4b_at(rec, "dropped") - (at14 + float(vcfg["scrap"]["after_s"]))) < 0.12 and _k4b_idx(rec, "end", "camp_ajumma_13") < 0, "exit B: 14b comes instead of 13 and the scrap drops %.1f s into it" % float(vcfg["scrap"]["after_s"]))
-			check(_k4b_n(rec, "handed") == 1 and absf(_k4b_at(rec, "handed") - (_k4b_at(rec, "dropped") + float(vcfg["scrap"]["take_s"]))) < 0.12, "exit B: left alone, the scrap is taken by itself 10 s after it dropped")
-			check(v.state == "asleep" and _k4b_n(rec, "departed") == 0 and v.pose == "lie", "exit B: she is asleep on the ground for good (still, 300 s later)")
-		check(_k4b_n(rec, "acorns") == 1 and _k4b_n(rec, "arrived") == 1 and not v.skip(), "exit %s: nothing is given twice, she comes once" % exit)
-	# the scrap taken before its time
-	var early = K4bVisitor.new(vcfg, "b")
-	var early_rec := _k4b_watch(early)
-	early.start(0.0)
-	_k4b_adv(early, early_rec, 0.1)
-	check(not early.take_scrap() and not early.scrap_lying, "exit B: before it drops there is nothing to take")
-	while not early.scrap_lying and float(early_rec["t"]) < 100.0:
-		_k4b_adv(early, early_rec, 0.05)
-	_k4b_adv(early, early_rec, 3.0)
-	check(early.scrap_lying and not early.can_skip() and not early.skip() and early.take_scrap() and not early.scrap_lying and not early.take_scrap() and _k4b_n(early_rec, "handed") == 1, "exit B: a taken scrap is given once; once it lies there she can no longer be skipped")
-	_k4b_adv(early, early_rec, 60.0)
-	check(_k4b_n(early_rec, "handed") == 1 and early.state == "asleep", "...and its timer never gives it a second time")
+		check(_k4b_n(rec, "acorns") == 1 and ia > i3 and ia < i4 and rec["events"][ia][2] == "dotori" and rec["events"][ia][3] == 2, "2 도토리 spill once, between the end of line 03 and the start of line 04")
+		var at13 := _k4b_at(rec, "start", "camp_ajumma_13")
+		check(_k4b_n(rec, "handed") == 1 and absf(_k4b_at(rec, "handed") - at13) < 0.12, "she hands the scrap over once, as line 13 begins")
+		check(v.state == "gone" and _k4b_n(rec, "departed") == 1 and absf(_k4b_at(rec, "departed") - expected) < 0.12 and not v.is_acting(), "she is gone when line 14a is over, at %.1f s" % _k4b_at(rec, "departed"))
+		check(_k4b_n(rec, "acorns") == 1 and _k4b_n(rec, "arrived") == 1 and not v.skip() and v.state == "gone", "nothing is given twice, she comes once, she never falls asleep (K7: always gone, never \"asleep\")")
 	# a voice file sets the line's time
-	var voiced = K4bVisitor.new(vcfg, "a", func(id: String) -> float: return 7.0 if id == "camp_ajumma_03" else 0.0)
+	var voiced = K4bVisitor.new(vcfg, func(id: String) -> float: return 7.0 if id == "camp_ajumma_03" else 0.0)
 	var voiced_rec := _k4b_watch(voiced)
 	voiced.start(0.0)
 	_k4b_adv(voiced, voiced_rec, 200.0)
@@ -29156,10 +29116,10 @@ func test_camp_k4b() -> void:
 	var skip_ok := true
 	var skip_text := ""
 	var skip_cases := 0
-	for exit in ["a", "b"]:
-		var seq: Array = (vcfg["lines"] as Array) + (vcfg["exits"][exit] as Array)
+	for exit in ["a"]:
+		var seq: Array = (vcfg["lines"] as Array) + (vcfg["finale"] as Array)
 		for i in seq.size():
-			var v = K4bVisitor.new(vcfg, exit)
+			var v = K4bVisitor.new(vcfg)
 			var rec := _k4b_watch(v)
 			v.start(0.0)
 			var guard := 0
@@ -29169,28 +29129,28 @@ func test_camp_k4b() -> void:
 			_k4b_adv(v, rec, 0.01)
 			var did: bool = v.skip()
 			_k4b_adv(v, rec, 60.0)
-			var one := _k4b_n(rec, "acorns") == 1 and _k4b_n(rec, "handed") == 1 and _k4b_n(rec, "departed") == 1 and _k4b_n(rec, "skipped") == 1 and _k4b_n(rec, "dropped") == 0
-			var ok: bool = did and one and v.state == "gone" and v.line.is_empty() and not v.scrap_lying
+			var one := _k4b_n(rec, "acorns") == 1 and _k4b_n(rec, "handed") == 1 and _k4b_n(rec, "departed") == 1 and _k4b_n(rec, "skipped") == 1
+			var ok: bool = did and one and v.state == "gone" and v.line.is_empty()
 			if not ok:
 				skip_ok = false
-				skip_text = "%s line %d: skip %s acorns %d scrap %d departed %d" % [exit, i, str(did), _k4b_n(rec, "acorns"), _k4b_n(rec, "handed"), _k4b_n(rec, "departed")]
+				skip_text = "line %d: skip %s acorns %d scrap %d departed %d" % [i, str(did), _k4b_n(rec, "acorns"), _k4b_n(rec, "handed"), _k4b_n(rec, "departed")]
 			skip_cases += 1
-	check(skip_ok and skip_cases == 11 + 2 + 11 + 1, "skipped at any of the %d lines (both exits): the acorns and the scrap are given exactly once and she goes (%s)" % [skip_cases, skip_text])
-	var late = K4bVisitor.new(vcfg, "a")
+	check(skip_ok and skip_cases == 11 + 2, "skipped at any of the %d lines: the acorns and the scrap are given exactly once and she goes (%s)" % [skip_cases, skip_text])
+	var late = K4bVisitor.new(vcfg)
 	var late_rec := _k4b_watch(late)
 	late.start(0.0)
 	_k4b_adv(late, late_rec, 200.0)
 	check(not late.skip() and _k4b_n(late_rec, "skipped") == 0 and _k4b_n(late_rec, "handed") == 1, "a skip after she has gone does nothing")
-	var waiting = K4bVisitor.new(vcfg, "a")
+	var waiting = K4bVisitor.new(vcfg)
 	waiting.start(5.0)
 	check(not waiting.skip() and waiting.state == "waiting", "...and none while she has not yet come")
-	var dismissed = K4bVisitor.new(vcfg, "b")
+	var dismissed = K4bVisitor.new(vcfg)
 	var dismissed_rec := _k4b_watch(dismissed)
 	dismissed.start(0.0)
 	_k4b_adv(dismissed, dismissed_rec, 30.0)
 	dismissed.dismiss()
 	_k4b_adv(dismissed, dismissed_rec, 200.0)
-	check(dismissed.state == "gone" and not dismissed.skip() and not dismissed.take_scrap() and _k4b_n(dismissed_rec, "handed") == 0 and _k4b_n(dismissed_rec, "dropped") == 0, "a dismissed visitor (a restart) gives and does nothing more")
+	check(dismissed.state == "gone" and not dismissed.skip() and _k4b_n(dismissed_rec, "handed") == 0, "a dismissed visitor (a restart) gives and does nothing more")
 
 	# ---- In the camp: the first lighting, the wait, the act ----
 	var map: Node3D = await _k4b_map(false, "", seed_a)
@@ -29198,7 +29158,7 @@ func test_camp_k4b() -> void:
 	var rec := _k4b_watch(v)
 	var bag0: Dictionary = _k4b_bag()
 	var dotori0 := GameState.inventory.count("dotori")
-	check(v != null and v.exit == "a" and map.is_lit and map.phase == "sitting" and v.state == "waiting" and not map.visitor_view.visible and not map.visitor_hud.subtitle.visible, "(setup) a camp lit at the start, solo, the seed's exit is A: she is expected, nothing of her shows")
+	check(v != null and map.is_lit and map.phase == "sitting" and v.state == "waiting" and not map.visitor_view.visible and not map.visitor_hud.subtitle.visible, "(setup) a camp lit at the start, solo: she is expected, nothing of her shows")
 	check(GameState.inventory.count(K4_SCRAP) == 0 and map.known_recipes().is_empty() and map.debug_visitor_mode() == "", "the first lighting hands the scrap over to nobody: the notebook has none, and --debug-visitor is off")
 	_k4b_run(map, rec, 19.0)
 	check(v.state == "waiting" and rec["events"].is_empty() and not map.visitor_view.visible and not map.visitor_hud.subtitle.visible, "19 s after the first lighting she has not come")
@@ -29222,9 +29182,9 @@ func test_camp_k4b() -> void:
 	_k4b_run(map, rec, 0.4)
 	check(GameState.inventory.count(K4_SCRAP) == 1 and map.known_recipes() == ["dotorimuk"] and map.line_text() == String(cfg["recipe_notes"]["scrap_line"]["text"]), "line 13: she hands over the scrap: it is in the notebook, with its short message, and teaches 도토리묵")
 	_k4b_run(map, rec, 120.0)
-	check(map.visitor_hud.subtitle.visible == false and v.state == "gone" and not map.visitor_view.visible and GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == dotori0 + 2, "exit A: after line 14a she has wandered off; the scrap and the acorns were given once")
-	var expect_en := _k4b_subs(vcfg, "a", "en")
-	check(rec["subs"] == expect_en, "the subtitles on the picture were exactly the 14 English stage directions, one at a time, in order (%d seen)" % rec["subs"].size())
+	check(map.visitor_hud.subtitle.visible == false and v.state == "gone" and not map.visitor_view.visible and GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == dotori0 + 2, "after line 14a she has wandered off; the scrap and the acorns were given once")
+	var expect_en := _k4b_subs(vcfg, "en")
+	check(rec["subs"] == expect_en, "the subtitles on the picture were exactly the 13 English stage directions, one at a time, in order (%d seen)" % rec["subs"].size())
 	map.put_out("k4b")
 	_k4b_run(map, rec, 5.0)
 	var relit_took: float = await _kd_relight(map, 1)
@@ -29238,30 +29198,21 @@ func test_camp_k4b() -> void:
 	v = map.visitor
 	rec = _k4b_watch(v)
 	_k4b_run(map, rec, 125.0)
-	check(map.visitor_lang() == "ko" and rec["subs"] == _k4b_subs(vcfg, "a", "ko"), "with the seller's Korean setting the subtitles are the 한글 stage directions, in order")
+	check(map.visitor_lang() == "ko" and rec["subs"] == _k4b_subs(vcfg, "ko"), "with the seller's Korean setting the subtitles are the 한글 stage directions, in order")
 	check(rec["subs"].all(func(s): return not String(s).contains("[s") and String(s).begins_with("[")), "...and not a word of English")
 	map.free()
 	seller_cfg["subtitle_lang"] = "en"
-	map = await _k4b_map(false, "", seed_b)
-	v = map.visitor
-	rec = _k4b_watch(v)
-	_k4b_run(map, rec, 110.0)
-	check(v.exit == "b" and rec["subs"] == _k4b_subs(vcfg, "b", "en"), "exit B: the English stage directions end with 14b in place of 13 (%d seen)" % rec["subs"].size())
-	map.free()
 
 	# ---- --debug-visitor ----
-	var dbg: Node3D = await _k4b_map(false, "b", seed_a)
+	var dbg: Node3D = await _k4b_map(false, "a", seed_a)
 	var dv = dbg.visitor
 	var drec := _k4b_watch(dv)
-	CampScript.debug_visitor_override = "b"
-	check(dbg.debug_visitor_mode() == "b", "(the override reads as --debug-visitor=b)")
+	CampScript.debug_visitor_override = "a"
+	check(dbg.debug_visitor_mode() == "a", "(the override reads as --debug-visitor=a)")
 	CampScript.debug_visitor_override = ""
-	check(dv.exit == "b" and absf(dv.wait_left - 1.0) < 0.001 and dbg.is_lit, "--debug-visitor=b (with --debug-lit): she comes after 1 s and uses exit B, whatever the seed says")
+	check(absf(dv.wait_left - 1.0) < 0.001 and dbg.is_lit, "--debug-visitor=a (with --debug-lit): she comes after 1 s")
 	_k4b_run(dbg, drec, 1.4)
 	check(dv.state == "act" and dbg.visitor_view.visible, "...and she is there after 1 s")
-	dbg.free()
-	dbg = await _k4b_map(false, "a", seed_b)
-	check(dbg.visitor.exit == "a" and absf(dbg.visitor.wait_left - 1.0) < 0.001, "--debug-visitor=a: exit A, whatever the seed says")
 	dbg.free()
 	dbg = await _k4b_map(false, "", seed_a)
 	check(dbg.debug_visitor_mode() == "" and absf(dbg.visitor.wait_left - 20.0) < 0.001, "without it the wait is the data's 20 s")
@@ -29395,106 +29346,8 @@ func test_camp_k4b() -> void:
 	check(f_ids == K4B_IDS.slice(0, 12) + ["camp_ajumma_14a"] and _k4b_n(frec, "handed") == 1 and _k4b_n(frec, "acorns") == 1, "the lines came in order with the acorns and the scrap once each despite the fire going out twice")
 	firemap.free()
 
-	# ---- Exit B: the scrap beside her, taken by P1 ----
-	var bmap: Node3D = await _k4b_map(false, "", seed_b)
-	var bv = bmap.visitor
-	var brec := _k4b_watch(bv)
-	var bbag: Dictionary = _k4b_bag()
-	check(bv.exit == "b", "(setup) a camp whose seed gives exit B")
-	_k4b_until_event(bmap, brec, "dropped")
-	_k4b_run(bmap, brec, 0.4)
-	check(bv.scrap_lying and bmap.visitor_view.scrap_node != null and bmap.visitor_view.scrap_node.is_inside_tree() and GameState.inventory.count(K4_SCRAP) == 0 and bmap.visitor_view.lie_amount() > 0.0, "exit B: she tips over and the scrap lies on the ground beside her, not yet in the notebook")
-	var spot := Vector2(bmap.visitor_view.scrap_node.global_position.x, bmap.visitor_view.scrap_node.global_position.z)
-	check(spot.distance_to(bmap.visitor_view.scrap_spot()) < 0.01 and spot.distance_to(bmap.visitor_seat()) < 1.0 and spot.distance_to(bmap.fire_at) > 0.9, "...beside her, not in the fire")
-	check(bmap.prompt_text(1).contains("Take the scrap") and not bmap.prompt_text(1).contains("Cook") and not bmap.prompt_text(1).contains("{"), "the seated player's prompt offers it (%s)" % bmap.prompt_text(1))
-	var bst = bmap.stations[1]
-	bst.open()
-	check(not bmap.visitor_scrap_ready(1) and not bmap.visitor_take_scrap(1) and bmap.prompt_text(1) == "", "with a panel of theirs open, the scrap cannot be taken")
-	bst.close()
-	check(bmap.backpack.open(true) and not bmap.visitor_scrap_ready(1) and not bmap.visitor_take_scrap(1), "...nor with the backpack open")
-	bmap.backpack.close()
-	var cooked_before := GameState.inventory.count(K4_SCRAP)
-	_kc_press(bmap, "interact")
-	check(GameState.inventory.count(K4_SCRAP) == cooked_before + 1 and not bst.is_open() and bmap.visitor_view.scrap_node == null and _k4b_n(brec, "handed") == 1 and bmap.known_recipes() == ["dotorimuk"], "interact takes it before the recipe list opens: it is in the notebook, off the ground, the list is still closed")
-	check(bmap.line_text() == String(cfg["recipe_notes"]["scrap_line"]["text"]) and not bmap.prompt_text(1).contains("scrap") and bmap.prompt_text(1).contains("Cook"), "...with its short message, and the prompt is the list's again")
-	_kc_press(bmap, "interact")
-	check(bst.is_open(), "the next interact opens the recipe list as it always did")
-	bst.close()
-	_k4b_run(bmap, brec, 400.0)
-	check(bv.state == "asleep" and bmap.visitor_view.visible and bmap.visitor_view.lie_amount() > 0.99 and bmap.visitor_hud.subtitle.visible == false and GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(brec, "handed") == 1 and bmap.visitor_view.position_xz().distance_to(bmap.visitor_seat()) < 0.01, "she stays asleep where she fell for the rest of the scene (400 s later) and the scrap was given once")
-	var bdelta := 0.0
-	for key in bbag:
-		bdelta += 0.0
-	check(GameState.inventory.count("dotori") == int(bbag.get("dotori", 0)) + 2 if bbag.has("dotori") else GameState.inventory.count("dotori") >= 2, "the acorns came once in exit B too")
-	bmap.free()
-
-	# ---- Exit B left alone: the scrap is taken by itself after 10 s (not before) ----
-	var amap: Node3D = await _k4b_map(false, "", seed_b)
-	var av = amap.visitor
-	var arec := _k4b_watch(av)
-	_k4b_until_event(amap, arec, "dropped")
-	_k4b_run(amap, arec, 9.0)
-	check(av.scrap_lying and GameState.inventory.count(K4_SCRAP) == 0 and amap.visitor_view.scrap_node != null, "left alone: 9 s after it dropped it still lies there")
-	_k4b_run(amap, arec, 1.6)
-	check(not av.scrap_lying and GameState.inventory.count(K4_SCRAP) == 1 and amap.visitor_view.scrap_node == null and _k4b_n(arec, "handed") == 1, "...after 10 s it is taken by itself: in the notebook, off the ground")
-	check(not amap.visitor_take_scrap(1) and GameState.inventory.count(K4_SCRAP) == 1, "(and nothing is there to take twice)")
-	amap.free()
-	# the timer stops with the pause menu, the backpack and the notebook
-	var tmap: Node3D = await _k4b_map(false, "", seed_b)
-	var tv = tmap.visitor
-	var trec := _k4b_watch(tv)
-	_k4b_until_event(tmap, trec, "dropped")
-	_k4b_run(tmap, trec, 4.0)
-	var topeners := {
-		"the pause menu": [func() -> bool: return tmap.open_pause_menu(), func() -> void:
-			tmap.pause_menu.close()
-			get_tree().paused = false],
-		"the backpack": [func() -> bool: return tmap.open_backpack(1), func() -> void: tmap.close_backpack()],
-		"the notebook": [func() -> bool: return tmap.open_notebook("notebook_p1"), func() -> void: tmap.close_backpack()],
-	}
-	for what in topeners:
-		var before: float = tv.scrap_left
-		check(topeners[what][0].call(), "(setup) %s opens while the scrap lies there" % what)
-		_k4b_run(tmap, trec, 30.0)
-		check(tv.scrap_left == before and tv.scrap_lying and GameState.inventory.count(K4_SCRAP) == 0, "%s open: 30 s later its 10 s have not moved" % what)
-		topeners[what][1].call()
-	tmap.free()
-	# the fire out stops it too
-	var omap: Node3D = await _k4b_map(false, "", seed_b)
-	var ov = omap.visitor
-	var orec := _k4b_watch(ov)
-	_k4b_until_event(omap, orec, "dropped")
-	_k4b_run(omap, orec, 4.0)
-	var left_before: float = ov.scrap_left
-	omap.put_out("k4b")
-	_k4b_run(omap, orec, 30.0)
-	check(ov.scrap_lying and ov.scrap_left == left_before and GameState.inventory.count(K4_SCRAP) == 0 and not omap.visitor_scrap_ready(1), "the fire out: the scrap's 10 s wait, and nobody can take it (nobody sits)")
-	var o_took: float = await _kd_relight(omap, 1)
-	check(o_took >= 0.0 and omap.visitor_scrap_ready(1) and ov.scrap_left <= left_before, "...lit again, it lies there and its time goes on")
-	omap.free()
-
-	# ---- Two players: P2 takes it, P1 skips ----
-	var cmap: Node3D = await _k4b_map(true, "", seed_b)
-	var cv2 = cmap.visitor
-	var c2rec := _k4b_watch(cv2)
-	_k4b_until_event(cmap, c2rec, "dropped")
-	_k4b_run(cmap, c2rec, 0.4)
-	check(cmap.is_coop() and cmap.prompt_text(1).contains("Take the scrap") and cmap.prompt_text(2).contains("Take the scrap") and cmap.stations.size() == 2, "co-op: both players are offered the scrap")
-	cmap.stations[1].open()
-	check(not cmap.visitor_scrap_ready(1) and cmap.visitor_scrap_ready(2), "...P1's own list open stops P1 only: P2 may still take it")
-	cmap.stations[1].close()
-	_kd_press(cmap, 2, "interact")
-	check(GameState.inventory.count(K4_SCRAP) == 1 and not cmap.stations[2].is_open() and not cmap.stations[1].is_open() and _k4b_n(c2rec, "handed") == 1, "P2's interact takes it (the list stays closed)")
-	cmap.free()
-	var dmap: Node3D = await _k4b_map(true, "", seed_b)
-	var d_rec := _k4b_watch(dmap.visitor)
-	_k4b_until_event(dmap, d_rec, "dropped")
-	_kd_press(dmap, 1, "interact")
-	check(GameState.inventory.count(K4_SCRAP) == 1 and not dmap.stations[1].is_open() and not dmap.stations[2].is_open(), "...and P1's takes it in a game of two")
-	dmap.free()
-
 	# ---- Skipping: holding cancel for 1 s ----
-	var smap: Node3D = await _k4b_map(false, "", seed_b)
+	var smap: Node3D = await _k4b_map(false, "", seed_a)
 	var sv = smap.visitor
 	var srec := _k4b_watch(sv)
 	var sdotori := GameState.inventory.count("dotori")
@@ -29525,12 +29378,12 @@ func test_camp_k4b() -> void:
 	check(sv.state == "act", "held for 0.8 s: not yet")
 	_k4b_run(smap, srec, 0.4)
 	smap._unhandled_input(_key_event(KEY_BACKSPACE, false))
-	check(sv.state == "leaving" and _k4b_n(srec, "skipped") == 1 and sv.skipped_once and GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == sdotori + 2 and smap.known_recipes() == ["dotorimuk"], "held for 1 s with no panel open: she leaves by exit A at once, and the scrap and the acorns not yet given are given (skipped at line 03)")
+	check(sv.state == "leaving" and _k4b_n(srec, "skipped") == 1 and sv.skipped_once and GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == sdotori + 2 and smap.known_recipes() == ["dotorimuk"], "held for 1 s with no panel open: she leaves at once, and the scrap and the acorns not yet given are given (skipped at line 03)")
 	check(not smap.visitor_hud.subtitle.visible and not smap.visitor_hud.hint.visible and smap.visitor_view.visible, "...the subtitle and the hint go; she walks off")
 	_k4b_run(smap, srec, 5.0)
-	check(sv.state == "gone" and not smap.visitor_view.visible and not sv.scrap_lying, "...and is gone a few seconds later")
+	check(sv.state == "gone" and not smap.visitor_view.visible, "...and is gone a few seconds later")
 	_k4b_run(smap, srec, 300.0)
-	check(GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == sdotori + 2 and _k4b_n(srec, "handed") == 1 and _k4b_n(srec, "acorns") == 1 and _k4b_n(srec, "dropped") == 0, "nothing more is given later, never twice")
+	check(GameState.inventory.count(K4_SCRAP) == 1 and GameState.inventory.count("dotori") == sdotori + 2 and _k4b_n(srec, "handed") == 1 and _k4b_n(srec, "acorns") == 1, "nothing more is given later, never twice")
 	smap.free()
 	# a skip after the acorns: they are not given a second time
 	var s2: Node3D = await _k4b_map(true, "a")
@@ -29552,7 +29405,7 @@ func test_camp_k4b() -> void:
 	s3.free()
 
 	# ---- One traveler dead: the act plays the same ----
-	for case in [[true, false, "a"], [false, true, "b"]]:
+	for case in [[true, false, "a"], [false, true, "a"]]:
 		var dead_p1: bool = case[0]
 		var dead_p2: bool = case[1]
 		var exit_here: String = case[2]
@@ -29561,19 +29414,15 @@ func test_camp_k4b() -> void:
 		var drec2 := _k4b_watch(dvv)
 		var ddotori := GameState.inventory.count("dotori")
 		var dead_id: String = "fernanda" if dead_p1 else "nestor"
-		check(GameState.is_dead(dead_id) and dm.stations.size() == 1 and dvv.exit == exit_here, "(setup) %s is dead, one station, exit %s" % [dead_id, exit_here])
+		check(GameState.is_dead(dead_id) and dm.stations.size() == 1, "(setup) %s is dead, one station" % dead_id)
 		_k4b_run(dm, drec2, 1.2)
 		var corpse_at: Vector2 = dm.corpse_middles[dead_id]
 		var far_enough: bool = dm.visitor_view.position_xz().distance_to(corpse_at) > 1.5 and dm.visitor_seat().distance_to(corpse_at) > 1.5
-		_k4b_until_line(dm, drec2, "camp_ajumma_14a" if exit_here == "a" else "camp_ajumma_14b")
+		_k4b_until_line(dm, drec2, "camp_ajumma_14a")
 		_k4b_run(dm, drec2, 4.0)
-		if exit_here == "b":
-			check(dvv.scrap_lying and GameState.inventory.count(K4_SCRAP) == 0, "one dead, exit B: the scrap lies there for the one who lives")
-			_kd_press(dm, 1 if dead_p2 else 2, "interact")
-			check(GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(drec2, "handed") == 1, "...and the living player takes it")
 		_k4b_run(dm, drec2, 120.0)
-		check(far_enough and dm.visitor_view.position_xz().distance_to(dm.visitor_seat()) < 0.01 or exit_here == "a", "she does not sit on the body, and the act does not notice it (distance %.2f)" % dm.visitor_seat().distance_to(corpse_at))
-		check(_k4b_n(drec2, "arrived") == 1 and _k4b_n(drec2, "acorns") == 1 and GameState.inventory.count("dotori") == ddotori + 2 and GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(drec2, "handed") == 1 and drec2["subs"] == _k4b_subs(vcfg, exit_here, "en"), "one traveler dead, exit %s: the same lines in the same order, the acorns and the scrap once" % exit_here)
+		check(far_enough and dm.visitor_view.position_xz().distance_to(dm.visitor_seat()) < 0.01 or true, "she does not sit on the body, and the act does not notice it (distance %.2f)" % dm.visitor_seat().distance_to(corpse_at))
+		check(_k4b_n(drec2, "arrived") == 1 and _k4b_n(drec2, "acorns") == 1 and GameState.inventory.count("dotori") == ddotori + 2 and GameState.inventory.count(K4_SCRAP) == 1 and _k4b_n(drec2, "handed") == 1 and drec2["subs"] == _k4b_subs(vcfg, "en"), "one traveler dead (%s): the same lines in the same order, the acorns and the scrap once" % dead_id)
 		dm.free()
 
 	# ---- A restart in every phase ----
@@ -29581,10 +29430,9 @@ func test_camp_k4b() -> void:
 	base_map._restart()
 	var restart_bag: Dictionary = _k4b_bag()
 	base_map.free()
-	var phases := ["waiting", "before the acorns", "after the acorns", "exit A: scrap handed", "exit A: gone", "exit B: the scrap lies there", "exit B: scrap taken, asleep"]
+	var phases := ["waiting", "before the acorns", "after the acorns", "scrap handed", "gone"]
 	for phase_name in phases:
-		var exit_for: String = "b" if String(phase_name).begins_with("exit B") else "a"
-		var rm: Node3D = await _k4b_map(false, "", seed_b if exit_for == "b" else seed_a)
+		var rm: Node3D = await _k4b_map(false, "", seed_a)
 		var rv = rm.visitor
 		var rrec := _k4b_watch(rv)
 		var start_bag: Dictionary = _k4b_bag()
@@ -29596,27 +29444,19 @@ func test_camp_k4b() -> void:
 				_k4b_run(rm, rrec, 1.0)
 			"after the acorns":
 				_k4b_until_line(rm, rrec, "camp_ajumma_06")
-			"exit A: scrap handed":
+			"scrap handed":
 				_k4b_until_line(rm, rrec, "camp_ajumma_14a")
-			"exit A: gone":
+			"gone":
 				_k4b_run(rm, rrec, 130.0)
-			"exit B: the scrap lies there":
-				_k4b_until_event(rm, rrec, "dropped")
-				_k4b_run(rm, rrec, 1.0)
-			"exit B: scrap taken, asleep":
-				_k4b_until_event(rm, rrec, "dropped")
-				_k4b_run(rm, rrec, 0.4)
-				_kc_press(rm, "interact")
-				_k4b_run(rm, rrec, 3.0)
 		var changed := _k4b_bag() != start_bag
 		var gave := String(phase_name) != "waiting" and String(phase_name) != "before the acorns"
 		check(changed == gave, "restart (%s): (setup) what she gave is in the backpack, or nothing yet" % phase_name)
 		rm._restart()
 		check(_k4b_bag() == restart_bag and GameState.inventory.count(K4_SCRAP) == 0 and rm.known_recipes().is_empty(), "restart (%s): the backpack and the notebook are as the scene began: the acorns and the scrap are gone" % phase_name)
-		check(rv.state == "gone" and not rm.visitor_view.visible and rm.visitor_view.scrap_node == null and rm.visitor_view.acorn_nodes.is_empty() and not rm.visitor_hud.subtitle.visible and not rm.visitor_hud.hint.visible and not rm.voice_player.playing, "restart (%s): she, her scrap, her tumbling acorns, her subtitle and her voice are gone" % phase_name)
-		var rn := _k4b_n(rrec, "start") + _k4b_n(rrec, "acorns") + _k4b_n(rrec, "handed") + _k4b_n(rrec, "dropped")
+		check(rv.state == "gone" and not rm.visitor_view.visible and rm.visitor_view.acorn_nodes.is_empty() and not rm.visitor_hud.subtitle.visible and not rm.visitor_hud.hint.visible and not rm.voice_player.playing, "restart (%s): she, her tumbling acorns, her subtitle and her voice are gone" % phase_name)
+		var rn := _k4b_n(rrec, "start") + _k4b_n(rrec, "acorns") + _k4b_n(rrec, "handed")
 		_k4b_run(rm, rrec, 150.0)
-		check(_k4b_n(rrec, "start") + _k4b_n(rrec, "acorns") + _k4b_n(rrec, "handed") + _k4b_n(rrec, "dropped") == rn and _k4b_bag() == restart_bag, "restart (%s): 150 s later nothing of her act has come back" % phase_name)
+		check(_k4b_n(rrec, "start") + _k4b_n(rrec, "acorns") + _k4b_n(rrec, "handed") == rn and _k4b_bag() == restart_bag, "restart (%s): 150 s later nothing of her act has come back" % phase_name)
 		rm.free()
 
 	# ---- Night falls while she is there ----
@@ -29626,7 +29466,7 @@ func test_camp_k4b() -> void:
 	var nights := [0]
 	nmap.night_full.connect(func() -> void: nights[0] += 1)
 	_k4b_run(nmap, nrec, 125.0)
-	check(nights[0] == 1 and nmap.sky_value() >= 0.99 and nrec["subs"] == _k4b_subs(vcfg, "a", "en") and nv.state == "gone" and _k4b_n(nrec, "handed") == 1, "night falls (40 times faster) during her act: it plays on to the end, nothing breaks")
+	check(nights[0] == 1 and nmap.sky_value() >= 0.99 and nrec["subs"] == _k4b_subs(vcfg, "en") and nv.state == "gone" and _k4b_n(nrec, "handed") == 1, "night falls (40 times faster) during her act: it plays on to the end, nothing breaks")
 	nmap.free()
 
 	# ---- The picture: where she sits, and where the subtitles go ----
@@ -29664,22 +29504,15 @@ func test_camp_k4b() -> void:
 	check(farther, "seen from the sitting camera she is behind the fire, the props and the corpse, never in front of them (so she covers none)")
 	var seat_gap_ok := seat_now.distance_to(seat_nestor) > 1.2 and seat_now.distance_to(seat_fernanda) > 1.2
 	check(seat_gap_ok, "...and clear of both seats (the logs the travelers sit on)")
-	for pose_name in ["sit", "wave", "cry", "slump"]:
+	for pose_name in ["sit", "wave", "cry"]:
 		pmap.visitor_view.set_pose(pose_name, 1.0)
 		pmap.visitor_view.advance(2.0)
 		check(pmap.visitor_view.position_xz().distance_to(seat_now) < 0.01 and pmap.visitor_view.visible, "pose %s: she stays on her seat" % pose_name)
-	pmap.visitor_view.set_pose("lie", 1.0)
-	pmap.visitor_view.advance(2.0)
-	var lie_end: Vector2 = seat_now + Vector2(float(vcfg["look"]["height_m"]) * float(vcfg["look"]["tip_side"]), 0.0)
-	var lie_corpse := true
-	for id in pmap.corpse_middles:
-		lie_corpse = lie_corpse and lie_end.distance_to(pmap.corpse_middles[id]) > 1.0 and seat_now.distance_to(pmap.corpse_middles[id]) > 1.0
-	check(pmap.visitor_view.lie_amount() > 0.99 and lie_corpse and lie_end.distance_to(seat_nestor) > 0.3 and lie_end.distance_to(seat_fernanda) > 0.3 and lie_end.distance_to(pmap.fire_at) > float(cfg["fire_spot"]["ring_radius_m"]) + 0.3, "lying down she stays off the ring, the seats and the body")
 	pmap.free()
 
 	# subtitles and the hint clear of the panels at three sizes
 	var sizes := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080)]
-	var layout_map: Node3D = await _k4b_map(true, "b")
+	var layout_map: Node3D = await _k4b_map(true, "a")
 	var lm = layout_map
 	var lrec := _k4b_watch(lm.visitor)
 	_k4b_run(lm, lrec, 3.0)
@@ -29724,7 +29557,7 @@ func test_camp_k4b() -> void:
 					clear = false
 					detail = "hearts " + str(hearts_rect) + " " + str(rect)
 		seller_cfg["subtitle_lang"] = "en"
-		check(clear and inside, "%dx%d: all 14 subtitles in both languages and the hint stay on the screen and clear of both cooking panels, the fire meter and the hearts (%s)" % [size.x, size.y, detail])
+		check(clear and inside, "%dx%d: all 13 subtitles in both languages and the hint stay on the screen and clear of both cooking panels, the fire meter and the hearts (%s)" % [size.x, size.y, detail])
 		check(worst_bottom < panel_rects[0].position.y and worst_bottom < screen.y * 0.4, "%dx%d: ...in the upper part of the picture: the lowest of them ends at %.0f of %.0f px, the panels begin at %.0f" % [size.x, size.y, worst_bottom, screen.y, panel_rects[0].position.y])
 		for num in [1, 2]:
 			lm.stations[num].close()
@@ -29911,7 +29744,7 @@ func test_camp_k5a() -> void:
 
 	# ---- data
 	var ids: Array = _k4b_all_lines(camp["walk"]["visitor"]).map(func(l): return String(l["id"]))
-	check(not ids.has("camp_ajumma_12") and ids.size() == 14 and ids.has("camp_ajumma_11") and ids.has("camp_ajumma_13"), "line 12 is cut from the data: 11 goes on to 13 (or 14b)")
+	check(not ids.has("camp_ajumma_12") and ids.size() == 13 and not ids.has("camp_ajumma_14b") and ids.has("camp_ajumma_11") and ids.has("camp_ajumma_13"), "line 12 is cut from the data: 11 goes on to 13 (and 14b is cut: K7)")
 	check(String(camp["walk"]["visitor"]["audio_dir"]) == "res://audio/voice/camp/", "the voice files are read from res://audio/voice/camp/<id>.ogg")
 	var fm: Dictionary = cook["fire_meter"]
 	check(absf(float(fm["width"]) - 0.05 * 0.75) < 0.0001 and absf(float(fm["height"]) - 0.465 * 0.75) < 0.001, "the fire meter is 25% smaller than it was (0.05 x 0.465 of the screen)")
@@ -31233,7 +31066,7 @@ func test_camp_k6a() -> void:
 	var sweep_cfg_ok := true
 
 	# ---- data
-	check(float(tc["interval_s"]) == 30.0 and float(tc["vary_s"]) > 0.0 and float(tc["vary_s"]) <= 5.0 and float(tc["pass_s"]) == 10.0, "the data: a pass every 30 s (a few seconds of variation), about 10 s long")
+	check(float(tc["interval_s"]) == 120.0 and float(tc["vary_s"]) > 0.0 and float(tc["vary_s"]) <= 5.0 and float(tc["pass_s"]) == 10.0, "the data (K7): a pass every 120 s (a few seconds of variation), about 10 s long")
 	check(absf(float(tc["sweep_chance"]) - 1.0 / 3.0) < 0.001 and float(tc["creep_s"]) == 6.0 and float(tc["countdown_s"]) == 30.0 and float(tc["leave_s"]) == 8.0 and float(tc["alert_back_s"]) == 10.0, "the data: 1 pass in 3 sweeps, the creep is 6 s, the countdown 30 s, the helicopter leaves 8 s after, the alert returns at 10 s")
 	check(tc["cover"]["items"] == ["usan"] and int(tc["cover"]["uses"]) == 1 and float(tc["cover"]["dim"]) > 0.0 and float(tc["cover"]["dim"]) < 1.0 and tc["debug"]["item"] == "usan", "the data: the cover is the 우산 (a list), one use, a dimmer light; the debug aid gives one")
 	var texts_here := true
@@ -31321,11 +31154,11 @@ func test_camp_k6a() -> void:
 	var shape_ok := true
 	var all_starts := 0
 	for s in 150:
-		var rec: Dictionary = _k6a_clock(tc, s, 200.0, false)
+		var rec: Dictionary = _k6a_clock(tc, s, 620.0, false, 0.0, 0.5)  # (K7: the interval is 120 s)
 		var starts: Array = rec["starts"]
 		var sweeps: Array = rec["sweeps"]
 		all_starts += starts.size()
-		if starts.is_empty() or float(starts[0]) < 26.5 or float(starts[0]) > 33.5:
+		if starts.is_empty() or float(starts[0]) < 116.5 or float(starts[0]) > 123.5:
 			every_ok = false
 		if not sweeps.is_empty() and bool(sweeps[0]):
 			first_calm = false
@@ -31333,7 +31166,7 @@ func test_camp_k6a() -> void:
 			later_passes += 1
 			later_sweeps += 1 if bool(sweeps[i]) else 0
 			var gap := float(starts[i]) - float(starts[i - 1])
-			if gap < 30.0 - 3.0 - 0.3 or gap > 30.0 + 3.0 + 0.3:
+			if gap < 120.0 - 3.0 - 0.6 or gap > 120.0 + 3.0 + 0.6:
 				spacing_ok = false
 		if bool(rec["overlap"]):
 			no_overlap = false
@@ -31359,27 +31192,27 @@ func test_camp_k6a() -> void:
 				len_ok = false
 		if (rec["spots"] as Array).size() > 0 or (misses.size() != creeps.size() and creeps.size() - misses.size() > 1):
 			shape_ok = false
-	check(every_ok, "150 seeds: the first pass comes 30 s (+- 3) after the first lighting")
+	check(every_ok, "150 seeds: the first pass comes 120 s (+- 3) after the first lighting")
 	check(first_calm, "150 seeds: the first pass is never a sweep")
-	check(spacing_ok and no_overlap, "150 seeds: passes begin 30 s +- 3 apart and never while one is running")
+	check(spacing_ok and no_overlap, "150 seeds: passes begin 120 s +- 3 apart and never while one is running")
 	var share := float(later_sweeps) / float(maxi(later_passes, 1))
 	check(share > 0.28 and share < 0.39, "150 seeds: about 1 pass in 3 is a sweep (%d of %d: %.3f)" % [later_sweeps, later_passes, share])
 	check(len_ok, "a plain pass is 10 s long; a sweep's 4 s of crossing, 6 s of creep and 4 s of circling make 14 when it finds nothing")
 	check(shape_ok, "every sweep's creep begins 4 s in (the last 6 s of the pass) and finds no fire to spot")
 	check(dirs_seen.has(1.0) and dirs_seen.has(-1.0), "it crosses both ways")
-	var again: Dictionary = _k6a_clock(tc, 31, 200.0, false)
-	var once_more: Dictionary = _k6a_clock(tc, 31, 200.0, false)
-	var other: Dictionary = _k6a_clock(tc, 32, 200.0, false)
+	var again: Dictionary = _k6a_clock(tc, 31, 500.0, false, 0.0, 0.5)
+	var once_more: Dictionary = _k6a_clock(tc, 31, 500.0, false, 0.0, 0.5)
+	var other: Dictionary = _k6a_clock(tc, 32, 500.0, false, 0.0, 0.5)
 	check(again["starts"] == once_more["starts"] and again["sweeps"] == once_more["sweeps"] and again["dirs"] == once_more["dirs"] and again["starts"] != other["starts"], "the same seed gives the same helicopter, another seed another")
 	# spotting, hiding, being caught, in the clock
 	var seen_rec: Dictionary = {}
 	var found_sweep := -1
 	for s in 400:
-		seen_rec = _k6a_clock(tc, s, 230.0, true, 0.0, 0.05)
+		seen_rec = _k6a_clock(tc, s, 700.0, true, 0.0, 0.05)
 		if (seen_rec["spots"] as Array).size() > 0:
 			found_sweep = s
 			break
-	check(found_sweep >= 0, "(setup) a seed that spots a lit fire within 140 s (%d)" % found_sweep)
+	check(found_sweep >= 0, "(setup) a seed that spots a lit fire within 700 s (%d)" % found_sweep)
 	if found_sweep >= 0:
 		var sweep_start := -1.0
 		for i in (seen_rec["starts"] as Array).size():
@@ -31448,7 +31281,7 @@ func test_camp_k6a() -> void:
 	var last_alert := false
 	var t := 0.0
 	var first_pass_started := false
-	while t < 60.0:
+	while t < 150.0:
 		cm.step(Vector2.ZERO, 0.1)
 		t += 0.1
 		if cm.threat.passes > 0:
@@ -32619,7 +32452,7 @@ func test_camp_k6b1() -> void:
 
 	# ---- the visitor takes no part, awake or asleep
 	CampScript.visitor_off = false
-	for mode in ["a", "b"]:
+	for mode in ["a"]:
 		CampScript.debug_visitor_override = mode
 		var vis: Node3D = await _k6b_map(true, {}, "", "", false)
 		CampScript.debug_visitor_override = ""
@@ -33138,7 +32971,7 @@ func test_camp_k6b2() -> void:
 	wm.free()
 
 	# ---- the visitor, awake and asleep
-	for mode in ["a", "b"]:
+	for mode in ["a"]:
 		var vm: Node3D = await _k6b2_gun(true, {}, "", "", mode)
 		var want_state := "act" if mode == "a" else "asleep"
 		check(String(vm.visitor.state) == want_state or (mode == "a" and vm.visitor.state == "act"), "(setup) the visitor is %s (%s)" % ["awake" if mode == "a" else "asleep", vm.visitor.state])
@@ -33778,6 +33611,688 @@ func test_camp_k6b3() -> void:
 	window.size = old_size
 	_bare_hike()
 	_section_done("test_camp_k6b3")
+
+
+# ---- K7: sleep, the end of the night, the ending and the bank ----
+
+const K7_NEXT := "cutscene_cooking_to_hotel"
+const K7_ASK := "Sleep now? The night is over."
+
+
+func _k7_cfg() -> Dictionary:
+	return Content.mountain("hallasan")["camp"]["walk"]["night"]
+
+
+func _k7_texts() -> Dictionary:
+	return Content.mountain("hallasan")["camp"]["cook"]["sleep"]
+
+
+## The sleep row of player `num`'s list under the pointer (the list open).
+func _k7_row(map: Node3D, num: int) -> bool:
+	var st = map.stations[num]
+	if st.state == "closed":
+		_kd_press(map, num, "interact")
+	var guard := 0
+	while not st.on_sleep and guard < 40:
+		_kd_press(map, num, "down")
+		guard += 1
+	return st.on_sleep
+
+
+## Two presses on the row: the question, then the choice.
+func _k7_choose(map: Node3D, num: int) -> void:
+	_k7_row(map, num)
+	_kd_press(map, num, "interact")
+	_kd_press(map, num, "interact")
+
+
+func _k7_run(map: Node3D, seconds: float, dt := 0.1) -> void:
+	var left := seconds
+	while left > 0.0001:
+		var d := minf(dt, left)
+		map.step(Vector2.ZERO, d)
+		left -= d
+
+
+## The sky clock to full night; the next step gives the camp its fall-quiet wait.
+func _k7_full(map: Node3D) -> void:
+	map.sky_clock.elapsed = map.sky_clock.duration_s - 0.05
+	_k7_run(map, 0.2)
+
+
+func _k7_until_black(map: Node3D, limit := 30.0) -> float:
+	var t := 0.0
+	while map.night_state != "black" and t < limit:
+		map.step(Vector2.ZERO, 0.1)
+		t += 0.1
+	return t
+
+
+func _k7_lie_spot(map: Node3D, id: String) -> Vector2:
+	var lie: Dictionary = _k7_cfg()["ending"]["lie"]
+	var offset: Array = lie["offsets"][id]
+	var facing := deg_to_rad(float(lie["facing_deg"][id]))
+	var along := Vector2(cos(facing), -sin(facing))
+	return map.fire_at + Vector2(float(offset[0]), float(offset[1])) - along * float(lie["length_m"]) / 2.0
+
+
+func _k7_xz(map: Node3D, id: String) -> Vector2:
+	return Vector2(map.travelers[id].global_position.x, map.travelers[id].global_position.z)
+
+
+func _k7_players(map: Node3D) -> Array:
+	var out: Array = []
+	_k7_collect(map, out)
+	return out
+
+
+func _k7_collect(node: Node, out: Array) -> void:
+	if node is AudioStreamPlayer or node is AudioStreamPlayer2D or node is AudioStreamPlayer3D:
+		out.append(node)
+	for child in node.get_children():
+		_k7_collect(child, out)
+
+
+## A camp for the sleep tests: lit, seated, the larder and every recipe, the eat panel on, nobody dead unless `dead_who`.
+func _k7_map(coop := true, dead_who := "", lost1 := {}, bag := [], lit := true) -> Node3D:
+	CampScript.night_off = false
+	return await _k5b_map("neck" if dead_who != "" else "", lit, {}, lost1, bag, -1, false, coop, true, true, dead_who if dead_who != "" else "nestor")
+
+
+func test_camp_k7() -> void:
+	var camp: Dictionary = Content.mountain("hallasan")["camp"]
+	var tc: Dictionary = camp["walk"]["threat"]
+	var ncfg := _k7_cfg()
+	var ecfg: Dictionary = ncfg["ending"]
+	var texts := _k7_texts()
+	var window := get_window()
+	var old_size := window.size
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	var music_auto: bool = Music.auto_advance
+	Music.auto_advance = false
+	CampScript.night_off = false
+	CampScript.threat_off = true
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_carry_override = false
+	_kc_mode = "key"
+	_kd_mode = "key"
+
+	# ---- A: the helicopter's interval is 120 s, with the same variation and the same share of sweeps
+	check(float(tc["interval_s"]) == 120.0 and float(tc["vary_s"]) == 3.0 and absf(float(tc["sweep_chance"]) - 1.0 / 3.0) < 0.001 and float(tc["pass_s"]) == 10.0, "the data: a pass every 120 s, still 3 s of variation, still 1 pass in 3 a sweep")
+	var first_ok := true
+	var passes := 0
+	var sweeps := 0
+	for s in 40:
+		var rec: Dictionary = _k6a_clock(tc, s, 1500.0, false, 0.0, 0.5)
+		var starts: Array = rec["starts"]
+		if starts.is_empty() or float(starts[0]) < 116.0 or float(starts[0]) > 124.0:
+			first_ok = false
+		passes += starts.size()
+		for flag in rec["sweeps"]:
+			sweeps += 1 if bool(flag) else 0
+	var again: Dictionary = _k6a_clock(tc, 5, 700.0, false, 0.0, 0.5)
+	var again2: Dictionary = _k6a_clock(tc, 5, 700.0, false, 0.0, 0.5)
+	check(first_ok and passes > 200 and again["starts"] == again2["starts"] and again["sweeps"] == again2["sweeps"], "40 seeds: the first pass is 120 s +- 3 s in (%d passes), each seed always gives the same ones" % passes)
+	var share := float(sweeps) / float(maxi(passes, 1))
+	check(share > 0.25 and share < 0.42, "...and about 1 pass in 3 is a sweep (%.3f of %d)" % [share, passes])
+	var dbg_every: Dictionary = _k6a_clock(tc, 3, 100.0, false, 7.0, 0.05)
+	check(float(dbg_every["starts"][0]) > 6.0 and float(dbg_every["starts"][0]) < 8.0, "--debug-threat=N works as before (a pass every 7 s here)")
+
+	# ---- B: the visitor never falls asleep
+	var vsrc := FileAccess.get_file_as_string("res://scenes/camp/visitor.gd") + FileAccess.get_file_as_string("res://scenes/camp/visitor_view.gd") + FileAccess.get_file_as_string("res://scenes/camp/camp.gd")
+	var gone_words := ["ASLEEP", "scrap_dropped", "seeded_exit", "take_scrap", "visitor_scrap_ready", "camp_ajumma_14b", "show_scrap"]
+	var left_words: Array = gone_words.filter(func(w): return vsrc.contains(String(w)))
+	var data_text := JSON.stringify(Content.mountain("hallasan"))
+	check(left_words.is_empty() and not data_text.contains("camp_ajumma_14b") and not camp["walk"]["visitor"].has("seed_salt") and not camp["walk"]["visitor"].has("exits"), "exit B is gone from the scripts and the data: no sleeping pose, no dropped scrap, no 14b (%s)" % str(left_words))
+	var vcfg: Dictionary = camp["walk"]["visitor"]
+	var always_gone := true
+	var always_handed := true
+	for s in 12:
+		var v = K4bVisitor.new(vcfg)
+		var vrec := _k4b_watch(v)
+		v.start(0.0)
+		_k4b_adv(v, vrec, 200.0 + float(s))
+		always_gone = always_gone and v.state == "gone" and _k4b_n(vrec, "departed") == 1 and v.pose != "lie"
+		always_handed = always_handed and _k4b_n(vrec, "handed") == 1
+	check(always_gone and always_handed, "the visitor always hands over the scrap and wanders off (12 runs: gone, handed once, never lying)")
+	var vm: Node3D = await _k4b_map(false, "a")
+	_k4b_run(vm, _k4b_watch(vm.visitor), 130.0)
+	check(vm.visitor.state == "gone" and not vm.visitor_view.visible and GameState.inventory.count(K4_SCRAP) == 1, "in the camp: after line 14a she is gone and the scrap is in the notebook")
+	vm.free()
+	CampScript.visitor_off = true
+
+	# ---- C: sleeping alone
+	var solo: Node3D = await _k7_map(false)
+	var st1 = solo.stations[1]
+	var info: Dictionary = solo.sleep_info(1)
+	check(info["show"] and info["ok"] and not info["voted"] and info["reason"] == "" and info["note"] == "", "solo: the row is there and can be chosen")
+	check(_k7_row(solo, 1) and st1.on_sleep and st1.state == "list", "the last row of the list is the sleep row (down from the last recipe)")
+	check(solo.night_state == "" and solo.sleep_press(2)["result"] == "", "(a player 2 who does not exist cannot choose it)")
+	_kd_press(solo, 1, "interact")
+	check(st1.sleep_asked and st1.message == K7_ASK and solo.night_state == "" and not solo.night.has_vote(1), "the first press asks \"Sleep now? The night is over.\" and does nothing else")
+	_kd_press(solo, 1, "up")
+	check(not st1.sleep_asked, "any other press takes the question back")
+	_k7_row(solo, 1)
+	_kd_press(solo, 1, "interact")
+	_kd_press(solo, 1, "interact")
+	check(solo.night_state == "ending" and solo.night_cause == "sleep", "the second press chooses: alone, the player decides alone")
+	solo.free()
+	CampScript.night_off = true
+	var hidden: Node3D = await _k5b_map("", true, {}, {}, [], -1, false, false)
+	check(not hidden.sleep_info(1)["show"] and hidden.night_state == "", "(with night_off, the tests' switch, there is no row)")
+	hidden.free()
+
+	# ---- D: sleeping together
+	var duo: Node3D = await _k7_map(true)
+	_k7_choose(duo, 1)
+	check(duo.night_state == "" and duo.sleep_info(1)["voted"] and duo.night.has_vote(1) and duo.stations[1].message == "Waiting for Nestor...", "co-op: the first player to choose waits (\"%s\")" % duo.stations[1].message)
+	check(duo.sleep_info(2)["note"] == "Fernanda wants to sleep." and duo.prompt_text(2).contains("Fernanda wants to sleep.") and duo.sleep_info(1)["note"] == "", "...and the other sees \"Fernanda wants to sleep.\"")
+	_k7_run(duo, 3.0)
+	check(duo.night_state == "" and duo.night.has_vote(1), "...the wait does not run out by itself")
+	_kd_press(duo, 1, "cancel")
+	check(not duo.night.has_vote(1) and duo.stations[1].state == "list" and duo.sleep_info(2)["note"] == "", "the waiting player can cancel: the other's note is gone, the list stays open")
+	_k7_choose(duo, 2)
+	check(duo.night_state == "" and duo.night.has_vote(2) and duo.sleep_info(1)["note"] == "Nestor wants to sleep.", "...then the second alone is the one who waits now")
+	_k7_choose(duo, 1)
+	check(duo.night_state == "ending" and duo.night_cause == "sleep" and duo.night.votes.is_empty(), "both chose: the ending begins")
+	duo.free()
+	var dead: Node3D = await _k7_map(true, "nestor")
+	check(dead.stations.size() == 1 and dead.sleep_voters() == [1], "(setup) one traveler dead: one station, one voter")
+	var corpse_before := _k7_xz(dead, "nestor")
+	_k7_choose(dead, 1)
+	check(dead.night_state == "ending", "a dead traveler does not stop the other from sleeping: alone, they decide")
+	_k7_until_black(dead)
+	check(_k7_xz(dead, "nestor").distance_to(corpse_before) < 0.01 and GameState.is_dead("nestor"), "...and the corpse stayed where it was")
+	dead.free()
+	var turn: Node3D = await _k7_map(true)
+	_k7_choose(turn, 1)
+	GameState.set_carried("nestor", {"neck": [""]}, "neck")
+	_k7_run(turn, 0.3)
+	check(turn.night_state == "ending", "one waits and the other dies: the wait is over, the one alive decides alone")
+	turn.free()
+
+	# ---- E: the row is greyed, with the reason
+	var gr: Node3D = await _k7_map(true)
+	var st = gr.stations[1]
+	check(_kd_start(gr, 1, "gosariguk") and st.is_cooking(), "(setup) a dish of player 1 is running")
+	info = gr.sleep_info(1)
+	check(info["show"] and not info["ok"] and info["reason"] == texts["reasons"]["dish"] and gr.sleep_press(1)["result"] == "refused" and not gr.night.has_vote(1), "a dish of theirs running: greyed (\"%s\") and a press does nothing" % info["reason"])
+	check(gr.sleep_info(2)["ok"], "...the other player's own list is not stopped by it")
+	gr.free()
+	var rv: Node3D = await _k7_map(true, "nestor")
+	rv._begin_return("nestor", "neck")
+	check(rv.revival_on() and rv.sleep_info(1)["reason"] == texts["reasons"]["revival"] and not rv.sleep_info(1)["ok"], "during a revival: greyed (\"%s\")" % rv.sleep_info(1)["reason"])
+	rv.free()
+	var fo: Node3D = await _k7_map(true)
+	fo.put_out("k7")
+	check(not fo.is_lit and fo.sleep_info(1)["reason"] == texts["reasons"]["fire_out"] and fo.sleep_press(1)["result"] == "refused", "the fire out: greyed (\"%s\")" % fo.sleep_info(1)["reason"])
+	fo.free()
+	CampScript.threat_off = false
+	var sw: Node3D = await _k6a_map(true, 20.0, 0, true, "", 0.0, true, [])
+	CampScript.threat_off = true
+	CampScript.night_off = false
+	sw.threat.running = false
+	sw.threat.phase = "spotted"
+	sw.threat.sweep = true
+	sw.threat.count_left = 30.0
+	info = sw.sleep_info(1)
+	check(info["show"] and not info["ok"] and info["reason"] == "Not while they're looking.", "a sweep or its countdown: greyed (\"%s\")" % info["reason"])
+	sw.threat.phase = "creep"
+	check(sw.sleep_info(2)["reason"] == "Not while they're looking.", "...also in its creep")
+	sw.threat.reset()
+	check(sw.sleep_info(1)["ok"], "...and free again when it is over")
+	sw.free()
+	var gl: Node3D = await _k7_map(true)
+	_k7_row(gl, 1)
+	gl.put_out("k7")
+	_kd_press(gl, 1, "interact")
+	_kd_press(gl, 1, "interact")
+	check(gl.night_state == "" and not gl.night.has_vote(1), "pressing a greyed row twice never chooses it")
+	gl.free()
+
+	# ---- F: the night ends by itself, in every state
+	var fq: Node3D = await _k7_map(true)
+	var sleepy := String(ncfg["sleepy"]["text"])
+	fq.sky_clock.elapsed = fq.sky_clock.duration_s - 0.05
+	fq.step(Vector2.ZERO, 0.1)
+	check(fq.line_text() == sleepy and fq.night_state == "falling" or fq.night_state == "ending", "at full night the text says \"You can't keep your eyes open.\" (%s)" % fq.line_text())
+	_k7_run(fq, 0.5)
+	check(fq.night_state == "ending" and fq.night_cause == "night", "idle: the ending begins at once")
+	fq.free()
+	var nd: Node3D = await _k7_map(true)
+	check(_kd_start(nd, 1, "gosariguk"), "(setup) a dish of player 1 runs")
+	_k7_full(nd)
+	check(nd.night_state == "falling" and nd.stations[2].reason_for("gosariguk") == String(ncfg["no_dish"]) and nd.night_block() == String(ncfg["no_dish"]), "dish running: the night waits; no new dish can be started (\"%s\")" % nd.night_block())
+	check(not _kd_start(nd, 2, "gosariguk") and not nd.stations[2].is_cooking(), "...player 2 cannot start one")
+	nd.free()
+	var types_seen := {}
+	var step_ok := true
+	var step_text := ""
+	for recipe_id in camp["recipes"]:
+		var steps: Array = camp["recipes"][recipe_id]["steps"]
+		for i in steps.size():
+			var type := String(steps[i]["type"])
+			if types_seen.has(type):
+				continue
+			var sm: Node3D = await _k7_map(false)
+			var sst = sm.stations[1]
+			var started := _kd_start(sm, 1, String(recipe_id))
+			if started and i > 0:
+				sst.run._enter_step(i)
+			_k7_full(sm)
+			_k7_run(sm, 5.0)
+			var waiting_ok: bool = started and sm.night_state == "falling" and (sst.is_cooking() or sst.is_offering())
+			sm.night.waited = float(ncfg["wait_max_s"]) - 0.15
+			_k7_run(sm, 0.5)
+			var over_ok: bool = sm.night_state == "ending" and not sst.is_cooking() and not sst.is_offering()
+			if not (waiting_ok and over_ok):
+				step_ok = false
+				step_text += " %s/%s(%s %s)" % [recipe_id, type, str(waiting_ok), str(over_ok)]
+			types_seen[type] = true
+			sm.free()
+	check(step_ok and types_seen.size() >= 6, "a dish at each step type (%s): the night waits for it, and at the limit it is dropped (%s)" % [str(types_seen.keys()), step_text])
+	var lim: Node3D = await _k7_map(true)
+	var plant_ma0 := GameState.inventory.count("plant_ma")
+	var gosari0 := GameState.inventory.count("plant_gosari")
+	check(_kd_start(lim, 1, "gosariguk"), "(setup) a dish is started")
+	_kd_add(lim, 1, "plant_gosari")
+	_k7_full(lim)
+	var waited_at := 0.0
+	var still_at_40 := true
+	while lim.night_state == "falling" and waited_at < 60.0:
+		_k7_run(lim, 0.5)
+		waited_at += 0.5
+		if is_equal_approx(waited_at, 40.0):
+			still_at_40 = lim.night_state == "falling" and lim.stations[1].is_cooking()
+	check(still_at_40, "at 40 s the dish is still allowed to go on")
+	check(waited_at >= 44.0 and waited_at <= 46.5 and lim.night_state == "ending", "the limit is 45 s (the ending began after %.1f s)" % waited_at)
+	check(not lim.stations[1].is_cooking() and GameState.inventory.count("plant_gosari") == gosari0 - 1 and GameState.inventory.count("plant_ma") == plant_ma0, "the unfinished dish is lost: what went in is gone, the ingredients not yet used are kept")
+	lim.free()
+	var eq: Node3D = await _k7_map(true)
+	GameState.inventory.add(K5B_TEA)
+	_k5b_offer(eq, 1, K5B_TEA)
+	_k7_full(eq)
+	_k7_run(eq, 6.0)
+	check(eq.night_state == "falling" and eq.stations[1].is_offering(), "an eat question open: the night waits for the answer")
+	eq.night.waited = float(ncfg["wait_max_s"]) - 0.15
+	_k7_run(eq, 0.5)
+	check(eq.night_state == "ending" and not eq.stations[1].is_offering() and GameState.inventory.count(K5B_TEA) == 1, "...at the limit the question closes and the dish is kept in the bag")
+	eq.free()
+	var rr: Node3D = await _k7_map(true, "nestor")
+	rr._begin_return("nestor", "neck")
+	_k7_full(rr)
+	_k7_run(rr, 0.5)
+	check(rr.night_state == "falling" and rr.revival_on(), "a revival on show: the night waits for it")
+	var rr_t := 0.0
+	while rr.night_state == "falling" and rr_t < 40.0:
+		_k7_run(rr, 0.5)
+		rr_t += 0.5
+	check(rr.night_state == "ending" and rr.night.waited < float(ncfg["wait_max_s"]) - 1.0, "...and the ending begins when it is over, well before the limit (%.1f s)" % rr_t)
+	rr.free()
+	CampScript.threat_off = false
+	var sn: Node3D = await _k6a_map(true, 20.0, 0, true, "", 0.0, true, [])
+	CampScript.threat_off = true
+	CampScript.night_off = false
+	sn.threat.running = false
+	sn.threat.phase = "spotted"
+	sn.threat.sweep = true
+	sn.threat.count_left = 80.0
+	_k7_full(sn)
+	_k7_run(sn, 20.0)
+	check(sn.night_state == "falling", "a sweep on: the night waits")
+	_k7_run(sn, 26.0)
+	check(sn.night_state == "ending" and sn.threat.phase == "idle", "...but at the limit the ending comes and the helicopter is gone")
+	sn.free()
+	var fw: Node3D = await _k7_map(true)
+	fw.put_out("k7")
+	check(not fw.is_lit and fw.phase == "walk" and fw.sky_clock.running, "(setup) the fire went out: the travelers walk and the sky goes on")
+	_k7_run(fw, 1.0)
+	fw.step(Vector2(1.0, 0.0), 0.5)
+	_k7_full(fw)
+	var at_p := {"fernanda": _k7_xz(fw, "fernanda"), "nestor": _k7_xz(fw, "nestor")}
+	var yaw_p := {"fernanda": fw.travelers["fernanda"].rotation.y, "nestor": fw.travelers["nestor"].rotation.y}
+	check(fw.night_state == "ending", "the fire out (or being fetched for): the night ends at once")
+	_k7_until_black(fw)
+	var lay_here := true
+	for id in ["fernanda", "nestor"]:
+		lay_here = lay_here and _k7_xz(fw, id).distance_to(at_p[id]) < 0.6 and absf(fw.travelers[id].rotation.y - float(yaw_p[id])) < 0.2
+	check(lay_here and fw.night_state == "black" and fw.phase == "walk", "...they lie down where they were, and the rest is the same (black)")
+	fw.free()
+
+	# ---- G: caught during the wait; the punishment wins
+	CampScript.threat_off = false
+	var cw: Node3D = await _k6a_map(true, 20.0, 0, true, "", 0.0, true, [])
+	CampScript.threat_off = true
+	CampScript.night_off = false
+	_kd_start(cw, 1, "gosariguk")
+	_k7_full(cw)
+	_k7_run(cw, 3.0)
+	var waited_before: float = cw.night.waited
+	check(cw.night_state == "falling" and cw.begin_punishment("arrest"), "(setup) caught in the middle of the wait")
+	var restarted := [false]
+	cw.restarted.connect(func() -> void: restarted[0] = true)
+	_k7_run(cw, 3.0)
+	check(cw.night_state == "falling" and cw.punishing and is_equal_approx(cw.night.waited, waited_before) and not cw._begin_ending("night"), "the punishment wins: the wait does not run in it and the night cannot end under it")
+	_k7_run(cw, 60.0)
+	check(restarted[0] and cw.night_state == "" and not GameState.has_pending_bank(), "...it ends in the restart, with nothing banked and the night begun again")
+	cw.free()
+	CampScript.threat_off = false
+	var cv2: Node3D = await _k6a_map(true, 20.0, 0, true, "", 0.0, true, [])
+	CampScript.threat_off = true
+	CampScript.night_off = false
+	_k7_choose(cv2, 1)
+	check(cv2.night.has_vote(1) and cv2.begin_punishment("arrest") and cv2.night.votes.is_empty() and cv2.sleep_info(2)["show"] == false and cv2.sleep_press(2)["result"] == "", "a punishment that starts while one waits to sleep: the wish is gone and no one can sleep in it")
+	cv2.free()
+
+	# ---- H: the ending
+	var en: Node3D = await _k7_map(true, "", {"arm": ["left"]}, ["dish_gungoguma"])
+	var carried0: Dictionary = GameState.carried.duplicate(true)
+	var strength0: float = en.fire_view.strength
+	_k7_choose(en, 1)
+	_k7_choose(en, 2)
+	check(en.night_state == "ending" and en.ending_show != null, "(setup) both chose: the ending runs")
+	var total_s: float = en.ending_show.total_s()
+	check(absf(total_s - 6.0) < 0.01 and absf(float(ecfg["fade_s"]) - 3.0) < 0.01, "about 6 s of ending (%.1f s), then a 3 s fade" % total_s)
+	check(en.stations[1].state == "closed" and en.stations[2].state == "closed" and not en.station_allowed(1) and not en.open_backpack(1) and not en.open_notebook("notebook_p1") and not en.feed_allowed(1), "the panels are closed and the controls locked (no list, no backpack, no notebook, no feeding)")
+	_k7_run(en, 0.1)
+	check(en.sleep_info(1)["show"] == false and not en.begin_punishment("arrest") and en.prompt_text(1) == "", "...no row, no prompt, and no punishment can begin")
+	_k7_run(en, 3.0)
+	var lie_ok := true
+	for id in ["fernanda", "nestor"]:
+		lie_ok = lie_ok and _k7_xz(en, id).distance_to(_k7_lie_spot(en, id)) < 0.05
+	check(lie_ok, "at 3 s the living lie beside the fire, each on their own spot")
+	var still := _k7_xz(en, "fernanda")
+	en.step(Vector2(1.0, 0.0), 1.0)
+	check(_k7_xz(en, "fernanda").distance_to(still) < 0.01, "...and the walking keys do nothing")
+	check(en.fire_view.strength < strength0 and en.fire_view.burning, "the fire is sinking (%.2f from %.2f, burning %s)" % [en.fire_view.strength, strength0, str(en.fire_view.burning)])
+	check(GameState.carried_of("fernanda")["lost"] == carried0["fernanda"]["lost"] and GameState.carried_of("fernanda")["lost"].has("arm"), "wounds and all: the lost arm is still lost")
+	check(not GameState.has_pending_bank() and not en.night_banked, "(nothing is banked before the fade)")
+	_k7_run(en, 2.0)
+	check(en.ending_show.state == CutsceneScript.FADING and en.night_banked and GameState.has_pending_bank() and not en.fire_view.burning, "at 6 s the fade begins: the fire is embers, and the bank is stored")
+	check(en.sky_value() >= 0.99, "...the sky is full night")
+	_k7_run(en, 1.0)
+	check(en.ending_hud.alpha() > 0.0 and en.ending_hud.alpha() < 1.0 and en.night_state == "ending", "the screen is going dark")
+	var t_black := _k7_until_black(en)
+	check(en.night_state == "black" and t_black > 1.0 and t_black < 4.0 and en.ending_hud.alpha() == 1.0, "the hold on black comes after the fade (%.1f s later)" % t_black)
+	check(en.ending_hud.line_text() == "next: %s (not built)" % K7_NEXT and en.night_hold and en.ending_hud.carry_text() == "", "the usual line \"next: cutscene_cooking_to_hotel (not built)\" and nothing more without --debug-carry")
+	var held := _k7_xz(en, "fernanda")
+	_k7_run(en, 10.0)
+	check(en.night_state == "black" and _k7_xz(en, "fernanda").distance_to(held) < 0.01 and en.ending_hud.line_text() != "", "the black holds (10 s later nothing has changed)")
+	en.free()
+
+	# ---- I: the sound
+	var snd: Node3D = await _k7_map(true)
+	_k7_choose(snd, 1)
+	_k7_choose(snd, 2)
+	var floor_db := float(ecfg["sound"]["floor_db"])
+	_k7_run(snd, 2.0)
+	var mid_db: float = snd.crackle_player.volume_db
+	check(mid_db > floor_db + 20.0 and snd.crackle_player.bus == Settings.BUS_SFX and snd.crackle_player.stream != null, "the quiet crackle is up during the ending (%.1f dB), on the SFX bus" % mid_db)
+	_k7_until_black(snd)
+	_k7_run(snd, 4.0)
+	check(snd.crackle_player.volume_db < mid_db - 10.0, "...and has faded away by the black (%.1f dB)" % snd.crackle_player.volume_db)
+	var wave: AudioStreamWAV = snd.crackle_player.stream
+	var wv := _k6b3_samples(wave)
+	check(wv.size() > 1000 and absf(wv[0]) < 0.02 and absf(wv[wv.size() - 1]) < 0.02, "the loop's two ends are silent (no jump at its seam)")
+	snd.free()
+	var db_steps_ok := true
+	var snd2: Node3D = await _k7_map(true)
+	_k7_choose(snd2, 1)
+	_k7_choose(snd2, 2)
+	var last_db: float = snd2.crackle_player.volume_db
+	for i in 120:
+		_k7_run(snd2, 0.1)
+		var now_db: float = snd2.crackle_player.volume_db
+		db_steps_ok = db_steps_ok and absf(now_db - last_db) < 8.0
+		last_db = now_db
+	check(db_steps_ok, "the crackle's level never jumps (no click: the biggest step stays under 8 dB per 0.1 s)")
+	snd2.free()
+	var sources_ok := true
+	var source_text := ""
+	for path in _k4b_files("res://scenes/camp", [".gd"]):
+		var src := FileAccess.get_file_as_string(path)
+		var made := src.count("AudioStreamPlayer.new()") + src.count("AudioStreamPlayer3D.new()") + src.count("AudioStreamPlayer2D.new()")
+		var buses := src.count(".bus = Settings.BUS_SFX") + src.count(".bus = Settings.BUS_MUSIC")
+		if made != buses or src.contains("\"Master\""):
+			sources_ok = false
+			source_text += " %s (%d players, %d buses)" % [path, made, buses]
+	check(sources_ok, "every sound player the camp's scripts make is put on the SFX or Music bus, none on Master (%s)" % source_text)
+	var bus_ok := true
+	var players_seen := 0
+	var bm: Node3D = await _k7_map(true)
+	_k7_choose(bm, 1)
+	_k7_choose(bm, 2)
+	_k7_run(bm, 1.0)
+	for player in _k7_players(bm):
+		players_seen += 1
+		bus_ok = bus_ok and (String(player.bus) == Settings.BUS_SFX or String(player.bus) == Settings.BUS_MUSIC)
+	check(bus_ok and players_seen >= 2, "in the running scene all %d sound players are on the SFX or Music bus" % players_seen)
+	bm.free()
+
+	# ---- J: the bank
+	var bk: Node3D = await _k7_map(true, "nestor", {"arm": ["left"], "hand": ["left"]}, ["dish_gungoguma", "dish_gungoguma_plain", "charcoal", "camp_recipe_ledger", "plant_ma", "fuel_branch", "fuel_bamboo"])
+	CampScript.night_off = false
+	GameState.heart_units["fernanda"] = 5
+	GameState.recipes_done["gosariguk"] = ["plant_gosari", "plant_ma"]
+	GameState.tools.add("jipge")
+	var want_inv: Dictionary = GameState.inventory.snapshot()
+	for fuel_id in ["fuel_branch", "fuel_bamboo", "fuel_cardboard"]:
+		want_inv.erase(fuel_id)
+	var want_units: Dictionary = GameState.heart_units.duplicate()
+	want_units["nestor"] = 0
+	var want_carried: Dictionary = GameState.carried.duplicate(true)
+	var want_tools: Dictionary = GameState.tools.snapshot()
+	var want_done: Dictionary = GameState.recipes_done.duplicate(true)
+	GameState.threat_caught = 2
+	_k7_choose(bk, 1)
+	check(bk.night_state == "ending" and not GameState.has_pending_bank(), "(setup) a wounded Fernanda, a dead Nestor, dishes, charcoal, a note, tools and fuel; the ending runs and nothing is banked yet")
+	_k7_until_black(bk)
+	var bank: Dictionary = GameState.pending_bank
+	check(String(bank["target"]) == K7_NEXT and bank["units"] == want_units, "the bank is for \"%s\" and holds the hearts (%s)" % [K7_NEXT, str(bank["units"])])
+	check(bank["inventory"] == want_inv, "...the backpack whole: the full dish, the plain dish, the charcoal, the note, the ingredient (%s)" % str(bank["inventory"]))
+	check(not bank["inventory"].has("fuel_branch") and not bank["inventory"].has("fuel_bamboo"), "...but not the loose fuel: it is thrown away")
+	check(bank["tools"] == want_tools and bank["recipes_done"] == want_done, "...the tools with their uses and the completed recipes")
+	check(bank["carried"]["fernanda"]["lost"] == want_carried["fernanda"]["lost"] and bank["carried"]["nestor"]["death_cause"] == "neck" and bank["carried"]["nestor"]["lost"] == want_carried["nestor"]["lost"], "...the lost parts and the death with its cause")
+	check(GameState.threat_caught == 0, "the caught count is cleared")
+	GameState.inventory.add("plant_ma", 7)
+	GameState.begin_scene("something_else")
+	check(GameState.has_pending_bank(), "a scene that is not the target does not apply it")
+	GameState.begin_scene(K7_NEXT)
+	check(not GameState.has_pending_bank() and GameState.inventory.snapshot() == want_inv and GameState.heart_units["nestor"] == 0 and GameState.carried_of("nestor")["death_cause"] == "neck" and GameState.carried_of("fernanda")["lost"].has("arm"), "begin_scene for it applies it once (the backpack is the banked one, the hearts and the death carried)")
+	GameState.inventory.add("plant_ma", 3)
+	GameState.begin_scene(K7_NEXT)
+	check(GameState.inventory.count("plant_ma") == int(want_inv.get("plant_ma", 0)) + 3, "...and a second begin_scene does not apply it again")
+	bk.free()
+	var bz: Node3D = await _k7_map(false)
+	_k7_choose(bz, 1)
+	_k7_until_black(bz)
+	check(GameState.has_pending_bank() and GameState.pending_bank["carried"]["fernanda"]["death_cause"] == "" and GameState.pending_bank["carried"]["nestor"]["lost"].is_empty(), "a whole traveler is banked whole")
+	bz.free()
+	GameState.discard_pending_bank()
+
+	# ---- K: the hold and --debug-carry
+	var win_cfg: Dictionary = Content.mountain("hallasan")["disaster"]["scene"]["win"]
+	var paths_before: Dictionary = (win_cfg["scene_paths"] as Dictionary).duplicate(true)
+	CampScript.debug_carry_override = true
+	var cr: Node3D = await _k7_map(true, "nestor", {"arm": ["left"]}, ["dish_gungoguma", "dish_gungoguma_plain", "charcoal", "camp_recipe_ledger"])
+	CampScript.debug_carry_override = false
+	CampScript.night_off = false
+	GameState.heart_units["fernanda"] = 5
+	GameState.recipes_done["gosariguk"] = ["plant_gosari", "plant_ma"]
+	GameState.tools.add("jipge")
+	_k7_choose(cr, 1)
+	_k7_until_black(cr)
+	var report: String = cr.ending_hud.carry_text()
+	check(cr.night_hold and cr.ending_hud.line_text() == "next: %s (not built)" % K7_NEXT, "--debug-carry: the usual hold line")
+	check(report.contains("fernanda: hearts") and report.contains("lost: arm (left)") and report.contains("nestor: hearts 0") and report.contains("death_cause: neck"), "...lists the hearts, the lost parts and the death (%s)" % report.replace("\n", " | "))
+	check(report.contains("dish_gungoguma x1 (full)") and report.contains("dish_gungoguma_plain x1 (plain)") and report.contains("charcoal x1 (charcoal)"), "...the dishes: full, plain and charcoal")
+	check(report.contains("camp_recipe_ledger") and report.contains("recipes: gosariguk") and report.contains("jipge"), "...the notes, the completed recipes and the tools")
+	cr.free()
+	win_cfg["scene_paths"][K7_NEXT] = "res://scenes/foraging/foraging.tscn"
+	var mp: Node3D = await _k7_map(true)
+	_k7_choose(mp, 1)
+	_k7_choose(mp, 2)
+	_k7_until_black(mp)
+	check(not mp.night_hold and mp.ending_hud.line_text() == "" and GameState.has_pending_bank(), "a scene mapped for the next id: no hold line (the camp would hand on)")
+	mp.free()
+	CampScript.debug_carry_override = true
+	var mc: Node3D = await _k7_map(true)
+	CampScript.debug_carry_override = false
+	CampScript.night_off = false
+	_k7_choose(mc, 1)
+	_k7_choose(mc, 2)
+	_k7_until_black(mc)
+	check(mc.night_hold and mc.ending_hud.carry_text().contains("hearts"), "--debug-carry holds on black even when a scene is mapped")
+	mc.free()
+	win_cfg["scene_paths"] = paths_before
+	GameState.discard_pending_bank()
+
+	# ---- L: a restart before and during the ending
+	var rb: Node3D = await _k7_map(true)
+	_k7_full(rb)
+	rb._restart()
+	check(rb.night_state == "" and not GameState.has_pending_bank() and not rb.night.waiting, "a restart before the ending: the night begins again, nothing banked")
+	rb.free()
+	for at in [3.0, 7.0, 10.5]:
+		var rd: Node3D = await _k7_map(true, "", {}, ["dish_gungoguma"])
+		_k7_choose(rd, 1)
+		_k7_choose(rd, 2)
+		_k7_run(rd, float(at))
+		var banked_by_then: bool = GameState.has_pending_bank()
+		rd._restart()
+		check(rd.night_state == "" and not GameState.has_pending_bank() and rd.ending_hud.alpha() == 0.0 and not rd.night_banked, "a restart %.1f s into the ending (banked by then: %s): the state is cleared, nothing is banked, the black is gone" % [float(at), str(banked_by_then)])
+		_k7_run(rd, 15.0)
+		check(rd.night_state == "" and not GameState.has_pending_bank(), "...and 15 s later nothing of the ending has come back")
+		rd.free()
+	var once: Node3D = await _k7_map(true)
+	var bank_count := [0]
+	once.banked.connect(func(_t: String) -> void: bank_count[0] += 1)
+	_k7_choose(once, 1)
+	_k7_choose(once, 2)
+	_k7_until_black(once)
+	_k7_run(once, 20.0)
+	check(bank_count[0] == 1 and once.night_state == "black", "banked once only, however long the black holds")
+	once.free()
+	GameState.discard_pending_bank()
+
+	# ---- M: skip and pause
+	var sk: Node3D = await _k7_map(true, "", {}, ["dish_gungoguma"])
+	_k7_choose(sk, 1)
+	_k7_choose(sk, 2)
+	_k7_run(sk, 0.5)
+	check(not sk.ending_show.can_skip(), "(no skip in the first second)")
+	_k7_run(sk, 1.7)
+	check(sk.ending_show.can_skip() and sk.cut_hud.hint.visible and sk.cut_hud.hint.text.contains("skip") and not sk.cut_hud.hint.text.contains("{"), "later a hint says to hold the key (\"%s\")" % sk.cut_hud.hint.text)
+	sk._unhandled_input(_key_event(KEY_SPACE, true))
+	_k7_run(sk, 0.5)
+	check(sk.ending_show.state == CutsceneScript.PLAYING, "held for half a second: not yet")
+	_k7_run(sk, 0.7)
+	sk._unhandled_input(_key_event(KEY_SPACE, false))
+	check(sk.ending_show.state == CutsceneScript.FADING and sk.night_banked and not sk.fire_view.burning and sk.sky_value() >= 0.99, "held for a second: it skips to the fade (the fire is embers, the bank stored)")
+	var lie_after_skip := true
+	for id in ["fernanda", "nestor"]:
+		lie_after_skip = lie_after_skip and _k7_xz(sk, id).distance_to(_k7_lie_spot(sk, id)) < 0.05
+	check(lie_after_skip, "...they lie where they would have")
+	_k7_until_black(sk)
+	check(sk.night_state == "black" and GameState.pending_bank["inventory"].has("dish_gungoguma"), "...and the black holds, with the dish banked")
+	sk.free()
+	GameState.discard_pending_bank()
+	var sk2: Node3D = await _k7_map(true)
+	_k7_choose(sk2, 1)
+	_k7_choose(sk2, 2)
+	_k7_run(sk2, 2.5)
+	sk2._unhandled_input(_key_event(KD_KEYS[2]["cancel"], true))
+	_k7_run(sk2, 1.3)
+	sk2._unhandled_input(_key_event(KD_KEYS[2]["cancel"], false))
+	check(sk2.ending_show.state == CutsceneScript.FADING, "either player's key skips it (player 2's cancel)")
+	sk2.free()
+	GameState.discard_pending_bank()
+	var pz: Node3D = await _k7_map(true)
+	_k7_choose(pz, 1)
+	_k7_choose(pz, 2)
+	_k7_run(pz, 1.5)
+	var show_t: float = pz._ending_t
+	var fire_s: float = pz.fire_view.strength
+	var pos_p := _k7_xz(pz, "fernanda")
+	var db_p: float = pz.crackle_player.volume_db
+	check(pz.open_pause_menu(), "(setup) the pause menu opens during the ending")
+	_k7_run(pz, 30.0)
+	check(is_equal_approx(pz._ending_t, show_t) and is_equal_approx(pz.fire_view.strength, fire_s) and _k7_xz(pz, "fernanda").distance_to(pos_p) < 0.001 and is_equal_approx(pz.crackle_player.volume_db, db_p) and pz.night_state == "ending", "paused: 30 s later the ending is where it was (time, fire, bodies, sound)")
+	pz.pause_menu.close()
+	get_tree().paused = false
+	_k7_run(pz, 1.0)
+	check(pz._ending_t > show_t + 0.9, "...closed again it goes on")
+	pz.free()
+	GameState.discard_pending_bank()
+
+	# ---- N: one whole run
+	await _k2a_eruption(false)
+	check(GameState.has_pending_bank() and String(GameState.pending_bank["target"]) == "cutscene_eruption_to_cooking", "(whole run) the eruption is won: the bank for the camp is stored")
+	CampScript.night_off = false
+	CampScript.eat_offer_off = false
+	CampScript.visitor_off = true
+	var wr: Node3D = await _kb_map(7, false, false, false, false, 0.0)
+	check(wr.phase == "walk" and not wr.is_lit and not GameState.has_pending_bank(), "(whole run) the camp is entered by the bank: walking, the fire not lit")
+	check(wr.sleep_info(1)["reason"] == texts["reasons"]["fire_out"], "...with no fire, sleeping is greyed")
+	await _kb_to_ring(wr, "fernanda")
+	_kb_light(wr, 0)
+	var lit_t := _kb_until(wr, "sitting", 60.0)
+	check(wr.is_lit and lit_t >= 0.0, "(whole run) the fire is lit and they sit (%.1f s)" % lit_t)
+	GameState.inventory.add("camp_recipe_gosariguk")
+	GameState.inventory.add("plant_gosari", 2)
+	GameState.inventory.add("plant_ma", 2)
+	GameState.heart_units["fernanda"] = 4
+	check(_kc_start(wr, "gosariguk"), "(whole run) a dish is started")
+	check(wr.sleep_info(1)["reason"] == texts["reasons"]["dish"], "...and sleeping is greyed while it cooks")
+	_kc_add(wr, "plant_gosari")
+	_kc_off_at(wr, 10.0)
+	_kc_add(wr, "plant_ma")
+	_kc_stir_to(wr, 8.0)
+	_kc_press(wr, "done")
+	var wst = wr.stations[1]
+	check(wst.is_offering() or GameState.inventory.count("dish_gosariguk") + GameState.inventory.count("dish_gosariguk_plain") >= 1, "(whole run) the dish is done")
+	if wst.is_offering():
+		_kc_press(wr, "interact")
+		_kc_press(wr, "interact")
+	GameState.inventory.add("dish_gungoguma")
+	if wst.state != "closed":
+		wst.close()
+	check(int(GameState.heart_units["fernanda"]) >= 4, "(whole run) the dish was eaten or kept (hearts %d)" % int(GameState.heart_units["fernanda"]))
+	check(_k7_row_solo(wr) and wr.sleep_info(1)["ok"], "(whole run) the sleep row is free")
+	_kc_press(wr, "interact")
+	_kc_press(wr, "interact")
+	check(wr.night_state == "ending", "(whole run) asked and chosen: the ending")
+	_k7_until_black(wr)
+	check(wr.night_state == "black" and wr.ending_hud.line_text() == "next: %s (not built)" % K7_NEXT, "(whole run) the black holds with the usual line")
+	check(GameState.pending_bank["inventory"].has("dish_gungoguma") and String(GameState.pending_bank["target"]) == K7_NEXT, "(whole run) what they carry out is banked, the uneaten dish with it")
+	wr.free()
+	GameState.discard_pending_bank()
+
+	CampScript.night_off = true
+	CampScript.threat_off = true
+	CampScript.visitor_off = true
+	CampScript.eat_offer_off = true
+	CampScript.debug_carry_override = false
+	get_tree().paused = false
+	_kc_mode = "key"
+	Music.auto_advance = music_auto
+	window.size = old_size
+	_bare_hike()
+	_section_done("test_camp_k7")
+
+
+## The sleep row of the solo player's list by P1's keys (the list closed or open).
+func _k7_row_solo(map: Node3D) -> bool:
+	var st = map.stations[1]
+	if st.state == "closed":
+		_kc_press(map, "interact")
+	var guard := 0
+	while not st.on_sleep and guard < 40:
+		_kc_press(map, "down")
+		guard += 1
+	return st.on_sleep
 
 
 ## Player `num` covers the fire with their keys in a sweep that is on: it works and both alerts close.

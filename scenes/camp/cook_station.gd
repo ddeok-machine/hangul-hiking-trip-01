@@ -21,6 +21,11 @@ extends RefCounted
 ##   threat_rows Callable (num) -> Array of {id, text, ok, reason}: the hiding choices the list adds above the recipes
 ##                        while a helicopter sweep is on (K6a; optional; [] when none)
 ##   threat_pick Callable (num, id) -> {ok, text}: such a row was chosen (K6a)
+##   sleep_info  Callable (num) -> {show, ok, reason, voted, note}: the last row of the list, "Go to sleep" (K7; optional).
+##               `voted`: this player chose it and waits for the other; `note`: what the other player's wish says
+##   sleep       Callable (num) -> {result: "going" | "waiting" | "refused", text}: the second press on that row
+##   sleep_cancel Callable (num): the waiting player changed their mind
+##   night_block Callable () -> String: "" or why no new dish can be started (the night is full)
 ##
 ## The input is one verb at a time (handle): "up" "down" "left" "right" "interact" "done" "cancel".
 ## Every station has its own number, its own run and reads nothing of the others' (K3b); they share the
@@ -59,6 +64,9 @@ var frozen := false
 var suspended := false  ## the station can't be used now (downed player, fire out): its dish waits
 var on_feed := false  ## the list points at the "Feed the fire" row
 var on_threat := -1  ## K6a: the list points at the hiding row with this index (-1: none), above the "Feed the fire" row
+var on_sleep := false  ## K7: the list points at the last row, "Go to sleep"
+var sleep_asked := false  ## K7: "Sleep now? The night is over." is up; the next press of interact on the row is the choice
+var sleep_asked_left := 0.0
 var choosing := false  ## an either-or step waits for the player's way
 var offer_item := ""  ## the finished dish the panel offers (it is in the backpack)
 var offer_cursor := 0  ## 0 "Eat now", 1 "Keep"
@@ -114,6 +122,7 @@ func reset() -> void:
 	suspended = false
 	on_feed = false
 	on_threat = -1
+	on_sleep = false
 	_picked = ""
 	_clear_offer()
 	run = null
@@ -137,6 +146,7 @@ func open() -> bool:
 	state = LIST
 	on_feed = known().is_empty() and bool(feed_info().get("show", false))  # no recipes: the pointer starts on the fire's row
 	on_threat = 0 if known().is_empty() and not on_feed and not threat_rows().is_empty() else -1  # (or on the first hiding row)
+	on_sleep = known().is_empty() and not on_feed and on_threat < 0 and bool(sleep_info().get("show", false))  # (or on the last row)
 	cursor = clampi(cursor, 0, maxi(known().size() - 1, 0))
 	_clear_message()
 	changed.emit()
@@ -167,6 +177,7 @@ func set_suspended(on: bool) -> void:
 		state = CLOSED
 		on_feed = false
 		on_threat = -1
+		on_sleep = false
 		_clear_offer()
 		_clear_message()
 	_apply_freeze()
@@ -254,6 +265,9 @@ func is_completed(id: String) -> bool:
 ## Why a recipe can't be cooked now ("" if it can): a tool or cookware missing, an ingredient it names
 ## missing, or nothing left to put in the part its note leaves out. Never says what that part takes.
 func reason_for(id: String) -> String:
+	var night := night_block()
+	if night != "":
+		return night
 	var present: Array = _host["cookware"].call()
 	var probe = DishRun.new(_camp, id, _host["inventory"], present, _host["tools"])
 	var texts: Dictionary = _cfg["texts"]
@@ -343,7 +357,29 @@ func move(dx: int, dy: int) -> void:
 		var n := known().size()
 		var rows := threat_rows()  # (K6a: the hiding rows are the top ones, above the fire's)
 		var fire_row := bool(feed_info().get("show", false))
-		if on_threat >= 0:
+		var sleep_row := bool(sleep_info().get("show", false))  # (K7: the last row, below the recipes)
+		if on_sleep:
+			if dy < 0:  # up goes back to the recipes
+				on_sleep = false
+				if n > 0:
+					cursor = n - 1
+				elif fire_row:
+					on_feed = true
+				elif not rows.is_empty():
+					on_threat = rows.size() - 1
+				else:
+					on_sleep = true
+			elif dy > 0:  # down goes round to the top
+				on_sleep = false
+				if not rows.is_empty():
+					on_threat = 0
+				elif fire_row:
+					on_feed = true
+				elif n > 0:
+					cursor = cursor % columns
+				else:
+					on_sleep = true
+		elif on_threat >= 0:
 			if dy < 0:
 				on_threat = maxi(on_threat - 1, 0)
 			elif dy > 0:
@@ -355,6 +391,9 @@ func move(dx: int, dy: int) -> void:
 				elif n > 0:
 					on_threat = -1
 					cursor = clampi(cursor % columns, 0, n - 1)
+				elif sleep_row:
+					on_threat = -1
+					on_sleep = true
 		elif on_feed:
 			if dy < 0 and not rows.is_empty():
 				on_feed = false
@@ -362,12 +401,19 @@ func move(dx: int, dy: int) -> void:
 			elif dy != 0 and n > 0:  # (with no recipes the pointer stays on the fire's row)
 				on_feed = false
 				cursor = clampi(cursor % columns if dy > 0 else n - 1, 0, maxi(n - 1, 0))
+			elif dy > 0 and sleep_row:
+				on_feed = false
+				on_sleep = true
 		elif dy < 0 and cursor < columns and fire_row:
 			on_feed = true
 		elif dy < 0 and cursor < columns and not rows.is_empty():
 			on_threat = rows.size() - 1
+		elif dy > 0 and sleep_row and n > 0 and cursor + columns >= n:
+			on_sleep = true  # (below the last row of recipes)
 		elif n > 0:
 			cursor = posmod(cursor + dx + dy * columns, n)
+		elif sleep_row and dy != 0:
+			on_sleep = true
 	elif is_cooking() and choosing:
 		choice_index = posmod(choice_index + dx + dy, maxi(_options.size(), 1))
 	elif is_cooking() and run.phase == DishRun.ITEMS:
@@ -416,8 +462,14 @@ func handle(action: String) -> String:
 		return ""
 	if state == CLOSED:
 		return "open" if action == "interact" and open() else ""
+	if state == LIST and is_waiting_to_sleep():  # (K7: the choice is made: only changing one's mind does anything)
+		if action == "cancel":
+			return cancel()
+		return ""
 	if action == "cancel":
 		return cancel()
+	if sleep_asked and not (action == "interact" and on_sleep):  # (any other press takes the question back)
+		_clear_message()
 	if giving_up:
 		giving_up = false  # any other press takes the question back
 		_clear_message()
@@ -443,6 +495,8 @@ func interact() -> String:
 			return threat_pick()
 		if on_feed:
 			return feed()
+		if on_sleep:
+			return sleep_pick()
 		return "start" if bool(select(cursor)["ok"]) else "refused"
 	if not is_cooking():
 		return ""
@@ -484,6 +538,15 @@ func cancel() -> String:
 	if state == PART:
 		return _part_back()
 	if state == LIST:
+		if is_waiting_to_sleep():  # (K7: the waiting player changes their mind; the list stays)
+			(_host["sleep_cancel"] as Callable).call(num)
+			_clear_message()
+			changed.emit()
+			return "sleep_cancelled"
+		if sleep_asked:  # (the question is taken back)
+			_clear_message()
+			changed.emit()
+			return "back"
 		return "closed" if close() else ""
 	if not is_cooking():
 		return ""
@@ -679,6 +742,75 @@ func threat_pick() -> String:
 	return "threat" if bool(answer.get("ok", false)) else "refused"
 
 
+# ---- Sleep (K7) ----
+
+## The last row of the list, "Go to sleep": {show, ok, reason, voted, note} ({show: false} when the camp offers none).
+func sleep_info() -> Dictionary:
+	if not _host.has("sleep_info"):
+		return {"show": false, "ok": false, "reason": "", "voted": false, "note": ""}
+	return (_host["sleep_info"] as Callable).call(num)
+
+
+## True while this player has chosen to sleep and waits for the other.
+func is_waiting_to_sleep() -> bool:
+	return bool(sleep_info().get("voted", false))
+
+
+## What the other player's wish says under this list ("" when there is none).
+func sleep_line() -> String:
+	return String(sleep_info().get("note", ""))
+
+
+## Why a new dish can't be started ("" if it can): the night is full.
+func night_block() -> String:
+	return String((_host["night_block"] as Callable).call()) if _host.has("night_block") else ""
+
+
+## The row was pressed: greyed, it says why; the first press asks "Sleep now? The night is over."; the second chooses.
+func sleep_pick() -> String:
+	var info := sleep_info()
+	if not bool(info.get("show", false)):
+		return ""
+	if not bool(info["ok"]):
+		_say(String(info["reason"]), 0.0)
+		return "refused"
+	var texts: Dictionary = _cfg["sleep"]
+	if not sleep_asked:
+		_say(String(texts["ask"]), 0.0)
+		sleep_asked = true  # (_say does not clear it; every other message does)
+		sleep_asked_left = float(texts["ask_s"])
+		return "ask"
+	sleep_asked = false
+	var answer: Dictionary = (_host["sleep"] as Callable).call(num)
+	_say(String(answer.get("text", "")), 0.0)
+	match String(answer.get("result", "")):
+		"going":
+			return "sleep"
+		"waiting":
+			return "waiting"
+	return "refused"
+
+
+## Shows `text` under the list for a while (the camp's own news for this player).
+func note(text: String) -> void:
+	_say(text, float(_cfg["eat"]["message_s"]))
+
+
+## The night is full and this dish is dropped: what was put in is gone, what was not is still in the bag.
+func abort() -> bool:
+	if not is_cooking():
+		return false
+	giving_up = false
+	run.abandon()
+	run = null
+	_release()
+	state = LIST
+	_clear_step()
+	_clear_message()
+	changed.emit()
+	return true
+
+
 # ---- Feeding the fire ----
 
 ## The "Feed the fire" row of the list: {show, ok, reason} ({show: false} when the camp offers none).
@@ -867,6 +999,10 @@ func tick(delta: float) -> void:
 		if giving_up_left <= 0.0:
 			giving_up = false
 			_clear_message()
+	if sleep_asked:
+		sleep_asked_left -= delta
+		if sleep_asked_left <= 0.0:
+			_clear_message()
 	if not is_cooking() or run.phase != DishRun.GAUGE:
 		return
 	var rate := 0.0
@@ -989,6 +1125,7 @@ func _clear_message() -> void:
 	message = ""
 	message_left = 0.0
 	giving_up = false
+	sleep_asked = false
 
 
 func _clear_step() -> void:

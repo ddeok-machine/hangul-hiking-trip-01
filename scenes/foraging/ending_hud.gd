@@ -65,6 +65,11 @@ func show_carry(text: String) -> void:
 	_carry.visible = true
 
 
+func hide_carry() -> void:
+	if _carry != null:
+		_carry.visible = false
+
+
 func carry_text() -> String:
 	return _carry.text if _carry != null and _carry.visible else ""
 

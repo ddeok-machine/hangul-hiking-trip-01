@@ -110,6 +110,8 @@ func _signature() -> String:
 	elif station.state == "list":
 		var feed: Dictionary = station.feed_info()
 		parts.append("feed%s" % bool(feed.get("show", false)))
+		var sleep: Dictionary = station.sleep_info()
+		parts.append("sleep%s%s%s" % [bool(sleep.get("show", false)), bool(sleep.get("ok", false)), String(sleep.get("reason", ""))])
 		for row in station.threat_rows():
 			parts.append("threat_%s%s" % [row["id"], row["ok"]])
 		for entry in station.recipes():
@@ -232,6 +234,18 @@ func _build_list() -> void:
 		none.text = String(_cfg["texts"]["no_recipes"])
 		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_body.add_child(none)
+	var sleep: Dictionary = station.sleep_info()
+	if bool(sleep.get("show", false)):  # (K7: the last row)
+		var sleep_text := String(_cfg["sleep"]["row"])
+		if not bool(sleep["ok"]):
+			sleep_text += "  " + String(sleep["reason"])
+		var sleep_b := _button(sleep_text, "sleep", int(_cfg["panel"]["row_size"]))
+		sleep_b.pressed.connect(func() -> void:
+			station.on_sleep = true
+			station.on_feed = false
+			station.on_threat = -1
+			_act("interact"))
+		_body.add_child(sleep_b)
 
 
 ## K5a: the finished dish asks "Eat now" or "Keep".
@@ -445,8 +459,10 @@ func _update_dynamic() -> void:
 			_style_row(buttons.get("threat_%s" % hiding[i]["id"]), i == station.on_threat, bool(hiding[i]["ok"]))
 		if buttons.has("feed"):
 			_style_row(buttons["feed"], station.on_feed, bool(station.feed_info().get("ok", false)))
+		if buttons.has("sleep"):
+			_style_row(buttons["sleep"], station.on_sleep, bool(station.sleep_info().get("ok", false)))
 		for i in list.size():
-			_style_row(buttons.get("recipe_%d" % i), i == station.cursor and not station.on_feed and station.on_threat < 0, bool(list[i]["ok"]))
+			_style_row(buttons.get("recipe_%d" % i), i == station.cursor and not station.on_feed and station.on_threat < 0 and not station.on_sleep, bool(list[i]["ok"]))
 	elif station.is_cooking():
 		var recipe_name: String = station.recipe_name()
 		title_label.text = "%s — %s" % [recipe_name, station.title()] if station.title() != "" else recipe_name
@@ -472,8 +488,11 @@ func _update_dynamic() -> void:
 			gauge_bar.queue_redraw()
 		if stir_pad != null:
 			stir_pad.queue_redraw()
-	message_label.text = station.message
-	message_label.visible = station.message != ""
+	var shown: String = station.message
+	if shown == "" and station.state == "list":
+		shown = station.sleep_line()  # (K7: "<name> wants to sleep.")
+	message_label.text = shown
+	message_label.visible = shown != ""
 
 
 func _style_row(b: Button, selected: bool, ok: bool) -> void:

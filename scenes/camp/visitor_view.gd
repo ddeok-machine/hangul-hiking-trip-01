@@ -1,7 +1,6 @@
 extends Node3D
 ## The placeholder look of the camp's visitor (K4b; data: camp.walk.visitor): a bright capsule figure with a
-## head and two arms that can walk, sit, wave her arms, cry, slump and lie down, a scrap of paper that can lie
-## on the ground and the acorns that tumble out of her bag. No collider: nobody bumps into her. The camp's
+## head and two arms that can walk, sit, wave her arms and cry, and the acorns that tumble out of her bag. No collider: nobody bumps into her. The camp's
 ## clock drives it (advance), so it stops where the camp stops.
 ##
 ## K5a: she has legs and sits as the travelers do: the thighs lie level on her own log, the shins stay down with
@@ -13,7 +12,6 @@ const Traveler := preload("res://scenes/foraging/traveler.gd")
 
 var pose := ""
 var hidden_now := true
-var scrap_node: MeshInstance3D
 var acorn_nodes: Array[MeshInstance3D] = []
 
 var _look: Dictionary
@@ -38,11 +36,10 @@ var _log: MeshInstance3D  ## her seat, shown while she is here
 var _t := 0.0
 var _sit := 0.0
 var _lean := 0.0
-var _lie := 0.0
 var _wave := 0.0
 var _cry := 0.0
 var _walk := 0.0
-var _target := {"sit": 0.0, "lean": 0.0, "lie": 0.0, "wave": 0.0, "cry": 0.0, "walk": 0.0}
+var _target := {"sit": 0.0, "lean": 0.0, "wave": 0.0, "cry": 0.0, "walk": 0.0}
 var _tumbles: Array[Dictionary] = []  ## {node, from, to, t}
 
 
@@ -153,7 +150,7 @@ func arrive(seconds: float) -> void:
 	_set_targets("walk")
 
 
-## Changes what she is doing: walk, sit, wave, cry, slump, lie or leave (`seconds` is how long the move takes).
+## Changes what she is doing: walk, sit, wave, cry or leave (`seconds` is how long the move takes).
 func set_pose(new_pose: String, seconds: float) -> void:
 	if hidden_now and new_pose != "leave":
 		return
@@ -189,40 +186,12 @@ func sit_amount() -> float:
 	return _sit
 
 
-func lie_amount() -> float:
-	return _lie
-
-
 func lean_amount() -> float:
 	return _lean
 
 
 func wave_amount() -> float:
 	return _wave
-
-
-## The scrap lies on the ground beside her (or not).
-func show_scrap(on: bool) -> void:
-	if on:
-		if scrap_node == null:
-			var cfg: Dictionary = _cfg["scrap"]
-			var size: Array = cfg["size_m"]
-			var paper := BoxMesh.new()
-			paper.size = Vector3(float(size[0]), float(size[1]), float(size[2]))
-			scrap_node = Traveler.gray_mesh(paper, _color(cfg["color"]))
-			scrap_node.name = "Scrap"
-			get_parent().add_child(scrap_node)
-			var at := _seat + _vec2(cfg["offset"])
-			scrap_node.global_position = Vector3(at.x, float(size[1]) / 2.0 + 0.012, at.y)
-			scrap_node.rotation.y = 0.6
-	elif scrap_node != null:
-		scrap_node.queue_free()
-		scrap_node = null
-
-
-## Where the scrap lies (x, z).
-func scrap_spot() -> Vector2:
-	return _seat + _vec2(_cfg["scrap"]["offset"])
 
 
 ## `count` acorns tumble out of her bag over the ground by her.
@@ -254,7 +223,6 @@ func advance(delta: float) -> void:
 	var rate := delta / maxf(float(_cfg["blend_s"]), 0.01)
 	_sit = move_toward(_sit, float(_target["sit"]), rate)
 	_lean = move_toward(_lean, float(_target["lean"]), rate)
-	_lie = move_toward(_lie, float(_target["lie"]), rate)
 	_wave = move_toward(_wave, float(_target["wave"]), rate)
 	_cry = move_toward(_cry, float(_target["cry"]), rate)
 	_walk = move_toward(_walk, float(_target["walk"]), rate)
@@ -271,7 +239,7 @@ func _walk_to(to: Vector2, seconds: float) -> void:
 
 
 func _set_targets(new_pose: String) -> void:
-	_target = {"sit": 0.0, "lean": 0.0, "lie": 0.0, "wave": 0.0, "cry": 0.0, "walk": 0.0}
+	_target = {"sit": 0.0, "lean": 0.0, "wave": 0.0, "cry": 0.0, "walk": 0.0}
 	match new_pose:
 		"walk", "leave":
 			_target["walk"] = 1.0
@@ -284,11 +252,6 @@ func _set_targets(new_pose: String) -> void:
 			_target["sit"] = 1.0
 			_target["cry"] = 1.0
 			_target["lean"] = 0.35
-		"slump":
-			_target["sit"] = 1.0
-			_target["lean"] = 1.0
-		"lie":
-			_target["lie"] = 1.0
 
 
 ## The figure's pose on the nodes.
@@ -302,21 +265,21 @@ func _apply() -> void:
 	var facing := _facing()
 	global_position = Vector3(_pos.x + shake, 0.0, _pos.y)
 	rotation.y = facing
-	var theta := deg_to_rad(90.0) * _sit * (1.0 - _lie)
+	var theta := deg_to_rad(90.0) * _sit
 	var thigh_len := float(_look["hip_m"]) / 2.0
-	_body.position.y = -thigh_len * (1.0 - cos(theta)) + float(_look["radius_m"]) * _lie + bob
+	_body.position.y = -thigh_len * (1.0 - cos(theta)) + bob
 	var foot_h := float(_look["foot_size_m"][1])
 	for i in _hips.size():  # the thighs forward from the hips, the shins and feet hang from the knees, vertical
 		_hips[i].rotation.x = theta
 		_shins[i].position = _hips[i].position + Vector3(0.0, -thigh_len * cos(theta), -thigh_len * sin(theta))
 		_shins[i].rotation = Vector3.ZERO
 		_feet[i].position.y = -(thigh_len - foot_h) - foot_h / 2.0
-	_body.rotation = Vector3(-deg_to_rad(float(_look["lean_deg"])) * _lean * (1.0 - _lie), 0.0, sway + deg_to_rad(90.0) * _lie * float(_look["tip_side"]))
+	_body.rotation = Vector3(-deg_to_rad(float(_look["lean_deg"])) * _lean, 0.0, sway)
 	var swing := sin(_t * TAU * float(_look["wave_hz"])) * deg_to_rad(float(_look["wave_deg"]))
 	for i in _arms.size():
 		var opposite := -1.0 if i == 1 else 1.0
 		var raise := -deg_to_rad(150.0) * _wave + -deg_to_rad(160.0) * _cry
-		_arms[i].rotation.x = raise + swing * _wave * opposite + sin(_t * TAU * float(_look["sway_hz"]) + float(i) * PI) * 0.5 * _walk + deg_to_rad(float(_look["arm_sit_deg"])) * _sit * (1.0 - _lie)
+		_arms[i].rotation.x = raise + swing * _wave * opposite + sin(_t * TAU * float(_look["sway_hz"]) + float(i) * PI) * 0.5 * _walk + deg_to_rad(float(_look["arm_sit_deg"])) * _sit
 	_head.position.y = height + float(_look["head_radius_m"]) * 0.55
 
 
